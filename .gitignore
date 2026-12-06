@@ -1,0 +1,20 @@
+# Cargo build outputs & local overrides
+/target/
+/.cargo/config.toml
+
+# Screenshots (keep curated documentation showcase assets only)
+*.png
+!docs/assets/*.png
+
+# Local benchmark, stress, debug, and executable outputs
+/bench_*.json
+/stress_*.json
+*.exe
+*.pdb
+*.log
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

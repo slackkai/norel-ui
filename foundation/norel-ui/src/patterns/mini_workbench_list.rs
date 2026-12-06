@@ -1,0 +1,270 @@
+//! Virtualized 10,000-row stream pane for [`super::MiniWorkbench`].
+
+use std::ops::Range;
+
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    uniform_list,
+};
+use norel_design::preset::DesignPreset;
+
+use super::mini_workbench::MiniWorkbench;
+use super::mini_workbench_data::DiagnosticEntry;
+use super::mini_workbench_inspector::severity_colors;
+use crate::theme_bridge::{color_with_alpha, norel_mono_font, rgba_to_hsla};
+
+pub(super) fn render_list_pane(
+    wb: &MiniWorkbench,
+    preset: &DesignPreset,
+    cx: &mut Context<MiniWorkbench>,
+) -> impl IntoElement + use<> {
+    let colors = &preset.style.colors;
+    let mono_font = norel_mono_font(cx);
+    let row_h = preset.style.spacing.list_row_height;
+    let preset_snapshot = preset.clone();
+
+    let list = uniform_list(
+        "wb-virtual-events",
+        wb.filtered_len(),
+        cx.processor(move |this, range: Range<usize>, _, cx| {
+            let mut rows = Vec::with_capacity(range.len());
+            for visible_ix in range {
+                let entry_ix = this.filtered_index_at(visible_ix);
+                let Some(entry) = this.entry_at(entry_ix) else {
+                    continue;
+                };
+                let selected = this.is_entry_selected(entry_ix);
+                rows.push(render_virtual_row(
+                    visible_ix,
+                    entry_ix,
+                    entry,
+                    selected,
+                    row_h,
+                    &preset_snapshot,
+                    &mono_font,
+                    cx,
+                ));
+            }
+            rows
+        }),
+    )
+    .size_full()
+    .track_scroll(wb.list_scroll_handle());
+
+    let border = rgba_to_hsla(colors.outline_variant);
+    let muted = rgba_to_hsla(colors.on_surface_muted);
+    let header_bg = rgba_to_hsla(colors.surfaces.surface_container_low);
+
+    div()
+        .relative()
+        .size_full()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .bg(rgba_to_hsla(colors.surfaces.surface))
+        .on_scroll(cx.listener(|this, _, _, cx| {
+            this.record_background_scroll(cx);
+        }))
+        .child(render_list_header(header_bg, border, muted))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(list)
+                .child(Scrollbar::vertical(wb.list_scroll_handle())),
+        )
+}
+
+fn render_list_header(
+    bg: gpui_kit::Hsla,
+    border: gpui_kit::Hsla,
+    muted: gpui_kit::Hsla,
+) -> impl IntoElement {
+    div()
+        .h(px(28.0))
+        .flex_shrink_0()
+        .px(px(10.0))
+        .overflow_hidden()
+        .border_b_1()
+        .border_color(border)
+        .bg(bg)
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(muted)
+        .child(
+            div()
+                .w(px(56.0))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child("SEQ"),
+        )
+        .child(
+            div()
+                .w(px(46.0))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child("LVL"),
+        )
+        .child(
+            div()
+                .w(px(88.0))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child("MODULE"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child("DIAGNOSTIC STREAM"),
+        )
+        .child(
+            div()
+                .w(px(52.0))
+                .flex_shrink_0()
+                .text_right()
+                .whitespace_nowrap()
+                .child("LAT"),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_virtual_row(
+    visible_ix: usize,
+    entry_ix: usize,
+    entry: DiagnosticEntry,
+    selected: bool,
+    row_height: f32,
+    preset: &DesignPreset,
+    mono_font: &SharedString,
+    cx: &mut Context<MiniWorkbench>,
+) -> AnyElement {
+    let colors = &preset.style.colors;
+    let base_bg = if selected {
+        rgba_to_hsla(colors.secondary_container)
+    } else if visible_ix.is_multiple_of(2) {
+        rgba_to_hsla(colors.surfaces.surface)
+    } else {
+        rgba_to_hsla(colors.surfaces.surface_container_lowest)
+    };
+    let hover_bg = color_with_alpha(colors.on_surface, preset.feedback.hover_opacity);
+    let fg = if selected {
+        rgba_to_hsla(colors.on_secondary_container)
+    } else {
+        rgba_to_hsla(colors.on_surface)
+    };
+    let muted = rgba_to_hsla(colors.on_surface_muted);
+    let border = color_with_alpha(colors.outline_variant, 0.45);
+    let (sev_bg, sev_fg) = severity_colors(entry.severity, preset);
+
+    div()
+        .id(("wb-row", entry.seq as usize))
+        .h(px(row_height))
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .bg(base_bg)
+        .border_b_1()
+        .border_color(border)
+        .cursor_pointer()
+        .when(!selected, |this| this.hover(move |s| s.bg(hover_bg)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.select_entry(entry_ix, cx);
+            }),
+        )
+        .child(
+            div()
+                .w(px(56.0))
+                .flex_shrink_0()
+                .font_family(mono_font.clone())
+                .text_size(px(11.0))
+                .text_color(muted)
+                .whitespace_nowrap()
+                .child(format!("#{:05}", entry.seq)),
+        )
+        .child(render_severity_pill(
+            entry.severity.tag(),
+            sev_bg,
+            sev_fg,
+            preset.style.radius.sm,
+        ))
+        .child(
+            div()
+                .w(px(88.0))
+                .flex_shrink_0()
+                .font_family(mono_font.clone())
+                .text_size(px(11.0))
+                .text_color(muted)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(entry.module()),
+        )
+        .child(
+            // Static bilingual message + hardware clip (no per-row `.text_ellipsis()`): avoids
+            // 20-26 DirectWrite CJK+Latin truncation re-shaping calls on every 1px resize frame
+            // while column 1 (`SEQ`) already displays the unique `#00001` identifier.
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(12.0))
+                .text_color(fg)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(entry.message()),
+        )
+        .child(
+            div()
+                .w(px(52.0))
+                .flex_shrink_0()
+                .font_family(mono_font.clone())
+                .text_size(px(11.0))
+                .text_color(muted)
+                .text_right()
+                .whitespace_nowrap()
+                .child(format!("{}ms", entry.latency_ms)),
+        )
+        .into_any_element()
+}
+
+fn render_severity_pill(
+    tag: &'static str,
+    bg: gpui_kit::Hsla,
+    fg: gpui_kit::Hsla,
+    radius: f32,
+) -> impl IntoElement {
+    div()
+        .w(px(46.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .px(px(5.0))
+                .py(px(1.0))
+                .rounded(px(radius))
+                .bg(bg)
+                .text_color(fg)
+                .text_size(px(10.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .child(tag),
+        )
+}

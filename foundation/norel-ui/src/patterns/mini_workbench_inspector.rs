@@ -1,0 +1,303 @@
+//! Right-hand detail inspector pane for [`super::MiniWorkbench`].
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::{
+    Context, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
+};
+use norel_design::preset::DesignPreset;
+use norel_design::spec::SurfaceLevel;
+
+use super::mini_workbench::MiniWorkbench;
+use super::mini_workbench_data::{DiagnosticEntry, EventSeverity, ScopeDemoMode};
+use crate::feedback::NorelFeedbackLayer;
+use crate::stable_slot::NorelStableSlot;
+use crate::surface::NorelSurface;
+use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
+
+pub(super) fn render_inspector_pane(
+    entry: Option<DiagnosticEntry>,
+    scope_mode: ScopeDemoMode,
+    bg_scrolls: usize,
+    preset: &DesignPreset,
+    cx: &mut Context<MiniWorkbench>,
+) -> impl IntoElement + use<> {
+    let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
+    let mono = norel_mono_font(cx);
+
+    let detail_card = match entry {
+        Some(item) => render_entry_card(item, preset, mono, cx).into_any_element(),
+        None => NorelSurface::new(SurfaceLevel::Default)
+            .card()
+            .p(px(14.0))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(muted)
+                    .child("No diagnostic entry matches the current filter."),
+            )
+            .into_any_element(),
+    };
+    let scope_demo = render_scope_demo_card(scope_mode, bg_scrolls, preset, cx);
+
+    NorelSurface::new(SurfaceLevel::Low)
+        .rounded_none()
+        .h_full()
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(12.0))
+        .child(
+            div()
+                .size_full()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(detail_card)
+                .child(scope_demo),
+        )
+}
+
+fn render_scope_demo_card(
+    scope_mode: ScopeDemoMode,
+    bg_scrolls: usize,
+    preset: &DesignPreset,
+    cx: &mut Context<MiniWorkbench>,
+) -> impl IntoElement + use<> {
+    let colors = &preset.style.colors;
+    let fg = rgba_to_hsla(colors.on_surface);
+    let muted = rgba_to_hsla(colors.on_surface_muted);
+    let scope = scope_mode.to_scope(colors.primary);
+    let card_radius = scope.radius_override.unwrap_or(preset.style.radius.card);
+
+    NorelSurface::new(SurfaceLevel::Default)
+        .card()
+        .scope(scope)
+        .min_w(px(0.0))
+        .child(
+            NorelFeedbackLayer::new("wb-scope-feedback")
+                .corner_radius(px(card_radius))
+                .scope(scope)
+                .p(px(12.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cycle_scope_demo(cx);
+                }))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .min_w(px(0.0))
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .min_w(px(0.0))
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child("Local NorelScope Override"),
+                                )
+                                .child(
+                                    NorelStableSlot::label(
+                                        scope_mode.label(),
+                                        ScopeDemoMode::ALL_LABELS,
+                                    )
+                                    .center()
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(preset.style.radius.sm))
+                                    .border_1()
+                                    .border_color(rgba_to_hsla(colors.outline_variant))
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(fg),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .text_size(px(11.5))
+                                .text_color(muted)
+                                .child(format!(
+                                    "Active preset: {} ({}) · Click card for Ink Ripple / scope cycle · Bg scrolls: {}",
+                                    preset.id.label(),
+                                    preset.style.surface_policy.label(),
+                                    bg_scrolls
+                                )),
+                        ),
+                ),
+        )
+}
+
+fn render_entry_card(
+    item: DiagnosticEntry,
+    preset: &DesignPreset,
+    mono_font: SharedString,
+    cx: &mut Context<MiniWorkbench>,
+) -> impl IntoElement {
+    let colors = &preset.style.colors;
+    let fg = rgba_to_hsla(colors.on_surface);
+    let muted = rgba_to_hsla(colors.on_surface_muted);
+    let ctrl_size = density_control_size(preset.style.density);
+    let (sev_bg, sev_fg) = severity_colors(item.severity, preset);
+    let header = render_entry_header(item, preset, mono_font.clone(), sev_bg, sev_fg);
+
+    NorelSurface::new(SurfaceLevel::Default)
+        .card()
+        .min_w(px(0.0))
+        .p(px(14.0))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(header)
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .text_size(px(preset.style.typography.body_px))
+                        .text_color(fg)
+                        .child(item.summary_string()),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .font_family(mono_font)
+                        .text_size(px(11.5))
+                        .text_color(muted)
+                        .child(format!(
+                            "module: {} · pinned: {}",
+                            item.module(),
+                            if item.pinned { "yes" } else { "no" }
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .pt(px(4.0))
+                        .child(
+                            Button::new("wb-toggle-pin")
+                                .with_size(ctrl_size)
+                                .outline()
+                                .icon(if item.pinned {
+                                    IconName::StarFill
+                                } else {
+                                    IconName::Star
+                                })
+                                .child(NorelStableSlot::label(
+                                    if item.pinned { "Unpin" } else { "Pin Event" },
+                                    ["Pin Event", "Unpin"],
+                                ))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_selected_pin(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("wb-open-sheet")
+                                .with_size(ctrl_size)
+                                .primary()
+                                .icon(IconName::PanelRightOpen)
+                                .label("Inspect Sheet")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_inspector_sheet(window, cx);
+                                })),
+                        ),
+                ),
+        )
+}
+
+fn render_entry_header(
+    item: DiagnosticEntry,
+    preset: &DesignPreset,
+    mono_font: SharedString,
+    sev_bg: gpui_kit::Hsla,
+    sev_fg: gpui_kit::Hsla,
+) -> impl IntoElement {
+    let fg = rgba_to_hsla(preset.style.colors.on_surface);
+    let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
+    let seq = item.seq;
+
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .min_w(px(0.0))
+        .gap(px(6.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(preset.style.radius.sm))
+                        .bg(sev_bg)
+                        .text_color(sev_fg)
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .child(item.severity.tag()),
+                )
+                .child(
+                    div()
+                        .font_family(mono_font.clone())
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .whitespace_nowrap()
+                        .child(format!("Event #{seq:05}")),
+                ),
+        )
+        .child(
+            NorelStableSlot::label(
+                format!("{} · {:3} ms", item.timestamp_string(), item.latency_ms),
+                ["23:59:59 · 999 ms"],
+            )
+            .end()
+            .font_family(mono_font)
+            .text_size(px(11.0))
+            .text_color(muted),
+        )
+}
+
+pub(super) fn severity_colors(
+    severity: EventSeverity,
+    preset: &DesignPreset,
+) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    let c = &preset.style.colors;
+    match severity {
+        EventSeverity::Info => (
+            rgba_to_hsla(c.secondary_container),
+            rgba_to_hsla(c.on_secondary_container),
+        ),
+        EventSeverity::Success => (
+            rgba_to_hsla(c.success_container),
+            rgba_to_hsla(c.on_success_container),
+        ),
+        EventSeverity::Warning => (
+            rgba_to_hsla(c.warning_container),
+            rgba_to_hsla(c.on_warning_container),
+        ),
+        EventSeverity::Error => (
+            rgba_to_hsla(c.danger_container),
+            rgba_to_hsla(c.on_danger_container),
+        ),
+    }
+}

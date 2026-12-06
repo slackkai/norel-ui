@@ -1,0 +1,34 @@
+[package]
+name = "norel-studio"
+description = "Three-pane native desktop Design System Studio for Norel."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["backend-gpui-fast"]
+backend-gpui-fast = [
+    "norel-ui/backend-gpui-fast",
+    "gpui-kit/gpui-fast",
+    "gpui-kit/component",
+    "gpui-kit/assets",
+]
+backend-gpui-pre = [
+    "norel-ui/backend-gpui-pre",
+    "gpui-kit/gpui-pre",
+    "gpui-kit/component",
+    "gpui-kit/assets",
+]
+
+[dependencies]
+gpui-kit.workspace = true
+norel-design.workspace = true
+norel-ui.workspace = true

@@ -1,0 +1,354 @@
+diff --git a/src/fast/frame.rs b/src/fast/frame.rs
+index 8279856..0a8205e 100644
+--- a/src/fast/frame.rs
++++ b/src/fast/frame.rs
+@@ -289,8 +289,12 @@ pub(crate) fn draw_scene_masked(
+             upload(target, pipelines, scene)?;
+             upload_paths(target, pipelines, frame, scene)?;
+             if let (Some(depth_scale), Some(viewport)) = (target.depth_scale, viewport.as_ref()) {
+-                let depth = gpui::quad_depth(quad_cursor, depth_scale);
+-                set_depth_range(device_context, viewport, depth, depth);
++                if matches!(&batch, PrimitiveBatch::Quads(_)) {
++                    set_depth_range(device_context, viewport, 0.0, 1.0);
++                } else {
++                    let depth = gpui::quad_depth(quad_cursor, depth_scale);
++                    set_depth_range(device_context, viewport, depth, depth);
++                }
+             }
+             restore_upload = false;
+         }
+diff --git a/src/vsync.rs b/src/vsync.rs
+index 5121c41..5ac3d7d 100644
+--- a/src/vsync.rs
++++ b/src/vsync.rs
+@@ -22,6 +22,23 @@ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
+ 
+ const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
+ const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
++const MIN_RESIZE_PACE_INTERVAL: Duration = Duration::from_millis(8);
++const MAX_RESIZE_PACE_INTERVAL: Duration = Duration::from_millis(16);
++const RESIZE_PACE_JITTER_MARGIN: Duration = Duration::from_micros(500);
++
++pub(crate) fn display_refresh_interval() -> Duration {
++    let mut interval = get_dwm_interval()
++        .unwrap_or(DEFAULT_VSYNC_INTERVAL)
++        .max(VSYNC_INTERVAL_THRESHOLD);
++    // Double high-refresh intervals (>125Hz) to an integer harmonic >= 8ms (~82-125Hz) so
++    // heavy pages finish inside one slot and high-rate WM_SIZE bursts coalesce cleanly.
++    while interval < MIN_RESIZE_PACE_INTERVAL {
++        interval *= 2;
++    }
++    interval
++        .min(MAX_RESIZE_PACE_INTERVAL)
++        .saturating_sub(RESIZE_PACE_JITTER_MARGIN)
++}
+ 
+ pub(crate) struct VSyncProvider {
+     interval: Duration,
+diff --git a/src/window.rs b/src/window.rs
+index 3a8db11..9bd836d 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -21,6 +21,7 @@ use windows::{
+         Foundation::*,
+         Graphics::Dwm::*,
+         Graphics::Gdi::*,
++        Media::{TIMERR_NOERROR, timeBeginPeriod, timeEndPeriod},
+         System::{
+             Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Ole::*, SystemServices::*,
+         },
+@@ -43,6 +44,75 @@ impl std::ops::Deref for WindowsWindow {
+     }
+ }
+ 
++pub(crate) struct ResizeLoopState {
++    pub(crate) pending_size: Cell<Option<Size<DevicePixels>>>,
++    pub(crate) in_size_move: Cell<bool>,
++    high_res_timer_active: Cell<bool>,
++    last_draw: Cell<Option<Instant>>,
++    pace_interval: Cell<Duration>,
++}
++
++impl Default for ResizeLoopState {
++    fn default() -> Self {
++        Self {
++            pending_size: Cell::new(None),
++            in_size_move: Cell::new(false),
++            high_res_timer_active: Cell::new(false),
++            last_draw: Cell::new(None),
++            pace_interval: Cell::new(Duration::from_millis(8)),
++        }
++    }
++}
++
++impl ResizeLoopState {
++    pub(crate) fn begin_size_move(&self) {
++        self.in_size_move.set(true);
++        self.pace_interval
++            .set(crate::vsync::display_refresh_interval());
++        self.last_draw.set(None);
++        if !self.high_res_timer_active.get() && unsafe { timeBeginPeriod(1) } == TIMERR_NOERROR {
++            self.high_res_timer_active.set(true);
++        }
++    }
++
++    pub(crate) fn end_size_move(&self) {
++        self.in_size_move.set(false);
++        self.last_draw.set(None);
++        self.release_timer_resolution();
++    }
++
++    fn release_timer_resolution(&self) {
++        if self.high_res_timer_active.replace(false) {
++            unsafe {
++                timeEndPeriod(1);
++            }
++        }
++    }
++
++    #[inline]
++    pub(crate) fn should_draw_now(&self, now: Instant) -> bool {
++        self.last_draw
++            .get()
++            .is_none_or(|last| now.saturating_duration_since(last) >= self.pace_interval.get())
++    }
++
++    #[inline]
++    pub(crate) fn record_draw(&self, now: Instant) {
++        self.last_draw.set(Some(now));
++    }
++
++    #[inline]
++    pub(crate) fn has_pending_size(&self) -> bool {
++        self.pending_size.get().is_some()
++    }
++}
++
++impl Drop for ResizeLoopState {
++    fn drop(&mut self) {
++        self.release_timer_resolution();
++    }
++}
++
+ pub struct WindowsWindowState {
+     pub origin: Cell<Point<Pixels>>,
+     pub logical_size: Cell<Size<Pixels>>,
+@@ -94,6 +164,7 @@ pub struct WindowsWindowState {
+     hwnd: HWND,
+     pub(crate) a11y: RefCell<Option<A11yState>>,
+     pub mouse_position: Cell<Point<Pixels>>,
++    pub(crate) resize_loop: ResizeLoopState,
+ }
+ 
+ pub(crate) struct WindowsWindowInner {
+@@ -200,6 +271,7 @@ impl WindowsWindowState {
+             direct_manipulation,
+             a11y: RefCell::new(None),
+             mouse_position: Cell::new(Point::default()),
++            resize_loop: ResizeLoopState::default(),
+         })
+     }
+ 
+@@ -263,6 +335,15 @@ impl WindowsWindowState {
+ }
+ 
+ impl WindowsWindowInner {
++    pub(crate) fn flush_pending_renderer_resize(&self) -> bool {
++        if let Some(size) = self.state.resize_loop.pending_size.take() {
++            crate::fast::device_recovery::resize(self, size);
++            true
++        } else {
++            false
++        }
++    }
++
+     /// Whether the window is being presented: shown and not minimized. Windows
+     /// has no notification for a window fully covered by other windows, so
+     /// that case reports `Visible`.
+@@ -1048,6 +1129,7 @@ impl PlatformWindow for WindowsWindow {
+     }
+ 
+     fn draw(&self, scene: &Scene) {
++        self.0.flush_pending_renderer_resize();
+         self.state
+             .renderer
+             .borrow_mut()
+@@ -1057,6 +1139,7 @@ impl PlatformWindow for WindowsWindow {
+     }
+ 
+     fn draw_composed(&self, scene: ComposedScene<'_>) {
++        self.0.flush_pending_renderer_resize();
+         crate::fast::composition::draw_composed(self, scene);
+         crate::fast::frame_schedule::schedule_frame(self);
+     }
+@@ -1075,6 +1158,7 @@ impl PlatformWindow for WindowsWindow {
+ 
+     #[cfg(feature = "test-support")]
+     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        self.0.flush_pending_renderer_resize();
+         self.state
+             .renderer
+             .borrow_mut()
+diff --git a/src/events.rs b/src/events.rs
+index 2359a0e..8edf731 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -1,5 +1,5 @@
+ // Modified by Longbridge for gpui-fast.
+-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
++use std::{cell::Cell, rc::Rc, sync::atomic::Ordering, time::Instant};
+ 
+ use anyhow::Context as _;
+ use gpui_util::ResultExt;
+@@ -100,15 +100,18 @@ impl WindowsWindowInner {
+             WM_ACTIVATE => self.handle_activate_msg(wparam),
+             WM_CREATE => self.handle_create_msg(handle),
+             WM_MOVE => self.handle_move_msg(handle, lparam),
+-            WM_SIZE => self.handle_size_msg(wparam, lparam),
++            WM_SIZE => self.handle_size_msg(handle, wparam, lparam),
+             WM_GETMINMAXINFO => self.handle_get_min_max_info_msg(lparam),
+-            WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
+-            WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
++            WM_ENTERSIZEMOVE => self.handle_size_move_loop(handle, true),
++            WM_ENTERMENULOOP => self.handle_size_move_loop(handle, false),
++            WM_EXITSIZEMOVE => self.handle_size_move_loop_exit(handle, true),
++            WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle, false),
+             WM_TIMER => self.handle_timer_msg(handle, wparam),
+             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
+             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
+             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
+             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
++            WM_ERASEBKGND => Some(1),
+             WM_PAINT => self.handle_paint_msg(handle),
+             WM_CLOSE => self.handle_close_msg(),
+             WM_DESTROY => self.handle_destroy_msg(handle),
+@@ -223,7 +226,12 @@ impl WindowsWindowInner {
+         Some(0)
+     }
+ 
+-    fn handle_size_msg(self: &Rc<Self>, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
++    fn handle_size_msg(
++        self: &Rc<Self>,
++        handle: HWND,
++        wparam: WPARAM,
++        lparam: LPARAM,
++    ) -> Option<isize> {
+         // Minimizing and restoring both arrive as `WM_SIZE`; the deferred report
+         // reads `IsIconic` at delivery, so one call covers both directions.
+         self.report_visibility();
+@@ -231,6 +239,7 @@ impl WindowsWindowInner {
+         // Don't resize the renderer when the window is minimized, but record that it was minimized so
+         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
+         if wparam.0 == SIZE_MINIMIZED as usize {
++            self.state.resize_loop.pending_size.set(None);
+             self.state
+                 .restore_from_minimized
+                 .set(self.state.callbacks.request_frame.take());
+@@ -252,12 +261,13 @@ impl WindowsWindowInner {
+             should_resize_renderer = true;
+         }
+ 
+-        self.handle_size_change(new_size, scale_factor, should_resize_renderer);
++        self.handle_size_change(handle, new_size, scale_factor, should_resize_renderer);
+         Some(0)
+     }
+ 
+     fn handle_size_change(
+         &self,
++        handle: HWND,
+         device_size: Size<DevicePixels>,
+         scale_factor: f32,
+         should_resize_renderer: bool,
+@@ -266,15 +276,27 @@ impl WindowsWindowInner {
+ 
+         self.state.logical_size.set(new_logical_size);
+         if should_resize_renderer {
+-            crate::fast::device_recovery::resize(self, device_size);
++            self.state.resize_loop.pending_size.set(Some(device_size));
+         }
+         if let Some(mut callback) = self.state.callbacks.resize.take() {
+             callback(new_logical_size, scale_factor);
+             self.state.callbacks.resize.set(Some(callback));
+         }
++        if should_resize_renderer && self.state.resize_loop.in_size_move.get() {
++            let now = Instant::now();
++            if self.state.resize_loop.should_draw_now(now) {
++                self.state.resize_loop.record_draw(now);
++                self.draw_window(handle, false);
++            } else {
++                crate::fast::frame_schedule::validate_current_paint(handle);
++            }
++        }
+     }
+ 
+-    fn handle_size_move_loop(&self, handle: HWND) -> Option<isize> {
++    fn handle_size_move_loop(&self, handle: HWND, is_size_move: bool) -> Option<isize> {
++        if is_size_move {
++            self.state.resize_loop.begin_size_move();
++        }
+         unsafe {
+             let ret = SetTimer(
+                 Some(handle),
+@@ -292,10 +314,16 @@ impl WindowsWindowInner {
+         None
+     }
+ 
+-    fn handle_size_move_loop_exit(&self, handle: HWND) -> Option<isize> {
++    fn handle_size_move_loop_exit(&self, handle: HWND, is_size_move: bool) -> Option<isize> {
+         unsafe {
+             KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
+         }
++        if is_size_move {
++            self.state.resize_loop.end_size_move();
++            if self.state.resize_loop.has_pending_size() {
++                self.draw_window(handle, false);
++            }
++        }
+         None
+     }
+ 
+@@ -305,6 +333,15 @@ impl WindowsWindowInner {
+             while let Some(Ok(runnable)) = runnables.next() {
+                 WindowsDispatcher::execute_runnable(runnable);
+             }
++            if self.state.resize_loop.in_size_move.get() {
++                let now = Instant::now();
++                if !self.state.resize_loop.should_draw_now(now) {
++                    return Some(0);
++                }
++                if self.state.resize_loop.has_pending_size() {
++                    self.state.resize_loop.record_draw(now);
++                }
++            }
+             self.handle_paint_msg(handle)
+         } else {
+             None
+@@ -323,6 +360,8 @@ impl WindowsWindowInner {
+     }
+ 
+     fn handle_destroy_msg(&self, handle: HWND) -> Option<isize> {
++        let _ = unsafe { KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID) };
++        self.state.resize_loop.end_size_move();
+         crate::fast::teardown::on_destroy(&self.state.fast_teardown, handle);
+         let callback = { self.state.callbacks.close.take() };
+         // Re-enable parent window if this was a modal dialog
+@@ -918,7 +957,7 @@ impl WindowsWindowInner {
+                 // SetWindowPos may not send WM_SIZE for maximized windows in some cases,
+                 // so we manually update the size to ensure proper rendering
+                 let device_size = size(DevicePixels(width), DevicePixels(height));
+-                self.handle_size_change(device_size, new_scale_factor, true);
++                self.handle_size_change(handle, device_size, new_scale_factor, true);
+             }
+         } else {
+             // For non-maximized windows, use the suggested RECT from the system
+@@ -1379,7 +1418,9 @@ impl WindowsWindowInner {
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
+         crate::fast::frame_schedule::validate_current_paint(handle);
+-        crate::fast::device_recovery::retry_resize(self);
++        if !self.flush_pending_renderer_resize() {
++            crate::fast::device_recovery::retry_resize(self);
++        }
+         #[cfg(test)]
+         crate::fast::native_tests::paint_started(handle);
+ 

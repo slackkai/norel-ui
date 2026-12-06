@@ -1,0 +1,19 @@
+[package]
+name = "norel-design"
+description = "Zero-UI pure-Rust design system kernel, presets, PAL, keymap, and pane contracts for Norel."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[dependencies]
+material-colors = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

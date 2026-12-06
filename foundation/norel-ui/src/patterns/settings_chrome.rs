@@ -1,0 +1,306 @@
+//! Header, category sidebar, and `NorelExpand` unsaved-changes banner for
+//! [`super::SettingsPattern`].
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::{
+    Context, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, px,
+};
+use norel_design::preset::DesignPreset;
+use norel_design::spec::SurfaceLevel;
+
+use super::settings::SettingsPattern;
+use super::settings_data::{SETTING_COUNT, SettingsCategory};
+use crate::expand::NorelExpand;
+use crate::feedback::NorelFeedbackLayer;
+use crate::stable_slot::NorelStableSlot;
+use crate::surface::NorelSurface;
+use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
+
+/// Renders the top search bar and narrow-mode `TabBar::underline()` category switcher.
+pub(super) fn render_header(
+    pattern: &SettingsPattern,
+    narrow: bool,
+    match_count: usize,
+    preset: &DesignPreset,
+    cx: &mut Context<SettingsPattern>,
+) -> impl IntoElement + use<> {
+    let colors = &preset.style.colors;
+    let ctrl_size = density_control_size(preset.style.density);
+    let fg = rgba_to_hsla(colors.on_surface);
+    let muted = rgba_to_hsla(colors.on_surface_muted);
+    let mono_font = norel_mono_font(cx);
+    let status = if pattern.is_searching() {
+        format!("{match_count} / {SETTING_COUNT} matched")
+    } else {
+        format!("{SETTING_COUNT} settings · 4 groups")
+    };
+
+    NorelSurface::new(SurfaceLevel::Low)
+        .rounded_none()
+        .w_full()
+        .px(px(14.0))
+        .pt(px(10.0))
+        .pb(px(if narrow { 4.0 } else { 10.0 }))
+        .border_b_1()
+        .border_color(rgba_to_hsla(colors.outline_variant))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(Icon::new(IconName::Settings).size(px(15.0)).text_color(fg))
+                        .child(
+                            div()
+                                .text_size(px(preset.style.typography.subheading_px))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child("Workspace Settings"),
+                        ),
+                )
+                .child(
+                    NorelStableSlot::label(status, ["12 settings · 4 groups", "12 / 12 matched"])
+                        .end()
+                        .font_family(mono_font)
+                        .text_size(px(11.0))
+                        .text_color(muted),
+                ),
+        )
+        .child(
+            div().w_full().min_w(px(0.0)).child(
+                Input::new(pattern.search_input_entity())
+                    .with_size(ctrl_size)
+                    .prefix(Icon::new(IconName::Search).small().text_color(muted))
+                    .cleanable(true),
+            ),
+        )
+        .when(narrow, |this| {
+            let tabs = TabBar::new("settings-narrow-tabs")
+                .underline()
+                .with_size(ctrl_size)
+                .selected_index(pattern.active_category().index())
+                .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                    this.select_category(SettingsCategory::from_index(*ix), window, cx);
+                }))
+                .child(Tab::new().label(SettingsCategory::Appearance.label()))
+                .child(Tab::new().label(SettingsCategory::Behavior.label()))
+                .child(Tab::new().label(SettingsCategory::Keybindings.label()))
+                .child(Tab::new().label(SettingsCategory::Network.label()));
+            this.child(div().w_full().min_w(px(0.0)).child(tabs))
+        })
+}
+
+/// Renders the smooth `NorelExpand` unsaved-changes banner.
+pub(super) fn render_dirty_bar(
+    is_dirty: bool,
+    display_count: usize,
+    preset: &DesignPreset,
+    cx: &mut Context<SettingsPattern>,
+) -> impl IntoElement + use<> {
+    let c = &preset.style.colors;
+    let ctrl_size = density_control_size(preset.style.density);
+    let mono = norel_mono_font(cx);
+
+    let bar = NorelSurface::new(SurfaceLevel::High)
+        .rounded_none()
+        .w_full()
+        .px(px(14.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(rgba_to_hsla(c.outline_variant))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .min_w(px(0.0))
+                .child(
+                    Icon::new(IconName::Info)
+                        .size(px(14.0))
+                        .text_color(rgba_to_hsla(c.primary)),
+                )
+                .child(
+                    NorelStableSlot::label(format!("{display_count} unsaved"), ["12 unsaved"])
+                        .center()
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(preset.style.radius.sm))
+                        .bg(rgba_to_hsla(c.primary_container))
+                        .font_family(mono)
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba_to_hsla(c.on_primary_container)),
+                )
+                .child(
+                    div()
+                        .text_size(px(preset.style.typography.caption_px))
+                        .text_color(rgba_to_hsla(c.on_surface))
+                        .child("Pending edits ready to commit."),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    Button::new("settings-reset-btn")
+                        .with_size(ctrl_size)
+                        .outline()
+                        .icon(IconName::Undo2)
+                        .label("Reset")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.reset_changes(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("settings-apply-btn")
+                        .with_size(ctrl_size)
+                        .primary()
+                        .icon(IconName::Check)
+                        .label("Apply")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.apply_changes(window, cx)),
+                        ),
+                ),
+        );
+
+    NorelExpand::new("settings-dirty-expand", is_dirty).child(bar)
+}
+
+/// Renders the left category navigation sidebar used on medium/wide stages (`>= 680px`).
+pub(super) fn render_category_sidebar(
+    pattern: &SettingsPattern,
+    preset: &DesignPreset,
+    cx: &mut Context<SettingsPattern>,
+) -> impl IntoElement + use<> {
+    let mono = norel_mono_font(cx);
+    let mut stack = div().flex().flex_col().gap(px(4.0));
+    for cat in SettingsCategory::ALL {
+        stack = stack.child(render_sidebar_row(pattern, cat, preset, &mono, cx));
+    }
+
+    NorelSurface::new(SurfaceLevel::Low)
+        .rounded_none()
+        .w(px(212.0))
+        .flex_shrink_0()
+        .h_full()
+        .min_h(px(0.0))
+        .border_r_1()
+        .border_color(rgba_to_hsla(preset.style.colors.outline_variant))
+        .p(px(10.0))
+        .child(stack)
+}
+
+fn render_sidebar_row(
+    pattern: &SettingsPattern,
+    cat: SettingsCategory,
+    preset: &DesignPreset,
+    mono: &SharedString,
+    cx: &mut Context<SettingsPattern>,
+) -> impl IntoElement + use<> {
+    let c = &preset.style.colors;
+    let sel = !pattern.is_searching() && pattern.active_category() == cat;
+    let dirty_in_cat = pattern.dirty_count_in(cat);
+    let fg = rgba_to_hsla(if sel {
+        c.on_secondary_container
+    } else {
+        c.on_surface
+    });
+    let sub_fg = rgba_to_hsla(if sel {
+        c.on_secondary_container
+    } else {
+        c.on_surface_muted
+    });
+    let radius = preset.style.radius.md;
+
+    let label_box = div()
+        .flex()
+        .flex_col()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(px(preset.style.typography.body_px))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(fg)
+                .child(cat.label()),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(sub_fg)
+                .child(cat.subtitle()),
+        );
+
+    div()
+        .rounded(px(radius))
+        .when(sel, |this| this.bg(rgba_to_hsla(c.secondary_container)))
+        .child(
+            NorelFeedbackLayer::new(("settings-cat", cat.index()))
+                .corner_radius(px(radius))
+                .px(px(10.0))
+                .py(px(8.0))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.select_category(cat, window, cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .min_w(px(0.0))
+                                .child(Icon::new(category_icon(cat)).size(px(15.0)).text_color(fg))
+                                .child(label_box),
+                        )
+                        .when(dirty_in_cat > 0, |this| {
+                            this.child(
+                                NorelStableSlot::label(format!("{dirty_in_cat}"), ["12"])
+                                    .center()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded(px(preset.style.radius.pill))
+                                    .bg(rgba_to_hsla(c.primary_container))
+                                    .font_family(mono.clone())
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgba_to_hsla(c.on_primary_container)),
+                            )
+                        }),
+                ),
+        )
+}
+
+fn category_icon(category: SettingsCategory) -> IconName {
+    match category {
+        SettingsCategory::Appearance => IconName::Palette,
+        SettingsCategory::Behavior => IconName::Settings2,
+        SettingsCategory::Keybindings => IconName::Cpu,
+        SettingsCategory::Network => IconName::Globe,
+    }
+}

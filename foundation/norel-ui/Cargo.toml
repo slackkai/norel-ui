@@ -1,0 +1,26 @@
+[package]
+name = "norel-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["backend-gpui-fast"]
+backend-gpui-fast = [
+    "gpui-kit/gpui-fast",
+    "gpui-kit/component",
+    "gpui-kit/assets",
+]
+backend-gpui-pre = [
+    "gpui-kit/gpui-pre",
+    "gpui-kit/component",
+    "gpui-kit/assets",
+]
+
+[dependencies]
+gpui-kit.workspace = true
+norel-design.workspace = true

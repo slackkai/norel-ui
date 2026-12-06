@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = [
+    "foundation/norel-design",
+    "foundation/norel-ui",
+    "apps/norel-studio",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/slackkai/norel-ui"
+readme = "README.md"
+keywords = ["gpui", "ui", "design-system", "rust", "desktop"]
+categories = ["gui"]
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+dbg_macro = "deny"
+too_many_lines = "deny"
+
+[workspace.dependencies]
+# Internal foundation crates
+norel-design = { path = "foundation/norel-design" }
+norel-ui = { path = "foundation/norel-ui", default-features = false }
+
+# Zero-UI design kernel dependencies (MIT OR Apache-2.0, 4-platform pure Rust)
+material-colors = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# GPUI ecosystem — default-features = false so `syntect` is NEVER pulled in
+gpui-kit = { version = "0.12", default-features = false }
+
+# Temporary upstream vendor patches — strictly isolated from workspace members.
+# See `docs/PATCHES.md` for exact diff rationale and removal checklist.
+[patch.crates-io]
+gpui-fast-windows = { path = "patches/gpui-fast-windows" }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
