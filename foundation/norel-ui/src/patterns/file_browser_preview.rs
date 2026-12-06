@@ -45,6 +45,11 @@ pub(super) fn render_preview_pane(
         None => render_empty_preview(preset).into_any_element(),
     };
 
+    let pad_y = if preset.style.radius.card >= 12.0 {
+        10.0
+    } else {
+        6.0
+    };
     NorelSurface::new(SurfaceLevel::Default)
         .card()
         .w(px(300.0))
@@ -53,7 +58,7 @@ pub(super) fn render_preview_pane(
         .min_h(px(0.0))
         .flex()
         .flex_col()
-        .py(px(6.0))
+        .py(px(pad_y))
         .child(
             div()
                 .id("fb-preview-scroll")
@@ -62,7 +67,7 @@ pub(super) fn render_preview_pane(
                 .min_h(px(0.0))
                 .overflow_y_scrollbar()
                 .px(px(14.0))
-                .py(px(8.0))
+                .py(px(6.0))
                 .child(body),
         )
 }

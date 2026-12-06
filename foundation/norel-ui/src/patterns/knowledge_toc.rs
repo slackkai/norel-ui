@@ -81,7 +81,7 @@ fn render_stats_card(
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()
-        .p(px(10.0))
+        .p(px(12.0))
         .flex()
         .flex_col()
         .gap(px(6.0))

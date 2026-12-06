@@ -270,6 +270,7 @@ impl FileBrowserPattern {
     fn render_table_header(
         &self,
         narrow: bool,
+        inner_r: f32,
         preset: &DesignPreset,
         mono: &SharedString,
         cx: &mut Context<Self>,
@@ -279,11 +280,11 @@ impl FileBrowserPattern {
         let active_dir = self.model.sort_direction();
 
         div()
-            .h(px(30.0))
+            .h(px(32.0))
             .flex_shrink_0()
             .px(px(10.0))
-            .border_b_1()
-            .border_color(rgba_to_hsla(c.outline_variant))
+            .mb(px(4.0))
+            .rounded(px(inner_r))
             .bg(rgba_to_hsla(c.surfaces.surface_container_low))
             .flex()
             .items_center()
@@ -338,8 +339,11 @@ impl FileBrowserPattern {
         preset: &DesignPreset,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let card_r = preset.style.radius.card;
+        let pad = if card_r >= 12.0 { 10.0 } else { 4.0 };
+        let inner_r = (card_r - pad).clamp(4.0, 12.0);
         let mono = norel_mono_font(cx);
-        let header = self.render_table_header(narrow, preset, &mono, cx);
+        let header = self.render_table_header(narrow, inner_r, preset, &mono, cx);
         let count = self.model.visible_count();
         let row_h = preset.style.spacing.list_row_height;
         let preset_snap = preset.clone();
@@ -357,12 +361,12 @@ impl FileBrowserPattern {
                             let node = this.model.node(row.node_id)?;
                             let sel = this.model.selected_id() == Some(row.node_id);
                             Some(render_file_row(
-                                vis_ix,
                                 row,
                                 node,
                                 sel,
                                 narrow,
                                 row_h,
+                                inner_r,
                                 &preset_snap,
                                 &mono,
                                 cx,
@@ -392,7 +396,7 @@ impl FileBrowserPattern {
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            .py(px(6.0))
+            .p(px(pad))
             .child(header)
             .child(body)
     }

@@ -86,9 +86,10 @@ fn render_type_ramp(preset: &DesignPreset, mono_font: &SharedString) -> Div {
         },
     ];
 
+    let total = samples.len();
     let mut list = v_flex().w_full().min_w(px(0.0)).gap(px(2.0));
-    for item in samples {
-        list = list.child(render_type_row(&item, preset, mono_font));
+    for (idx, item) in samples.into_iter().enumerate() {
+        list = list.child(render_type_row(&item, idx + 1 < total, preset, mono_font));
     }
 
     v_flex()
@@ -105,7 +106,12 @@ fn render_type_ramp(preset: &DesignPreset, mono_font: &SharedString) -> Div {
         )
 }
 
-fn render_type_row(item: &TypeSample, preset: &DesignPreset, mono_font: &SharedString) -> Div {
+fn render_type_row(
+    item: &TypeSample,
+    show_divider: bool,
+    preset: &DesignPreset,
+    mono_font: &SharedString,
+) -> Div {
     let colors = &preset.style.colors;
     let typo = &preset.style.typography;
     let mut text_el = div()
@@ -118,19 +124,17 @@ fn render_type_row(item: &TypeSample, preset: &DesignPreset, mono_font: &SharedS
         text_el = text_el.font_family(mono_font.clone());
     }
 
-    h_flex()
+    let mut row = h_flex()
         .w_full()
         .min_w(px(0.0))
         .py(px(10.0))
         .gap(px(12.0))
         .items_center()
         .justify_between()
-        .border_b_1()
-        .border_color(color_with_alpha(colors.outline_variant, 0.5))
         .child(
             NorelStableSlot::label(
                 item.role,
-                ["Display", "Title", "Section", "Body", "Caption", "Mono"],
+                ["Heading", "Subheading", "Body", "Caption", "Monospace"],
             )
             .start()
             .text_size(px(typo.caption_px))
@@ -151,7 +155,13 @@ fn render_type_row(item: &TypeSample, preset: &DesignPreset, mono_font: &SharedS
                 .font_family(mono_font.clone())
                 .text_color(rgba_hsla(colors.on_surface_muted))
                 .child(item.metric.clone()),
-        )
+        );
+    if show_divider {
+        row = row
+            .border_b_1()
+            .border_color(color_with_alpha(colors.outline_variant, 0.5));
+    }
+    row
 }
 
 fn render_font_and_density_cards(

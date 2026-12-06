@@ -73,24 +73,22 @@ pub(super) fn render_sort_header(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_file_row(
-    vis_ix: usize,
     row: VisibleFileRow,
     node: &FileNode,
     selected: bool,
     narrow: bool,
     row_h: f32,
+    row_r: f32,
     preset: &DesignPreset,
     mono: &SharedString,
     cx: &mut Context<FileBrowserPattern>,
 ) -> AnyElement {
     let c = &preset.style.colors;
-    let base_bg = rgba_to_hsla(if selected {
-        c.secondary_container
-    } else if vis_ix.is_multiple_of(2) {
-        c.surfaces.surface_container
+    let base_bg = if selected {
+        rgba_to_hsla(c.secondary_container)
     } else {
-        c.surfaces.surface_container_low
-    });
+        Hsla::transparent_black()
+    };
     let hover_bg = color_with_alpha(c.on_surface, preset.feedback.hover_opacity);
     let fg = rgba_to_hsla(if selected {
         c.on_secondary_container
@@ -107,23 +105,23 @@ pub(super) fn render_file_row(
     } else {
         c.on_surface_muted
     });
-    let border = color_with_alpha(c.outline_variant, 0.35);
+    let divider = color_with_alpha(c.outline_variant, 0.28);
     let indent_px = 10.0 + (row.depth.min(6) as f32) * 16.0;
 
-    div()
+    // Rounded interactive row sits cleanly inside card padding without `.overflow_hidden()`
+    // on the rounded node itself (preserving zero `FastRoundedClip` layers).
+    let content = div()
         .id(("fb-row", node.id))
-        .h(px(row_h))
+        .flex_1()
         .w_full()
         .min_w(px(0.0))
-        .overflow_hidden()
         .pl(px(indent_px))
         .pr(px(10.0))
+        .rounded(px(row_r))
         .flex()
         .items_center()
         .gap(px(8.0))
         .bg(base_bg)
-        .border_b_1()
-        .border_color(border)
         .cursor_pointer()
         .when(!selected, |this| this.hover(move |s| s.bg(hover_bg)))
         .on_mouse_down(
@@ -155,6 +153,17 @@ pub(super) fn render_file_row(
                     .text_size(px(11.0))
                     .text_color(muted),
             )
+        });
+
+    div()
+        .h(px(row_h))
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .child(content)
+        .when(!selected, |this| {
+            this.child(div().mx(px(10.0)).h(px(1.0)).flex_shrink_0().bg(divider))
         })
         .into_any_element()
 }
