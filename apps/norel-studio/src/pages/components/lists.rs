@@ -6,10 +6,11 @@
 
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    Div, InteractiveElement as _, ParentElement as _, SharedString,
+    Div, Entity, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use norel_design::{DesignPreset, SurfaceLevel};
+use norel_ui::upstream::DiffState;
 use norel_ui::{
     NorelButton, NorelButtonVariant, NorelDivider, NorelDropdownMenu, NorelInputFrame,
     NorelMenuItem, NorelProgress, NorelProgressTone, NorelSelect, NorelSurface, NorelSwitch,
@@ -18,6 +19,7 @@ use norel_ui::{
 
 use super::lists_cards::{render_kbd_and_empty_row, render_skeleton_card};
 use super::lists_charts::render_charts_section;
+use super::lists_desktop::render_lists_desktop_section;
 use super::lists_kit::{render_avatars_and_list_rows_card, render_badges_and_chips_card};
 use super::lists_superset::render_superset_data_and_tree_section;
 use super::lists_table::LiveStructuredDataList;
@@ -29,6 +31,7 @@ pub fn render_lists_and_data(
     preset: &DesignPreset,
     state: &StudioDemoState,
     entities: &ListsEntities,
+    diff: &Entity<DiffState>,
     mono_font: &SharedString,
     on_action: DemoActionHandler,
 ) -> Div {
@@ -39,11 +42,18 @@ pub fn render_lists_and_data(
         .gap(px(spacing.xl))
         .child(render_page_header(
             "Lists & Data Views",
-            "Adaptive pickers, sortable data tables, expandable trees, HCT data charts, virtualized rows, progress rings, and keycaps.",
+            "Adaptive pickers, sortable data tables, expandable trees, pagination, code diffs, accordions, HCT data charts, virtualized rows, and keycaps.",
             preset,
         ))
         .child(render_superset_data_and_tree_section(
             preset, entities, mono_font,
+        ))
+        .child(render_lists_desktop_section(
+            preset,
+            state,
+            diff,
+            mono_font,
+            on_action.clone(),
         ))
         .child(NorelDivider::horizontal().label("HCT Data Visualization"))
         .child(render_charts_section(preset))

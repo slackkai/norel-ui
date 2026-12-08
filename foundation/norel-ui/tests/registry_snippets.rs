@@ -25,21 +25,36 @@ const SNIPPET_VERIFIED_IDS: &[&str] = &[
     "expand",
     "scope-box",
     "settings-pattern",
+    "rating",
+    "calendar-frame",
+    "date-picker",
+    "time-field",
+    "color-picker",
+    "pagination",
+    "diff-frame",
+    "accordion",
+    "hover-card",
+    "dock-skin",
 ];
 
-#[allow(dead_code)]
+#[allow(dead_code, clippy::needless_borrow)]
 mod snippets {
     use norel_ui::gpui_kit::component::IconName;
     use norel_ui::gpui_kit::{
         App, AppContext as _, Entity, IntoElement, ParentElement as _, Styled as _, Window, px,
     };
     use norel_ui::norel_design::{Density, NorelScope};
+    use norel_ui::upstream::{
+        CalendarState, ColorPickerState, DatePickerState, DiffState, DockArea, TimeFieldState,
+    };
     use norel_ui::{
-        NorelBadge, NorelButton, NorelCallout, NorelCheckbox, NorelChip, NorelDropdownMenu,
-        NorelExpand, NorelMenuItem, NorelNavItem, NorelNavRail, NorelProgress, NorelRadioGroup,
-        NorelRadioOption, NorelScopeBox, NorelSegmentItem, NorelSegmentedControl,
-        NorelSmoothScroll, NorelSurface, NorelSwitch, NorelTabItem, NorelTabs, ScrollbarVisibility,
-        SettingsPattern,
+        NorelAccordion, NorelAccordionItem, NorelBadge, NorelButton, NorelCalendarFrame,
+        NorelCallout, NorelCheckbox, NorelChip, NorelColorPicker, NorelDatePicker, NorelDiffFrame,
+        NorelDockFrame, NorelDropdownMenu, NorelExpand, NorelHoverCard, NorelMenuItem,
+        NorelNavItem, NorelNavRail, NorelPagination, NorelProgress, NorelRadioGroup,
+        NorelRadioOption, NorelRating, NorelScopeBox, NorelSegmentItem, NorelSegmentedControl,
+        NorelSmoothScroll, NorelSurface, NorelSwitch, NorelTabItem, NorelTabs, NorelTimeField,
+        ScrollbarVisibility, SettingsPattern,
     };
 
     fn button() -> impl IntoElement {
@@ -160,6 +175,68 @@ mod snippets {
     fn settings_pattern(window: &mut Window, cx: &mut App) -> Entity<SettingsPattern> {
         cx.new(|cx| SettingsPattern::new(window, cx))
     }
+
+    fn rating() -> impl IntoElement {
+        NorelRating::new("quality")
+            .label("Rate this build")
+            .value(4)
+            .on_change(|_value, _, _| {})
+    }
+
+    fn calendar_frame(calendar: &Entity<CalendarState>) -> impl IntoElement {
+        NorelCalendarFrame::new(&calendar)
+            .title("Release window")
+            .number_of_months(1)
+    }
+
+    fn date_picker(date: &Entity<DatePickerState>) -> impl IntoElement {
+        NorelDatePicker::new(&date)
+            .placeholder("Pick a date")
+            .cleanable(true)
+    }
+
+    fn time_field(time: &Entity<TimeFieldState>) -> impl IntoElement {
+        NorelTimeField::new(&time).invalid(false)
+    }
+
+    fn color_picker(color: &Entity<ColorPickerState>) -> impl IntoElement {
+        NorelColorPicker::new(&color)
+            .label("Accent")
+            .contrast_pill(true)
+    }
+
+    fn pagination() -> impl IntoElement {
+        NorelPagination::new("pages")
+            .current_page(3)
+            .total_pages(12)
+            .on_change(|_page, _, _| {})
+    }
+
+    fn diff_frame(diff: &Entity<DiffState>) -> impl IntoElement {
+        NorelDiffFrame::new(&diff)
+            .title("src/lib.rs")
+            .body_height(px(320.0))
+    }
+
+    // Keep verbatim single-line chain (rustfmt adds a trailing comma if wrapped).
+    #[rustfmt::skip]
+    fn accordion() -> impl IntoElement {
+        NorelAccordion::new("faq")
+            .item(NorelAccordionItem::new("What is Norel?").open(true).child("A design system."))
+            .item(NorelAccordionItem::new("Is it fast?").child("0% idle CPU."))
+    }
+
+    fn hover_card() -> impl IntoElement {
+        NorelHoverCard::new("user-card")
+            .trigger(NorelButton::new("user").label("@kai").ghost())
+            .content(|_, _, _| "Lead maintainer")
+    }
+
+    fn dock_skin(area: &Entity<DockArea>) -> impl IntoElement {
+        NorelDockFrame::new(&area)
+            .title("Workspace")
+            .body_height(px(420.0))
+    }
 }
 
 /// Drops whitespace outside double-quoted string literals so `rustfmt` line-wrapping
@@ -192,7 +269,7 @@ fn normalize_ws(src: &str) -> String {
 fn registry_metadata_json_export_and_compositions_are_valid() {
     let reg = ComponentRegistry::builtin();
     assert_eq!(reg.schema_version, 1);
-    assert_eq!(reg.len(), 53);
+    assert_eq!(reg.len(), 63);
     assert!(!reg.is_empty());
 
     let mut seen_ids = HashSet::with_capacity(reg.len());
@@ -245,14 +322,14 @@ fn registry_metadata_json_export_and_compositions_are_valid() {
     let Some(components) = parsed["components"].as_array() else {
         panic!("registry JSON missing components array");
     };
-    assert_eq!(components.len(), 53);
+    assert_eq!(components.len(), 63);
 }
 
 #[test]
 fn verified_snippets_match_registry_verbatim() {
     assert!(
-        SNIPPET_VERIFIED_IDS.len() >= 17,
-        "expected at least 17 compile-verified snippets"
+        SNIPPET_VERIFIED_IDS.len() >= 27,
+        "expected at least 27 compile-verified snippets"
     );
 
     let reg = ComponentRegistry::builtin();

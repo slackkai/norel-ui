@@ -307,6 +307,8 @@ impl FocusRingSpec {
 | 5 | `border == None \|\| card == BorderlessTonal` | `SoftOffset` | `primary` | w | 2 | `surface` | — | Tonal / Ceramic：随胶囊/卵石圆角的偏移环 |
 | 6 | 其余（`HairlineBox`） | `CrispPerimeter` | `primary` | w | 0 | — | — | Precision / Terminal：精确周界轮廓 |
 
+> **Amendment (Slice 4B, `#174` obs #2):** `CrispPerimeter` 现为 offset `1` + `gap_color = surface`（1px 表面缝，使焦点环在 `Primary` 填充按钮与选中开关上可见；Outset 投影 1 → 2 层），详见 [`slice4b-heavy-desktop-contracts.md` §3.2](slice4b-heavy-desktop-contracts.md#32-focus-ring-gap-fix-specfocusrs)。
+
 ### 2.2 `foundation/norel-ui/src/a11y_focus.rs`（NEW，`<= 280` L；单测外移 `a11y_focus_tests.rs` NEW `<= 220` L）
 
 ```rust

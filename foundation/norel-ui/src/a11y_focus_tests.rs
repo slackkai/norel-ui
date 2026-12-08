@@ -31,8 +31,8 @@ fn focus_ring_box_shadows_projects_all_six_kinds_outset_and_inset() {
             2,
         ),
         (DesignPreset::ceramic(M::Light), K::SoftOffset, 2),
-        (DesignPreset::precision(M::Dark), K::CrispPerimeter, 1),
-        (DesignPreset::terminal(M::Dark), K::CrispPerimeter, 1),
+        (DesignPreset::precision(M::Dark), K::CrispPerimeter, 2),
+        (DesignPreset::terminal(M::Dark), K::CrispPerimeter, 2),
     ];
 
     for (preset, expected_kind, expected_layers) in cases {
@@ -51,11 +51,6 @@ fn focus_ring_box_shadows_projects_all_six_kinds_outset_and_inset() {
                 assert_eq!(outset[1].blur_radius, px(0.0));
                 assert_eq!(outset[1].spread_radius, px(spec.width_px));
                 assert_eq!(outset[1].color, rgba_to_hsla(spec.color));
-            }
-            K::CrispPerimeter => {
-                assert_eq!(outset[0].blur_radius, px(0.0));
-                assert_eq!(outset[0].spread_radius, px(spec.width_px));
-                assert_eq!(outset[0].color, rgba_to_hsla(spec.color));
             }
             _ => {
                 assert_eq!(outset[0].blur_radius, px(0.0));

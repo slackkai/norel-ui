@@ -1,7 +1,7 @@
 //! Machine-readable Norel component registry for coding agents, CLI export, and Studio inspection.
 //!
 //! Pure Rust with zero GPUI dependencies: every [`ComponentEntry`] is static metadata describing
-//! one of the 53 public `norel_ui` components, overlays, motion/layout primitives, patterns, and
+//! one of the 63 public `norel_ui` components, overlays, motion/layout primitives, patterns, and
 //! app-shell facades, ordered stably by [`RegistryCategory::ALL`].
 
 macro_rules! props_list {
@@ -11,6 +11,7 @@ macro_rules! props_list {
 }
 
 mod core_entries;
+mod desktop_entries;
 mod motion_pattern_entries;
 mod nav_shell_entries;
 mod overlay_data_entries;
@@ -158,7 +159,7 @@ impl ComponentEntry {
     }
 }
 
-/// Versioned machine-readable registry of all 53 built-in `norel_ui` components.
+/// Versioned machine-readable registry of all 63 built-in `norel_ui` components.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ComponentRegistry {
     pub schema_version: u32,
@@ -167,18 +168,20 @@ pub struct ComponentRegistry {
 }
 
 impl ComponentRegistry {
-    /// Builds the canonical 53-entry registry sorted stably by [`RegistryCategory::ALL`] order.
+    /// Builds the canonical 63-entry registry sorted stably by [`RegistryCategory::ALL`] order.
     #[must_use]
     pub fn builtin() -> Self {
         let total = core_entries::CONTROLS_INPUTS.len()
             + nav_shell_entries::NAVIGATION_APP_SHELL.len()
             + overlay_data_entries::DATA_DISPLAY_OVERLAYS.len()
-            + motion_pattern_entries::MOTION_LAYOUT_PATTERNS.len();
+            + motion_pattern_entries::MOTION_LAYOUT_PATTERNS.len()
+            + desktop_entries::DESKTOP_HEAVY.len();
         let mut components = Vec::with_capacity(total);
         components.extend_from_slice(core_entries::CONTROLS_INPUTS);
         components.extend_from_slice(nav_shell_entries::NAVIGATION_APP_SHELL);
         components.extend_from_slice(overlay_data_entries::DATA_DISPLAY_OVERLAYS);
         components.extend_from_slice(motion_pattern_entries::MOTION_LAYOUT_PATTERNS);
+        components.extend_from_slice(desktop_entries::DESKTOP_HEAVY);
         components.sort_by_key(|entry| entry.category.order_index());
         Self {
             schema_version: 1,

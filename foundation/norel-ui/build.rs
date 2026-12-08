@@ -30,6 +30,11 @@ fn main() {
         d.flatten()
             .any(|e| e.path().extension().is_some_and(|x| x == "rs"))
     });
+    if win_msvc && has_ex {
+        // Match macOS/Linux 8 MiB desktop main-thread stack reserve for heavy DockArea/Diff
+        // example binaries (`desktop_workspace`, etc.) on Windows MSVC.
+        println!("cargo:rustc-link-arg-examples=/STACK:8388608");
+    }
     if win_msvc && fast_only && has_ex {
         let Some(out_dir) = env::var_os("OUT_DIR").map(PathBuf::from) else {
             println!("cargo:warning=OUT_DIR is not set; cannot write Windows examples manifest");

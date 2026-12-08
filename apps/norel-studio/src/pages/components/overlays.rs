@@ -15,7 +15,7 @@ use norel_ui::{
     OpenCommandPalette, ScrollbarVisibility, norel_slim_scrollbar,
 };
 
-use super::overlays_kit::{render_callouts_card, render_dividers_card};
+use super::overlays_kit::{render_callouts_card, render_dividers_card, render_hover_card_section};
 use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
 use crate::theme_ext::{color_with_alpha, render_page_header, render_section_label, rgba_hsla};
 
@@ -39,6 +39,7 @@ pub fn render_overlays_and_feedback(
         .child(render_callouts_card(preset, state, on_action.clone()))
         .child(render_dividers_card(preset))
         .child(render_overlay_triggers_card(preset, state, on_action.clone()))
+        .child(render_hover_card_section(preset))
         .child(render_notifications_card(preset, on_action))
         .child(render_scroll_bleed_stage(preset, state, mono_font))
 }

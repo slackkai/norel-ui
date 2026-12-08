@@ -42,7 +42,7 @@ pub enum FocusRingPlacement {
 
 /// Projects [`FocusRingSpec`] into GPUI [`BoxShadow`] layers.
 ///
-/// - [`FocusRingPlacement::Outset`]: `[halo?] -> ring(spread = offset + width, blur 0) -> gap(spread = offset, blur 0, gap_color)` — later layers paint on top.
+/// - [`FocusRingPlacement::Outset`]: `[halo?] -> ring(spread = offset + width, blur 0) -> gap(spread = offset, blur 0, gap_color)` — later layers paint on top; the gap is emitted whenever `offset_px > 0` (every kind except `LuminousHalo`, incl. the 1px `CrispPerimeter` gap).
 /// - [`FocusRingPlacement::Inset`]: single `inset: true` ring (`spread = width`, `blur = 0`, `color`); offset, gap, and halo are ignored.
 ///
 /// Returns an empty `Vec` when `!style.show_focus_ring`.

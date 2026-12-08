@@ -4,6 +4,7 @@
 mod actions;
 mod actions_slice3;
 mod actions_slice4;
+mod actions_slice4b;
 mod chrome;
 mod chrome_switcher;
 mod palette;
@@ -13,6 +14,7 @@ mod stage_shells;
 pub use actions_slice4::bind_studio_slice4_keys;
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use actions_slice4::ToggleCodeContract;
 
@@ -44,7 +46,7 @@ use crate::theme_ext::{page_icon, rgba_hsla};
 pub struct StudioShell {
     pub(super) focus_handle: FocusHandle,
     pub(super) active_page: StudioPage,
-    pub(super) page_transition_gen: u64,
+    pub(super) page_transition_started: Option<Instant>,
     pub(super) inspector: InspectorState,
     pub(super) nav_collapsed_override: Option<bool>,
     nav_search: Option<Entity<InputState>>,
@@ -75,7 +77,7 @@ impl StudioShell {
         Self {
             focus_handle: cx.focus_handle(),
             active_page: args.page,
-            page_transition_gen: 0,
+            page_transition_started: None,
             inspector,
             nav_collapsed_override: None,
             nav_search: None,

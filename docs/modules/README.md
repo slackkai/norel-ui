@@ -12,6 +12,7 @@
 - [06-slice2-general-ui-library.md](06-slice2-general-ui-library.md) — Slice 2：引擎无关解耦（`backend.rs` 单一能力缝、零 `PresetId` 控件分支、Patterns 去引擎怪癖文案）、双大胆新语言（`Tactile` 工业硬件 + `Signal` 种子 / `Swiss` 0px 2px 实墨硬影网格，6 大语言 + 198 组 WCAG/OLED 矩阵）、10 大通用组件家族、5 大 Patterns 数据驱动 API 与双后端全量验收实证
 - [07-slice3-superset-ui-library.md](07-slice3-superset-ui-library.md) — Slice 3 + 3.5 / 3.6：`norel-ui` 严格超集入口（140/140 `ThemeColor` 投影、HCT `DataPalette` & `NamedPalette`、`DesignPresetBuilder` + `ContrastReport`、20 轴 `NorelScope` & `NorelScopeBox`、6 大语言重型控件封装、`syntect`-free `Chart`/`Calendar`/`Dock`/`Diff` 重导出、`NorelApp` + 3 独立示例、流体动效与全 Pattern 同心圆角打磨）
 - [08-slice4-agent-a11y-styles.md](08-slice4-agent-a11y-styles.md) — Slice 4（4A + 4C）：双新美学语言（`Terminal` 全等宽磷光指令工作室 / `Ceramic` 暖石器 `SoftSculpted` 柔光陶瓷，6 → 8 语言、192 组 WCAG/OLED + 192 组焦点环证明）、6 态纯 Token 仅键盘焦点环与 11 控件键盘导航 / AccessKit UIA 无障碍、53 项 CI 验真 `ComponentRegistry` + 零依赖 `norel.toml` `DesignContract`、统一 `Code & Contract` 抽屉与无头 CLI 导出双后端全量验收实证
+- [09-slice4b-heavy-desktop.md](09-slice4b-heavy-desktop.md) — Slice 4B：10 大 8 语言重型桌面组件封装（`NorelDockSkin`/`NorelDockFrame`、`NorelDiffFrame`、`NorelCalendarFrame`、`NorelDatePicker`、`NorelTimeField`、`NorelColorPicker`、`NorelAccordion`、`NorelPagination`、`NorelRating`、`NorelHoverCard`）、`ComponentRegistry` 53 → 63 与 CI 逐字编译 17 → 27、第 4 独立示例 `desktop_workspace`、`CrispPerimeter` 1px 表面缝与窄屏单行抽屉标签、Win32 栈溢出根治与零漂移页面过渡（`stress_phase2` 连续 3 轮 4/4 PASS）双后端全量验收实证
 
 ## 接口冻结契约
 
@@ -23,10 +24,11 @@
 - [slice2-general-ui-contracts.md](slice2-general-ui-contracts.md) — Slice 2 引擎无关解耦、6 大设计语言（`Tactile`/`Swiss`）、10 大通用组件家族与 Patterns 数据驱动 API 接口冻结契约
 - [slice3-superset-contracts.md](slice3-superset-contracts.md) — Slice 3 `norel-ui` 严格超集、140/140 主题投影、可编程设计系统、20 轴 `NorelScope`、6 大语言重型控件封装与 `NorelApp` 接口冻结契约
 - [slice4-agent-a11y-styles-contracts.md](slice4-agent-a11y-styles-contracts.md) — Slice 4 Agent-Native 组件注册表、`norel.toml` 设计契约、8 语言键盘/AccessKit 无障碍与 `Terminal` / `Ceramic` 接口冻结契约
+- [slice4b-heavy-desktop-contracts.md](slice4b-heavy-desktop-contracts.md) — Slice 4B 10 大 8 语言重型桌面组件、注册表 53 → 63、焦点环表面缝修订、Studio 展示与第 4 独立示例接口冻结契约
 
 ## Agent 协作指南与参考契约
 
-- [docs/agent/norel-ui-skill.md](../agent/norel-ui-skill.md) — 面向编码 Agent 的 `norel-ui` / `norel-design` 一次成功指南（双 Crate 心智模型、8 语言选型表、53 项注册表与 CLI、`norel.toml` Schema v1 与 15 条诊断修复手册）
+- [docs/agent/norel-ui-skill.md](../agent/norel-ui-skill.md) — 面向编码 Agent 的 `norel-ui` / `norel-design` 一次成功指南（双 Crate 心智模型、8 语言选型表、63 项注册表与 CLI、`norel.toml` Schema v1 与 15 条诊断修复手册）
 - [docs/examples/norel.toml](../examples/norel.toml) — 规范格式参考设计契约（CI `reference_contract` 双后端逐字节一致、0 warning PASS）
 
 ## 新增独立模块设计模板

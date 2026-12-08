@@ -8,7 +8,7 @@ Authoritative quick-start for building desktop applications with `norel-design` 
 
 ```text
 Your Desktop App (uses norel.toml + NorelApp)
-  -> norel-ui      (GPUI adaptation: NorelApp, NorelRoot, 6-channel Theme sync, 53 components/patterns)
+  -> norel-ui      (GPUI adaptation: NorelApp, NorelRoot, 6-channel Theme sync, 63 components/patterns)
   -> norel-design  (Zero-UI pure-Rust kernel: 8 presets, HCT color math, tokens, ComponentRegistry, DesignContract)
 ```
 
@@ -82,13 +82,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 4. Component Registry & Studio CLI Workflow
 
-`ComponentRegistry::builtin()` exposes all **53** public `norel_ui` components, overlays, motion/layout primitives, patterns, and app-shell facades as static pure-Rust metadata:
+`ComponentRegistry::builtin()` exposes all **63** public `norel_ui` components, overlays, motion/layout primitives, patterns, and app-shell facades as static pure-Rust metadata:
+
+| Group | Registry IDs (category · Studio page) |
+| --- | --- |
+| Heavy desktop (Slice 4B) | `rating` (Controls), `calendar-frame`, `date-picker`, `time-field`, `color-picker` (Inputs) · `controls`; `pagination` (Navigation), `diff-frame`, `accordion` (DataDisplay) · `lists`; `hover-card` (Overlays) · `overlays`; `dock-skin` (MotionLayout, `NorelDockSkin` + `NorelDockFrame`) · `layout` |
 
 - **Query in Rust**:
   - `ComponentRegistry::builtin().search("tab")` — ranked case-insensitive lookup (`id` exact > prefix > `name` > metadata).
   - `.find("button")`, `.by_category(RegistryCategory::Patterns)`, `.for_studio_page("controls")`.
 - **Headless CLI export (exit 0, no window)**:
-  - `cargo run -p norel-studio -- --export-registry target/registry.json` — dumps all 53 entries (props, `a11y_role`, `keyboard_nav`, `supports_scope`, `recommended_compositions`, `example_rust`).
+  - `cargo run -p norel-studio -- --export-registry target/registry.json` — dumps all 63 entries (props, `a11y_role`, `keyboard_nav`, `supports_scope`, `recommended_compositions`, `example_rust`).
   - `cargo run -p norel-studio -- --export-contract norel.toml --preset ceramic` — generates canonical schema v1 `norel.toml`.
 - **Interactive inspection**: `cargo run -p norel-studio -- --open-export --export-view rust|props|toml|json` (or `Ctrl/Cmd+Shift+E` in Studio for the `Code & Contract` drawer).
 - **Composition workflow**: start from one of the 5 `Patterns` (`mini-workbench`, `settings-pattern`, `file-browser-pattern`, `chat-agent-pattern`, `knowledge-pattern`), follow `recommended_compositions`, and build from verbatim `example_rust` expressions.

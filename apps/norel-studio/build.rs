@@ -20,8 +20,14 @@ fn main() {
     // binaries on `backend-gpui-fast` must embed ComCtl32 v6 + PerMonitorV2 +
     // SegmentHeap to prevent `0xC0000139` (`TaskDialogIndirect`) at startup.
     // On `backend-gpui-pre`, `gpui-pre` embeds its own manifest resource.
-    if target_os == "windows" && target_env == "msvc" && is_gpui_fast && !is_gpui_pre {
-        embed_windows_manifest();
+    if target_os == "windows" && target_env == "msvc" {
+        // Reserve an 8 MiB main-thread stack on Windows MSVC (matching macOS/Linux defaults
+        // and GPUI desktop practice) as defense-in-depth for deep DockArea/Diff trees and
+        // unoptimized debug builds; virtual reserve only (4 KiB initial commit).
+        println!("cargo:rustc-link-arg=/STACK:8388608");
+        if is_gpui_fast && !is_gpui_pre {
+            embed_windows_manifest();
+        }
     }
 }
 

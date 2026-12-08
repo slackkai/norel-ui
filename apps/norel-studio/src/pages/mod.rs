@@ -2,6 +2,7 @@
 
 pub mod components;
 mod demo_state;
+mod desktop_state;
 pub mod foundations;
 pub mod mixer_state;
 pub mod patterns;
@@ -24,6 +25,7 @@ use norel_design::{
 };
 
 pub use demo_state::StudioDemoState;
+pub use desktop_state::{DateTimeColorEntities, DockEntities};
 pub use mixer_state::CustomMixerState;
 
 /// Lazily initialized GPUI entities used only on the `Components / Controls & Inputs` page.
@@ -176,6 +178,11 @@ pub enum DemoAction {
     ResetCustomMixerTheme,
     ToggleNestedTactileSwitch(bool),
     ToggleNestedPaperSwitch(bool),
+    // Slice 4B Heavy Desktop Kit actions (§4.1)
+    SetDesktopPage(usize),
+    SetDesktopRating(usize),
+    ToggleDockCloseButtons(bool),
+    SetListsFaqOpen([bool; 3]),
 }
 
 /// Shared callback signature for Studio page actions.

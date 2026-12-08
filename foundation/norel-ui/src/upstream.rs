@@ -54,14 +54,15 @@ pub use gpui_kit::component::description_list::{
 };
 pub use gpui_kit::component::dialog::{Dialog, DialogButtonProps};
 pub use gpui_kit::component::diff::{
-    Diff, DiffEvent, DiffFile, DiffFileStatus, DiffHoverHighlight, DiffMode, DiffParseError,
-    DiffParseOptions, DiffSide, DiffState,
+    Diff, DiffChangeIndicator, DiffEvent, DiffFile, DiffFileStatus, DiffHoverHighlight,
+    DiffHunkSeparator, DiffMode, DiffParseError, DiffParseOptions, DiffSide, DiffState,
 };
 pub use gpui_kit::component::dock::{
-    BasePanel, BasePanelView, DockArea, DockAreaRenderer, DockAreaState, DockContext, DockEvent,
-    DockLayout, DockPlacement, DockSkin, DockState, DockToggleEvent, Panel, PanelBuilder,
-    PanelEvent, PanelHandle, PanelId, PanelInfo, PanelRegistry, PanelState, PanelStyle, PanelView,
-    TabGroup, TabGroupEvent, TabGroupRenderer, TitleStyle, register_panel,
+    AnyDrag, BasePanel, BasePanelView, DockArea, DockAreaRenderer, DockAreaState, DockContext,
+    DockEvent, DockLayout, DockPlacement, DockSkin, DockState, DockToggleEvent, DragPanel, NodeId,
+    Panel, PanelBuilder, PanelEvent, PanelHandle, PanelId, PanelInfo, PanelRegistry, PanelState,
+    PanelStyle, PanelView, TabGroup, TabGroupContext, TabGroupEvent, TabGroupRenderer, TitleStyle,
+    panel_handle, register_panel,
 };
 pub use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,

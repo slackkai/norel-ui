@@ -28,7 +28,8 @@ pub enum FocusRingKind {
     EditorialInk,
     /// Soft offset primary ring following pill/pebble curvature (`Tonal`, `Ceramic`).
     SoftOffset,
-    /// Tight zero-offset perimeter outline (`Precision`, `Terminal`).
+    /// Tight 1px-gap perimeter outline (`Precision`, `Terminal`) — the surface gap keeps
+    /// the ring visible on `Primary`-filled buttons and checked switches.
     CrispPerimeter,
 }
 
@@ -122,7 +123,7 @@ impl FocusRingSpec {
             ),
             FocusRingKind::EditorialInk => (c.on_surface, 1.0, Some(surface), None, 0.0, 0.0),
             FocusRingKind::SoftOffset => (c.primary, 2.0, Some(surface), None, 0.0, 0.0),
-            FocusRingKind::CrispPerimeter => (c.primary, 0.0, None, None, 0.0, 0.0),
+            FocusRingKind::CrispPerimeter => (c.primary, 1.0, Some(surface), None, 0.0, 0.0),
         };
         Self {
             kind,

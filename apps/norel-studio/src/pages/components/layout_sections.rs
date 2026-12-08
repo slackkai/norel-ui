@@ -1,14 +1,13 @@
-//! Nested 5-level `NorelSurface` + `NorelScope` pyramid, borderless `Accordion`,
+//! Nested 5-level `NorelSurface` + `NorelScope` pyramid, `NorelAccordion`,
 //! semantic `Alert`, and solid `Separator` sections for `Components / Layout Primitives`.
 
-use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
 use norel_design::{DesignPreset, SurfaceLevel};
-use norel_ui::{NorelStableSlot, NorelSurface};
+use norel_ui::{NorelAccordion, NorelAccordionItem, NorelStableSlot, NorelSurface};
 
 use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
 use crate::theme_ext::{button_radius, control_size, render_section_label, rgba_hsla};
@@ -230,75 +229,65 @@ fn render_borderless_accordion_card(
     open_flags: [bool; 3],
     mono_font: &SharedString,
     on_action: DemoActionHandler,
-) -> NorelSurface {
+) -> Div {
     let colors = &preset.style.colors;
-    let size = control_size(preset.style.density);
     let caption_px = px(preset.style.typography.caption_px);
     let muted = rgba_hsla(colors.on_surface_muted);
 
-    let accordion = Accordion::new("layout-borderless-accordion")
-        .bordered(false)
+    let accordion = NorelAccordion::new("layout-norel-accordion")
         .multiple(true)
-        .with_size(size)
-        .item(|item| {
-            item.icon(IconName::Frame)
-                .title("Why Accordion::bordered(false)?")
+        .item(
+            NorelAccordionItem::new("Adaptive Eight-Language Framing")
+                .icon(IconName::Frame)
                 .open(open_flags[0])
                 .child(div().text_size(caption_px).text_color(muted).child(
-                    "Upstream Accordion defaults to bordered(true), which chains rounded + overflow_hidden (permanent FastRoundedClip). Passing .bordered(false) delegates framing to NorelSurface with zero clip overhead.",
-                ))
-        })
-        .item(|item| {
-            item.icon(IconName::GalleryVerticalEnd)
-                .title("Translucent-Safe Structural Inset")
+                    "NorelAccordion inherits the active surface chrome, concentric inset, and token dividers across Swiss, Tonal, Paper, Terminal, and Ceramic themes.",
+                )),
+        )
+        .item(
+            NorelAccordionItem::new("Translucent-Safe Structural Inset")
+                .icon(IconName::GalleryVerticalEnd)
                 .open(open_flags[1])
                 .child(div().text_size(caption_px).text_color(muted).child(
-                    "NorelInsetFrame separates scrollports from rounded corners via vertical inset padding instead of opaque corner masks, preserving Mica and Acrylic backdrops cleanly.",
-                ))
-        })
-        .item(|item| {
-            item.icon(IconName::PanelLeft)
-                .title("720×520 Zero-Clipping Guarantee")
+                    "NorelInsetFrame separates scrollports from rounded corners via structural inset padding instead of opaque corner masks, preserving Mica and Acrylic backdrops cleanly.",
+                )),
+        )
+        .item(
+            NorelAccordionItem::new("720×520 Zero-Clipping Guarantee")
+                .icon(IconName::PanelLeft)
                 .open(open_flags[2])
                 .child(div().text_size(caption_px).text_color(muted).child(
-                    "NorelSplitLayout observes container width and collapses horizontal splits below 680px while min_w(0) and flex_wrap keep all rows unclipped.",
-                ))
-        })
-        .on_toggle_click(move |next_open, window, cx| {
+                    "NorelSplitLayout observes container width and collapses horizontal splits below 680px while flexible wrapping keeps every row unclipped.",
+                )),
+        )
+        .on_toggle(move |next_open, window, cx| {
             if let Some(idx) = find_toggled_accordion_index(&open_flags, next_open) {
                 on_action(DemoAction::ToggleLayoutAccordion(idx), window, cx);
             }
         });
 
-    NorelSurface::new(SurfaceLevel::Default)
-        .card()
+    v_flex()
         .min_w(px(270.0))
         .flex_1()
-        .p(px(14.0))
+        .gap(px(10.0))
         .child(
-            v_flex()
+            h_flex()
                 .w_full()
                 .min_w(px(0.0))
-                .gap(px(10.0))
+                .justify_between()
+                .items_center()
+                .gap(px(8.0))
+                .child(render_section_label("NorelAccordion", preset))
                 .child(
-                    h_flex()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .justify_between()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(render_section_label("Borderless Accordion", preset))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.0))
-                                .font_family(mono_font.clone())
-                                .text_color(muted)
-                                .child(".bordered(false)"),
-                        ),
-                )
-                .child(accordion),
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.0))
+                        .font_family(mono_font.clone())
+                        .text_color(muted)
+                        .child("multi-open · 8-language"),
+                ),
         )
+        .child(accordion)
 }
 
 fn render_alerts_and_separators_card(
@@ -357,7 +346,7 @@ fn render_alerts_and_separators_card(
                 .child(
                     Alert::success(
                         "layout-alert-success",
-                        "All 4 presets pass WCAG AAA body and AA muted contrast checks.",
+                        "All 8 presets pass WCAG AAA body and AA muted contrast checks.",
                     )
                     .title("Contrast Verified")
                     .with_size(size),

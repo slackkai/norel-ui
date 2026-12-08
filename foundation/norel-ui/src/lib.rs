@@ -9,12 +9,13 @@
 //! - [`init_norel_ui`] and [`apply_design_preset`] projecting all 6 channels (Global state,
 //!   `reduce_motion`, `ThemeColor`, Geometry, CJK+Latin+Serif Typography, and `Theme::motion`)
 //!   into upstream `gpui-component::Theme`;
-//! - Complete 6-language Norel UI component library (`NorelSurface`, `NorelButton`,
+//! - Complete 8-language Norel UI component library (`NorelSurface`, `NorelButton`,
 //!   `NorelInputFrame`, `NorelSwitch`, `NorelFeedbackLayer`, `NorelNavRail`, `NorelTitlebar`,
 //!   `NorelSegmentedControl`, `NorelTabs`, `NorelBadge`, `NorelChip`, `NorelProgress`,
 //!   `NorelDivider`, `NorelCallout`, `NorelField`, `NorelCheckbox`, `NorelRadioGroup`,
 //!   `NorelTextareaFrame`, `NorelStepper`, `NorelAvatar`, `NorelBreadcrumb`, `NorelListRow`,
-//!   `NorelToolbar`, `NorelStatusBar`) and caller-driven application patterns.
+//!   `NorelToolbar`, `NorelStatusBar`, `NorelDockSkin`, `NorelDockFrame`, `NorelDiffFrame`) and
+//!   caller-driven application patterns.
 
 #![forbid(unsafe_code)]
 
@@ -40,15 +41,25 @@ pub mod button;
 mod button_style;
 pub mod callout;
 pub mod chart_card;
+pub mod color_picker;
 pub mod command_palette;
 pub mod data_primitives;
 mod data_primitives_rows;
 mod data_primitives_style;
 pub mod data_views;
+pub mod datetime;
+mod datetime_style;
+pub mod diff_view;
 pub mod divider;
+pub mod dock_skin;
+mod dock_skin_style;
+mod dock_tabs;
 pub mod drawer_reveal;
 pub mod empty_state;
 pub mod expand;
+pub mod extras;
+pub mod extras_hover;
+mod extras_style;
 pub mod feedback;
 mod feedback_effects;
 mod feedback_geom;
@@ -116,16 +127,22 @@ pub use bars::{NorelStatusBar, NorelToolbar};
 pub use button::{NorelButton, NorelButtonSize, NorelButtonVariant};
 pub use callout::{NorelCallout, NorelCalloutTone};
 pub use chart_card::{NorelChartCard, NorelChartLegendItem};
+pub use color_picker::NorelColorPicker;
 pub use command_palette::{CommandExecuteHandler, NorelCommandPalette};
 pub use data_primitives::{
     AvatarSize, AvatarStatus, NorelAvatar, NorelBreadcrumb, NorelBreadcrumbItem, NorelListRow,
     avatar_initials,
 };
 pub use data_views::{NorelTableFrame, NorelTreeFrame};
+pub use datetime::{NorelCalendarFrame, NorelDatePicker, NorelTimeField};
+pub use diff_view::{DEFAULT_DIFF_BODY_HEIGHT_PX, NorelDiffFrame};
 pub use divider::{DividerOrientation, DividerStyle, NorelDivider};
+pub use dock_skin::{NorelDockFrame, NorelDockHandle, NorelDockSettings, NorelDockSkin};
 pub use drawer_reveal::NorelDrawerReveal;
 pub use empty_state::NorelEmptyState;
 pub use expand::NorelExpand;
+pub use extras::{NorelAccordion, NorelAccordionItem, NorelPagination, NorelRating};
+pub use extras_hover::NorelHoverCard;
 pub use feedback::{NorelFeedbackLayer, resolve_interaction_signature};
 pub use form_controls::{
     NorelCheckbox, NorelField, NorelRadioGroup, NorelRadioOption, RadioLayout,

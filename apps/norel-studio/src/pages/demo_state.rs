@@ -1,9 +1,14 @@
 //! Interactive demo state for Studio Foundations & Components pages.
 
-use gpui_kit::{App, SharedString, UniformListScrollHandle, Window};
+use gpui_kit::{App, Entity, SharedString, UniformListScrollHandle, Window};
 use norel_design::{InteractionSignature, NorelScope, RgbaColor, SurfacePolicy, SwitchStyle};
+use norel_ui::upstream::{DiffMode, DiffState};
 
-use super::{ControlsEntities, CustomMixerState, ListsEntities, components};
+use super::desktop_state::create_studio_diff;
+use super::{
+    ControlsEntities, CustomMixerState, DateTimeColorEntities, DockEntities, ListsEntities,
+    components,
+};
 
 /// Live interactive state backing the Foundations and Components Studio pages.
 pub struct StudioDemoState {
@@ -59,6 +64,14 @@ pub struct StudioDemoState {
     pub layout_inset_scroll: UniformListScrollHandle,
     // Foundations / Styles & Materials (Slice 3 Custom Theme Mixer & Nested Scope)
     pub mixer: CustomMixerState,
+    // Slice 4B Heavy Desktop Kit (fine-grained lazy init, zero startup cost)
+    pub diff: Option<Entity<DiffState>>,
+    pub datetime_color: Option<DateTimeColorEntities>,
+    pub dock: Option<DockEntities>,
+    pub lists_desktop_page: usize,
+    pub lists_faq_open: [bool; 3],
+    pub controls_rating: usize,
+    pub dock_close_buttons: bool,
 }
 
 impl StudioDemoState {
@@ -121,6 +134,13 @@ impl StudioDemoState {
             layout_nested_scope_index: 0,
             layout_inset_scroll: UniformListScrollHandle::default(),
             mixer: CustomMixerState::default(),
+            diff: None,
+            datetime_color: None,
+            dock: None,
+            lists_desktop_page: 3,
+            lists_faq_open: [true, false, false],
+            controls_rating: 4,
+            dock_close_buttons: false,
         }
     }
 
@@ -158,6 +178,40 @@ impl StudioDemoState {
         }
         let created = ListsEntities::new(window, cx);
         self.lists = Some(created.clone());
+        (created, true)
+    }
+
+    /// Lazily initializes the full-width `Split` diff viewer entity on first visit to `Lists`.
+    pub fn ensure_diff(&mut self, cx: &mut App) -> (Entity<DiffState>, bool) {
+        if let Some(existing) = &self.diff {
+            return (existing.clone(), false);
+        }
+        let created = create_studio_diff(DiffMode::Split, cx);
+        self.diff = Some(created.clone());
+        (created, true)
+    }
+
+    /// Lazily initializes date, time, and color picker entities on first visit to `Controls`.
+    pub fn ensure_datetime_color(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (DateTimeColorEntities, bool) {
+        if let Some(existing) = &self.datetime_color {
+            return (existing.clone(), false);
+        }
+        let created = DateTimeColorEntities::new(window, cx);
+        self.datetime_color = Some(created.clone());
+        (created, true)
+    }
+
+    /// Lazily initializes the `NorelDockSkin` workspace entities on first visit to `Layout`.
+    pub fn ensure_dock(&mut self, window: &mut Window, cx: &mut App) -> (DockEntities, bool) {
+        if let Some(existing) = &self.dock {
+            return (existing.clone(), false);
+        }
+        let created = DockEntities::new(window, cx);
+        self.dock = Some(created.clone());
         (created, true)
     }
 
@@ -346,5 +400,11 @@ mod tests {
         assert_eq!(demo.lists_chip_tags.len(), 3);
         demo.reset_lists_chip_tags();
         assert_eq!(demo.lists_chip_tags.len(), 4);
+        assert!(demo.diff.is_none());
+        assert!(demo.datetime_color.is_none());
+        assert!(demo.dock.is_none());
+        assert_eq!(demo.lists_desktop_page, 3);
+        assert_eq!(demo.controls_rating, 4);
+        assert!(!demo.dock_close_buttons);
     }
 }

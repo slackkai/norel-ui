@@ -255,6 +255,44 @@ fn all_192_combos_pass_wcag_oled_and_focus_ring_contrast_gates() {
 }
 
 #[test]
+fn crisp_perimeter_gap_separates_ring_from_primary_fill() {
+    let caps = PlatformCapabilities::windows_runtime(26_100, false, true);
+    let mut combos = 0usize;
+    let mut crisp = 0usize;
+    for preset_id in PresetId::ALL {
+        for seed in SeedColor::BUILTIN {
+            for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Oled] {
+                let mut cfg = DesignConfig::for_preset(preset_id);
+                cfg.mode = mode;
+                cfg.seed = seed;
+                let preset = DesignPreset::resolve(cfg, caps);
+                let ring = FocusRingSpec::resolve(&preset.style, &preset.feedback);
+                combos += 1;
+                if ring.kind != FocusRingKind::CrispPerimeter {
+                    continue;
+                }
+                crisp += 1;
+                let colors = &preset.style.colors;
+                assert_eq!(ring.offset_px, 1.0, "{preset_id:?}/{seed:?}/{mode:?}");
+                assert_eq!(ring.gap_color, Some(colors.surfaces.surface));
+                let Some(gap) = ring.gap_color else {
+                    panic!("{preset_id:?}/{seed:?}/{mode:?}: CrispPerimeter gap missing");
+                };
+                let ratio = gap.contrast_ratio(colors.primary);
+                assert!(
+                    ratio >= 3.0,
+                    "{preset_id:?}/{seed:?}/{mode:?}: gap {gap} vs primary {} = {ratio:.3}",
+                    colors.primary
+                );
+            }
+        }
+    }
+    assert_eq!(combos, 192);
+    // Precision + Terminal × 8 seeds × 3 modes.
+    assert_eq!(crisp, 48);
+}
+
+#[test]
 fn slice4_exclusivity_focus_ring_kinds_and_zero_regression_invariants_hold() {
     let caps = PlatformCapabilities::windows_runtime(26_100, false, true);
     let expected_rings = [

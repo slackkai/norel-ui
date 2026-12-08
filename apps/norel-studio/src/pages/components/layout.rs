@@ -15,8 +15,9 @@ use norel_ui::{
     ScrollbarVisibility, norel_slim_scrollbar,
 };
 
+use super::layout_desktop::render_layout_desktop_section;
 use super::layout_sections::{render_accordion_and_alerts_section, render_surface_pyramid_section};
-use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
+use crate::pages::{DemoAction, DemoActionHandler, DockEntities, StudioDemoState};
 use crate::theme_ext::{
     color_with_alpha, control_size, render_page_header, render_section_label, rgba_hsla,
 };
@@ -27,6 +28,7 @@ const INSET_DEMO_ROW_COUNT: usize = 24;
 pub fn render_layout_primitives(
     preset: &DesignPreset,
     state: &StudioDemoState,
+    dock: &DockEntities,
     mono_font: &SharedString,
     on_action: DemoActionHandler,
 ) -> Div {
@@ -37,8 +39,15 @@ pub fn render_layout_primitives(
         .gap(px(spacing.xl))
         .child(render_page_header(
             "Layout Primitives",
-            "Responsive NorelSplitLayout, translucent-safe NorelInsetFrame, 5-level NorelSurface + NorelScope pyramid, borderless Accordion, Alert, and solid Separator.",
+            "Eight-language NorelDockSkin workspace, responsive NorelSplitLayout, translucent-safe NorelInsetFrame, 5-level NorelSurface + NorelScope pyramid, NorelAccordion, Alert, and Separator.",
             preset,
+        ))
+        .child(render_layout_desktop_section(
+            preset,
+            state,
+            dock,
+            mono_font,
+            on_action.clone(),
         ))
         .child(render_split_layout_section(
             preset,

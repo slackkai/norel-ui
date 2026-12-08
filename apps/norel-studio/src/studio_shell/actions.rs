@@ -1,5 +1,7 @@
 //! Unidirectional action handlers for [`StudioShell`] Inspector and demo pages.
 
+use std::time::Instant;
+
 use gpui_kit::component::Placement;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::{ClipboardItem, Context, Window};
@@ -18,7 +20,7 @@ impl StudioShell {
             return;
         }
         self.active_page = page;
-        self.page_transition_gen = self.page_transition_gen.saturating_add(1);
+        self.page_transition_started = Some(Instant::now());
         sync_code_contract_for_page(&mut self.inspector.code, page.meta().slug);
         cx.notify();
     }
@@ -172,6 +174,12 @@ impl StudioShell {
             | DemoAction::ToggleNestedTactileSwitch(_)
             | DemoAction::ToggleNestedPaperSwitch(_) => {
                 self.handle_slice3_demo_action(action, window, cx);
+            }
+            DemoAction::SetDesktopPage(_)
+            | DemoAction::SetDesktopRating(_)
+            | DemoAction::ToggleDockCloseButtons(_)
+            | DemoAction::SetListsFaqOpen(_) => {
+                self.handle_slice4b_demo_action(action, window, cx);
             }
             DemoAction::CycleLocalScopePreview => self.cycle_local_scope_preview(cx),
             DemoAction::OpenStudioDialog => self.trigger_dialog(window, cx),

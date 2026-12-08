@@ -8,9 +8,12 @@ use gpui_kit::{App, Div, FontWeight, ParentElement as _, SharedString, Styled as
 use norel_design::{DesignPreset, SurfaceLevel};
 use norel_ui::{NorelButton, NorelButtonVariant, NorelSurface};
 
+use super::controls_desktop::render_controls_desktop_section;
 use super::controls_forms::{render_form_controls_kit_card, render_inputs_card};
 use super::controls_primitives::{render_button_styles_strip, render_norel_primitives_card};
-use crate::pages::{ControlsEntities, DemoAction, DemoActionHandler, StudioDemoState};
+use crate::pages::{
+    ControlsEntities, DateTimeColorEntities, DemoAction, DemoActionHandler, StudioDemoState,
+};
 use crate::theme_ext::{
     color_with_alpha, control_size, render_page_header, render_section_label, rgba_hsla,
 };
@@ -86,6 +89,7 @@ pub fn render_controls_and_inputs(
     preset: &DesignPreset,
     state: &StudioDemoState,
     entities: &ControlsEntities,
+    desktop: &DateTimeColorEntities,
     mono_font: &SharedString,
     cx: &App,
     on_action: DemoActionHandler,
@@ -97,13 +101,20 @@ pub fn render_controls_and_inputs(
         .gap(px(spacing.xl))
         .child(render_page_header(
             "Controls & Inputs",
-            "Adaptive 8-language NorelButton, NorelSwitch, NorelFeedbackLayer, Form Controls & Selection Kit, NorelInputFrame, and NorelTextareaFrame.",
+            "Adaptive 8-language NorelButton, NorelSwitch, NorelFeedbackLayer, Date/Time/Color pickers, NorelRating, Form Controls, NorelInputFrame, and NorelTextareaFrame.",
             preset,
         ))
         .child(render_buttons_card(preset, state, mono_font, on_action.clone()))
         .child(render_norel_primitives_card(
             preset,
             state,
+            mono_font,
+            on_action.clone(),
+        ))
+        .child(render_controls_desktop_section(
+            preset,
+            state,
+            desktop,
             mono_font,
             on_action.clone(),
         ))

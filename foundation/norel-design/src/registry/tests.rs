@@ -12,11 +12,11 @@ fn is_kebab_id(id: &str) -> bool {
 }
 
 #[test]
-fn builtin_has_53_unique_valid_entries_in_category_order() {
+fn builtin_has_63_unique_valid_entries_in_category_order() {
     let reg = ComponentRegistry::builtin();
     assert_eq!(reg.schema_version, 1);
     assert_eq!(reg.norel_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(reg.len(), 53);
+    assert_eq!(reg.len(), 63);
     assert!(!reg.is_empty());
 
     let mut seen_ids = HashSet::with_capacity(reg.len());
@@ -79,12 +79,12 @@ fn builtin_has_53_unique_valid_entries_in_category_order() {
 fn categories_and_compositions_are_complete_and_valid() {
     let reg = ComponentRegistry::builtin();
     let expected_counts = [
-        (RegistryCategory::Controls, 8),
-        (RegistryCategory::Inputs, 6),
-        (RegistryCategory::Navigation, 6),
-        (RegistryCategory::DataDisplay, 11),
-        (RegistryCategory::Overlays, 7),
-        (RegistryCategory::MotionLayout, 8),
+        (RegistryCategory::Controls, 9),
+        (RegistryCategory::Inputs, 10),
+        (RegistryCategory::Navigation, 7),
+        (RegistryCategory::DataDisplay, 13),
+        (RegistryCategory::Overlays, 8),
+        (RegistryCategory::MotionLayout, 9),
         (RegistryCategory::Patterns, 5),
         (RegistryCategory::AppShell, 2),
     ];
@@ -101,7 +101,7 @@ fn categories_and_compositions_are_complete_and_valid() {
         assert_eq!(json_slug, format!("\"{}\"", cat.slug()));
         assert!(!cat.label().is_empty());
     }
-    assert_eq!(sum, 53);
+    assert_eq!(sum, 63);
     assert_eq!(reg.by_category(RegistryCategory::Patterns).len(), 5);
 
     for entry in &reg.components {
@@ -139,13 +139,13 @@ fn find_page_filter_and_search_ranking_work() {
 
     let controls_page = reg.for_studio_page("controls");
     assert!(controls_page.iter().any(|e| e.id == "button"));
-    assert_eq!(controls_page.len(), 14);
-    assert_eq!(reg.for_studio_page("CONTROLS").len(), 14);
+    assert_eq!(controls_page.len(), 19);
+    assert_eq!(reg.for_studio_page("CONTROLS").len(), 19);
     assert!(reg.for_studio_page("colors").is_empty());
     assert!(reg.for_studio_page("").is_empty());
 
-    assert_eq!(reg.search("").len(), 53);
-    assert_eq!(reg.search("   ").len(), 53);
+    assert_eq!(reg.search("").len(), 63);
+    assert_eq!(reg.search("   ").len(), 63);
 
     let tab_hits = reg.search("tab");
     assert!(!tab_hits.is_empty());
@@ -166,7 +166,7 @@ fn find_page_filter_and_search_ranking_work() {
 }
 
 #[test]
-fn json_export_roundtrips_with_53_components() {
+fn json_export_roundtrips_with_63_components() {
     let reg = ComponentRegistry::builtin();
     let Ok(json) = reg.to_json_pretty() else {
         panic!("registry JSON export failed");
@@ -182,7 +182,7 @@ fn json_export_roundtrips_with_53_components() {
     let Some(arr) = val["components"].as_array() else {
         panic!("components field must be a JSON array");
     };
-    assert_eq!(arr.len(), 53);
+    assert_eq!(arr.len(), 63);
 
     let Some(first) = reg.find("button") else {
         panic!("button entry missing");
@@ -198,7 +198,7 @@ fn json_export_roundtrips_with_53_components() {
 }
 
 #[test]
-fn frozen_53_ids_canonical_order_and_scoring_precedence() {
+fn frozen_63_ids_canonical_order_and_scoring_precedence() {
     let reg = ComponentRegistry::builtin();
     let expected_ids = [
         "button",
@@ -209,18 +209,24 @@ fn frozen_53_ids_canonical_order_and_scoring_precedence() {
         "badge",
         "chip",
         "kbd",
+        "rating",
         "field",
         "input-frame",
         "textarea-frame",
         "stepper",
         "select",
         "combobox",
+        "calendar-frame",
+        "date-picker",
+        "time-field",
+        "color-picker",
         "tabs",
         "nav-rail",
         "titlebar",
         "toolbar",
         "status-bar",
         "breadcrumb",
+        "pagination",
         "surface",
         "callout",
         "divider",
@@ -232,6 +238,8 @@ fn frozen_53_ids_canonical_order_and_scoring_precedence() {
         "table-frame",
         "tree-frame",
         "chart-card",
+        "diff-frame",
+        "accordion",
         "dialog",
         "sheet",
         "popover",
@@ -239,6 +247,7 @@ fn frozen_53_ids_canonical_order_and_scoring_precedence() {
         "dropdown-menu",
         "command-palette",
         "toast",
+        "hover-card",
         "feedback-layer",
         "expand",
         "drawer-reveal",
@@ -247,6 +256,7 @@ fn frozen_53_ids_canonical_order_and_scoring_precedence() {
         "scope-box",
         "inset-frame",
         "split-layout",
+        "dock-skin",
         "mini-workbench",
         "settings-pattern",
         "file-browser-pattern",
