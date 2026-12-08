@@ -39,86 +39,101 @@ pub(super) fn open_workbench_sheet(
 
     NorelRoot::open_sheet(Placement::Right, window, cx, move |sheet, window, cx| {
         let preset = active_design_preset(cx);
-        let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
-        let fg = rgba_to_hsla(preset.style.colors.on_surface);
-        let scope = scope_mode.to_scope(preset.style.colors.primary);
         let sheet_w = (f32::from(window.viewport_size().width) - 72.0).clamp(280.0, 400.0);
-
-        let lines = (1..=26).map(|step| {
-            NorelSurface::new(SurfaceLevel::Low).p(px(10.0)).child(
-                div().text_size(px(12.0)).text_color(fg).child(format!(
-                    "Trace frame #{step:02} · Scroll inside this Sheet or over the backdrop scrim"
-                )),
-            )
-        });
-
         sheet
             .size(px(sheet_w))
             .title(title.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .pb(px(16.0))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(muted)
-                            .child(summary.clone()),
-                    )
-                    .child(
-                        NorelSurface::new(SurfaceLevel::Default)
-                            .card()
-                            .scope(scope)
-                            .p(px(10.0))
-                            .child(div().text_size(px(12.0)).text_color(fg).child(format!(
-                                "Local NorelScope: {scope_label} ({}) · Bg scrolls: {bg_scrolls}",
-                                preset.style.surface_policy.label()
-                            ))),
-                    )
-                    .child(
-                        NorelSurface::new(SurfaceLevel::High)
-                            .card()
-                            .p(px(10.0))
-                            .child(
-                                div().text_size(px(12.0)).text_color(fg).child(
-                                    "Scroll-Bleed Guard active: wheel input over the scrim or overscrolled sheet body will NOT scroll the 10,000-row VirtualList behind this Sheet.",
-                                ),
-                            ),
-                    )
-                    .children(lines),
-            )
-            .footer(
-                div()
-                    .flex()
-                    .justify_end()
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(
-                        Button::new("wb-sheet-notify")
-                            .outline()
-                            .label("Emit Toast")
-                            .on_click(|_, window, cx| {
-                                NorelRoot::push_toast(
-                                    ToastLevel::Info,
-                                    "Sheet Telemetry",
-                                    "Notification dispatched while Sheet remained isolated.",
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-                    .child(
-                        Button::new("wb-sheet-close")
-                            .primary()
-                            .label("Done")
-                            .on_click(|_, window, cx| {
-                                NorelRoot::close_sheet(window, cx);
-                            }),
-                    ),
-            )
+            .child(build_sheet_body(
+                &summary,
+                scope_mode,
+                scope_label,
+                bg_scrolls,
+                &preset,
+            ))
+            .footer(build_sheet_footer())
     });
+}
+
+fn build_sheet_body(
+    summary: &str,
+    scope_mode: ScopeDemoMode,
+    scope_label: &'static str,
+    bg_scrolls: usize,
+    preset: &norel_design::preset::DesignPreset,
+) -> impl gpui_kit::IntoElement {
+    let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
+    let fg = rgba_to_hsla(preset.style.colors.on_surface);
+    let scope = scope_mode.to_scope(preset.style.colors.primary);
+    let lines = (1..=26).map(|step| {
+        NorelSurface::new(SurfaceLevel::Low).p(px(10.0)).child(
+            div().text_size(px(12.0)).text_color(fg).child(format!(
+                "Trace frame #{step:02} · Scroll inside this Sheet or over the backdrop scrim"
+            )),
+        )
+    });
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .pb(px(16.0))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(muted)
+                .child(summary.to_string()),
+        )
+        .child(
+            NorelSurface::new(SurfaceLevel::Default)
+                .card()
+                .scope(scope)
+                .p(px(10.0))
+                .child(div().text_size(px(12.0)).text_color(fg).child(format!(
+                    "Local NorelScope: {scope_label} ({}) · Bg scrolls: {bg_scrolls}",
+                    preset.style.surface_policy.label()
+                ))),
+        )
+        .child(
+            NorelSurface::new(SurfaceLevel::High)
+                .card()
+                .p(px(10.0))
+                .child(
+                    div().text_size(px(12.0)).text_color(fg).child(
+                        "Scroll-Bleed Guard active: wheel input over the scrim or overscrolled sheet body will NOT scroll the virtual list behind this Sheet.",
+                    ),
+                ),
+        )
+        .children(lines)
+}
+
+fn build_sheet_footer() -> impl gpui_kit::IntoElement {
+    div()
+        .flex()
+        .justify_end()
+        .w_full()
+        .gap(px(8.0))
+        .child(
+            Button::new("wb-sheet-notify")
+                .outline()
+                .label("Emit Toast")
+                .on_click(|_, window, cx| {
+                    NorelRoot::push_toast(
+                        ToastLevel::Info,
+                        "Sheet Telemetry",
+                        "Notification dispatched while Sheet remained isolated.",
+                        window,
+                        cx,
+                    );
+                }),
+        )
+        .child(
+            Button::new("wb-sheet-close")
+                .primary()
+                .label("Done")
+                .on_click(|_, window, cx| {
+                    NorelRoot::close_sheet(window, cx);
+                }),
+        )
 }
 
 pub(super) fn open_workbench_dialog(

@@ -1,29 +1,25 @@
 //! Individual sections rendered inside the collapsible right-hand Inspector.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     Div, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use norel_design::{
-    Density, DesignPreset, PresetId, ReduceMotionMode, RgbaColor, SeedColor, ThemeMode,
-};
-use norel_ui::NorelExpand;
+use norel_design::{Density, DesignPreset, PresetId, ReduceMotionMode, ThemeMode};
+use norel_ui::{NorelButton, NorelExpand};
 
-use super::{
-    CodeExportTab, InspectorAction, InspectorHandler, InspectorState, render_segmented_row,
-    section_title,
-};
+use super::controls::{inspector_inset_box, render_segmented_row, section_title};
+use super::{CodeExportTab, InspectorAction, InspectorHandler, InspectorState};
 use crate::theme_ext::{color_with_alpha, rgba_hsla};
 
 pub(super) fn render_preset_section(
     state: &InspectorState,
     preset: &DesignPreset,
+    serif_font: &SharedString,
     on_action: InspectorHandler,
 ) -> Div {
     let colors = &preset.style.colors;
-    let items = [
+    let row0 = [
         (
             PresetId::Precision.label(),
             state.config.preset == PresetId::Precision,
@@ -35,122 +31,69 @@ pub(super) fn render_preset_section(
             InspectorAction::SetPreset(PresetId::Tonal),
         ),
     ];
+    let row1 = [
+        (
+            PresetId::Paper.label(),
+            state.config.preset == PresetId::Paper,
+            InspectorAction::SetPreset(PresetId::Paper),
+        ),
+        (
+            PresetId::Atmosphere.label(),
+            state.config.preset == PresetId::Atmosphere,
+            InspectorAction::SetPreset(PresetId::Atmosphere),
+        ),
+    ];
+    let row2 = [
+        (
+            PresetId::Tactile.label(),
+            state.config.preset == PresetId::Tactile,
+            InspectorAction::SetPreset(PresetId::Tactile),
+        ),
+        (
+            PresetId::Swiss.label(),
+            state.config.preset == PresetId::Swiss,
+            InspectorAction::SetPreset(PresetId::Swiss),
+        ),
+    ];
 
     v_flex()
         .gap(px(6.0))
         .min_w(px(0.0))
-        .child(section_title("Preset", preset))
-        .child(render_segmented_row(
-            "inspector-preset",
-            &items,
-            preset,
-            on_action,
-        ))
+        .child(section_title("Preset", preset, serif_font))
+        .child(
+            v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(4.0))
+                .child(render_segmented_row(
+                    "inspector-preset-r0",
+                    &row0,
+                    on_action.clone(),
+                ))
+                .child(render_segmented_row(
+                    "inspector-preset-r1",
+                    &row1,
+                    on_action.clone(),
+                ))
+                .child(render_segmented_row(
+                    "inspector-preset-r2",
+                    &row2,
+                    on_action,
+                )),
+        )
         .child(
             div()
-                .min_h(px(34.0))
+                .min_h(px(32.0))
                 .text_size(px(preset.style.typography.caption_px))
                 .text_color(rgba_hsla(colors.on_surface_muted))
                 .child(state.config.preset.description()),
         )
 }
 
-pub(super) fn render_seed_section(
-    state: &InspectorState,
-    preset: &DesignPreset,
-    mono_font: &SharedString,
-    on_action: InspectorHandler,
-) -> Div {
-    let colors = &preset.style.colors;
-    let active_seed = state.config.seed;
-    let outer_r = if matches!(preset.id, PresetId::Tonal) {
-        15.0
-    } else {
-        6.0
-    };
-    let inner_r = if matches!(preset.id, PresetId::Tonal) {
-        12.0
-    } else {
-        4.0
-    };
-
-    let mut swatches = h_flex()
-        .w_full()
-        .justify_between()
-        .items_center()
-        .gap(px(8.0));
-    for (seed_ix, seed) in SeedColor::BUILTIN.into_iter().enumerate() {
-        let selected = active_seed == seed;
-        let handler = on_action.clone();
-        let fill = rgba_hsla(seed.color());
-        let ring = if selected {
-            rgba_hsla(colors.on_surface)
-        } else {
-            rgba_hsla(colors.outline_variant)
-        };
-        let white = RgbaColor::from_hex(0xFF_FF_FF);
-        let check_color = if seed.color().contrast_ratio(white) >= 4.5 {
-            rgba_hsla(white)
-        } else {
-            rgba_hsla(RgbaColor::from_hex(0x11_13_18))
-        };
-
-        swatches = swatches.child(
-            div()
-                .id(("inspector-seed", seed_ix))
-                .w(px(30.0))
-                .h(px(30.0))
-                .rounded(px(outer_r))
-                .border_2()
-                .border_color(ring)
-                .p(px(2.0))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_click(move |_, window, cx| handler(InspectorAction::SetSeed(seed), window, cx))
-                .child(
-                    div()
-                        .size_full()
-                        .rounded(px(inner_r))
-                        .bg(fill)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .children(
-                            selected.then(|| {
-                                Icon::new(IconName::Check).xsmall().text_color(check_color)
-                            }),
-                        ),
-                ),
-        );
-    }
-
-    v_flex()
-        .gap(px(8.0))
-        .min_w(px(0.0))
-        .child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .gap(px(8.0))
-                .child(section_title("Seed Color", preset).flex_shrink_0())
-                .child(
-                    div()
-                        .text_size(px(preset.style.typography.caption_px))
-                        .font_family(mono_font.clone())
-                        .text_color(rgba_hsla(colors.on_surface_muted))
-                        .text_right()
-                        .whitespace_nowrap()
-                        .child(state.cached_seed_label.clone()),
-                ),
-        )
-        .child(swatches)
-}
-
 pub(super) fn render_mode_section(
     state: &InspectorState,
     preset: &DesignPreset,
+    serif_font: &SharedString,
     on_action: InspectorHandler,
 ) -> Div {
     let items = [
@@ -174,18 +117,14 @@ pub(super) fn render_mode_section(
     v_flex()
         .gap(px(6.0))
         .min_w(px(0.0))
-        .child(section_title("Appearance", preset))
-        .child(render_segmented_row(
-            "inspector-mode",
-            &items,
-            preset,
-            on_action,
-        ))
+        .child(section_title("Appearance", preset, serif_font))
+        .child(render_segmented_row("inspector-mode", &items, on_action))
 }
 
 pub(super) fn render_density_section(
     state: &InspectorState,
     preset: &DesignPreset,
+    serif_font: &SharedString,
     on_action: InspectorHandler,
 ) -> Div {
     let effective = state.config.effective_density();
@@ -210,19 +149,15 @@ pub(super) fn render_density_section(
     v_flex()
         .gap(px(6.0))
         .min_w(px(0.0))
-        .child(section_title("Density", preset))
-        .child(render_segmented_row(
-            "inspector-density",
-            &items,
-            preset,
-            on_action,
-        ))
+        .child(section_title("Density", preset, serif_font))
+        .child(render_segmented_row("inspector-density", &items, on_action))
 }
 
 pub(super) fn render_motion_section(
     state: &InspectorState,
     preset: &DesignPreset,
     effective_reduced_motion: bool,
+    serif_font: &SharedString,
     on_action: InspectorHandler,
 ) -> Div {
     let colors = &preset.style.colors;
@@ -253,13 +188,8 @@ pub(super) fn render_motion_section(
     v_flex()
         .gap(px(6.0))
         .min_w(px(0.0))
-        .child(section_title("Motion", preset))
-        .child(render_segmented_row(
-            "inspector-motion",
-            &items,
-            preset,
-            on_action,
-        ))
+        .child(section_title("Motion", preset, serif_font))
+        .child(render_segmented_row("inspector-motion", &items, on_action))
         .child(
             div()
                 .h(px(18.0))
@@ -274,6 +204,8 @@ pub(super) fn render_export_section(
     state: &InspectorState,
     preset: &DesignPreset,
     mono_font: &SharedString,
+    serif_font: &SharedString,
+    translucent: bool,
     on_action: InspectorHandler,
 ) -> Div {
     let colors = &preset.style.colors;
@@ -284,14 +216,17 @@ pub(super) fn render_export_section(
         IconName::ChevronRight
     };
 
-    // Defer building the export drawer subtree until first open so default/resize frames pay
-    // zero serialization and zero closed-drawer element construction cost.
     let mut export_expand = NorelExpand::new("inspector-export-expand", state.show_export_drawer)
         .w_full()
         .min_w(px(0.0));
     if state.show_export_drawer || state.export_drawer_ever_opened {
-        export_expand =
-            export_expand.child(render_export_drawer(state, preset, mono_font, on_action));
+        export_expand = export_expand.child(render_export_drawer(
+            state,
+            preset,
+            mono_font,
+            translucent,
+            on_action,
+        ));
     }
 
     v_flex()
@@ -311,7 +246,7 @@ pub(super) fn render_export_section(
                 .on_click(move |_, window, cx| {
                     toggle_handler(InspectorAction::ToggleExportDrawer, window, cx)
                 })
-                .child(section_title("Export Config", preset))
+                .child(section_title("Export Config", preset, serif_font))
                 .child(
                     Icon::new(chevron)
                         .small()
@@ -325,6 +260,7 @@ fn render_export_drawer(
     state: &InspectorState,
     preset: &DesignPreset,
     mono_font: &SharedString,
+    translucent: bool,
     on_action: InspectorHandler,
 ) -> Div {
     let colors = &preset.style.colors;
@@ -362,11 +298,10 @@ fn render_export_drawer(
                 .child(div().flex_1().min_w(px(0.0)).child(render_segmented_row(
                     "inspector-export-tab",
                     &tabs,
-                    preset,
                     on_action,
                 )))
                 .child(
-                    Button::new("inspector-copy-export")
+                    NorelButton::new("inspector-copy-export")
                         .ghost()
                         .xsmall()
                         .icon(IconName::Copy)
@@ -376,14 +311,8 @@ fn render_export_drawer(
                 ),
         )
         .child(
-            div()
-                .w_full()
-                .min_w(px(0.0))
+            inspector_inset_box(preset, translucent)
                 .p(px(10.0))
-                .rounded(px(preset.style.radius.md))
-                .bg(rgba_hsla(colors.surfaces.surface_container_lowest))
-                .border_1()
-                .border_color(color_with_alpha(colors.outline_variant, 0.65))
                 .child(code_block),
         )
 }

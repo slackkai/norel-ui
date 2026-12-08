@@ -1,28 +1,33 @@
 //! Three-pane Norel Studio shell combining `NorelTitlebar`, morphing `NorelNavRail`,
-//! live 3-tier center stage, and collapsible right-hand `Inspector`.
+//! 6-topology `ShellLayoutKind` stage framing, `NorelCommandPalette`, and collapsible `Inspector`.
 
 mod actions;
+mod actions_slice3;
 mod chrome;
+mod chrome_switcher;
+mod palette;
+mod stage;
+mod stage_shells;
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, IconName, Placement, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{Icon, IconName, Placement, Sizable as _, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, px,
 };
-use norel_design::{DesignPreset, NavStyle, PlatformCapabilities};
-use norel_ui::{NorelNavItem, NorelNavRail, active_design_preset, norel_mono_font, norel_ui_font};
+use norel_design::{DesignPreset, NavStyle, PlatformCapabilities, ShellLayoutKind, SurfaceLevel};
+use norel_ui::{
+    CloseActivePane, CyclePreset, CycleThemeMode, FocusSearch, NorelDrawerReveal, NorelInputFrame,
+    NorelNavItem, NorelNavRail, OpenCommandPalette, ResetPresetDefaults, ToggleInspector,
+    ToggleSidebar, active_backdrop_status, active_design_preset, active_surface_bg,
+    norel_mono_font, norel_serif_font, norel_ui_font,
+};
 
-use crate::cli::{ComponentsPage, FoundationsPage, StudioCliArgs, StudioPage};
-use crate::inspector::{InspectorAction, InspectorState, render_inspector};
-use crate::pages::components::{
-    render_controls_and_inputs, render_navigation_and_tabs, render_overlays_and_feedback,
-};
-use crate::pages::foundations::{
-    render_colors_and_elevation, render_motion_and_feedback, render_typography_and_density,
+use crate::cli::{StudioCliArgs, StudioPage};
+use crate::inspector::{
+    InspectorAction, InspectorRenderProps, InspectorState, parse_custom_seed_hex, render_inspector,
 };
 use crate::pages::patterns::LazyPatterns;
 use crate::pages::{DemoActionHandler, StudioDemoState};
@@ -30,14 +35,18 @@ use crate::theme_ext::{page_icon, rgba_hsla};
 
 /// Top-level 3-pane Norel Studio view mounted inside `NorelRoot::wrap`.
 pub struct StudioShell {
+    pub(super) focus_handle: FocusHandle,
     pub(super) active_page: StudioPage,
+    pub(super) page_transition_gen: u64,
     pub(super) inspector: InspectorState,
     pub(super) nav_collapsed_override: Option<bool>,
     nav_search: Option<Entity<InputState>>,
     nav_query: String,
+    custom_seed_input: Option<Entity<InputState>>,
+    syncing_custom_seed_input: bool,
     pub(super) patterns: LazyPatterns,
     pub(super) demo: StudioDemoState,
-    subscriptions: Vec<Subscription>,
+    pub(super) subscriptions: Vec<Subscription>,
 }
 
 impl StudioShell {
@@ -46,23 +55,52 @@ impl StudioShell {
         args: StudioCliArgs,
         caps: PlatformCapabilities,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Self {
         let inspector = InspectorState::new(args.inspector_open, args.config, caps);
 
         Self {
+            focus_handle: cx.focus_handle(),
             active_page: args.page,
+            page_transition_gen: 0,
             inspector,
             nav_collapsed_override: None,
             nav_search: None,
             nav_query: String::new(),
+            custom_seed_input: None,
+            syncing_custom_seed_input: false,
             patterns: LazyPatterns::default(),
             demo: StudioDemoState::new(),
             subscriptions: Vec::new(),
         }
     }
 
-    fn ensure_nav_search(
+    /// Reconciles live window backdrop polarity, focuses global key context, and triggers
+    /// deterministic startup overlays (`--open-dialog` / `--open-sheet` / `--open-palette`).
+    pub fn on_window_opened(
+        &mut self,
+        open_dialog: bool,
+        open_sheet: bool,
+        open_palette: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.inspector.capabilities.system_reduce_motion = cx.reduce_motion();
+        self.apply_config(window, cx);
+        self.focus_handle.focus(window, cx);
+
+        if open_dialog {
+            self.trigger_dialog(window, cx);
+        }
+        if open_sheet {
+            self.trigger_sheet(Placement::Right, window, cx);
+        }
+        if open_palette {
+            self.open_command_palette(window, cx);
+        }
+    }
+
+    pub(super) fn ensure_nav_search(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -82,7 +120,81 @@ impl StudioShell {
         created
     }
 
+    fn ensure_custom_seed_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(existing) = &self.custom_seed_input {
+            return existing.clone();
+        }
+        let initial_hex = self.inspector.config.seed.color().to_hex_rgb();
+        let created = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("#RRGGBB")
+                .default_value(initial_hex)
+        });
+        let sub = cx.subscribe_in(
+            &created,
+            window,
+            |this, state, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) || this.syncing_custom_seed_input {
+                    return;
+                }
+                let raw = state.read(cx).value();
+                match parse_custom_seed_hex(raw.as_ref()) {
+                    Ok(rgb) => {
+                        this.inspector.custom_seed_error = None;
+                        if this.inspector.config.seed.color() != rgb {
+                            this.handle_inspector_action(
+                                InspectorAction::ApplyCustomSeedHex(rgb),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            cx.notify();
+                        }
+                    }
+                    Err(msg) => {
+                        this.inspector.custom_seed_error = Some(msg.into());
+                        cx.notify();
+                    }
+                }
+            },
+        );
+        self.subscriptions.push(sub);
+        self.custom_seed_input = Some(created.clone());
+        created
+    }
+
+    pub(super) fn sync_custom_seed_input_from_config(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(input) = self.custom_seed_input.clone() else {
+            return;
+        };
+        let target_hex = self.inspector.config.seed.color().to_hex_rgb();
+        if input
+            .read(cx)
+            .value()
+            .as_ref()
+            .eq_ignore_ascii_case(&target_hex)
+        {
+            return;
+        }
+        self.syncing_custom_seed_input = true;
+        input.update(cx, |state, cx| {
+            state.set_value(target_hex, window, cx);
+        });
+        self.syncing_custom_seed_input = false;
+    }
+
     pub(super) fn effective_nav_collapsed(&self, preset: &DesignPreset, window: &Window) -> bool {
+        if !preset.interaction.nav_style.supports_collapse() {
+            return false;
+        }
         if let Some(manual) = self.nav_collapsed_override {
             return manual;
         }
@@ -92,26 +204,9 @@ impl StudioShell {
         }
         // When hosting multi-pane Patterns (each with its own inner sidebar or inspector),
         // collapse Studio's outer expanded sidebar below 1400px so two sidebars never stack.
-        matches!(preset.interaction.nav_style, NavStyle::ExpandedSidebar)
-            && matches!(self.active_page, StudioPage::Patterns(_))
+        matches!(self.active_page, StudioPage::Patterns(_))
             && self.inspector.open
             && viewport_w < px(1400.0)
-    }
-
-    /// Triggers startup `--open-dialog` / `--open-sheet` CLI hooks once `NorelRoot` is mounted.
-    pub fn trigger_startup_overlays(
-        &mut self,
-        open_dialog: bool,
-        open_sheet: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if open_dialog {
-            self.trigger_dialog(window, cx);
-        }
-        if open_sheet {
-            self.trigger_sheet(Placement::Right, window, cx);
-        }
     }
 
     fn render_nav_rail(
@@ -122,7 +217,7 @@ impl StudioShell {
     ) -> NorelNavRail {
         let is_tonal_rail = matches!(preset.interaction.nav_style, NavStyle::TonalNavRail);
         let nav_collapsed = self.effective_nav_collapsed(preset, window);
-        let show_search = !is_tonal_rail && !nav_collapsed;
+        let show_search = preset.interaction.nav_style.supports_collapse() && !nav_collapsed;
 
         let mut items: Vec<NorelNavItem> = StudioPage::ALL
             .iter()
@@ -151,8 +246,7 @@ impl StudioShell {
             .on_select(move |id: &SharedString, _window, cx| {
                 if let Some(page) = StudioPage::parse_slug(id.as_ref()) {
                     let _ = weak.update(cx, |this, cx| {
-                        this.active_page = page;
-                        cx.notify();
+                        this.navigate_to_page(page, cx);
                     });
                 }
             });
@@ -161,7 +255,7 @@ impl StudioShell {
             let nav_search = self.ensure_nav_search(window, cx);
             let muted = rgba_hsla(preset.style.colors.on_surface_muted);
             rail = rail.header(
-                Input::new(&nav_search)
+                NorelInputFrame::new(&nav_search)
                     .xsmall()
                     .prefix(Icon::new(IconName::Search).xsmall().text_color(muted))
                     .cleanable(true),
@@ -171,7 +265,7 @@ impl StudioShell {
         rail
     }
 
-    fn make_demo_handler(cx: &Context<Self>) -> DemoActionHandler {
+    pub(super) fn make_demo_handler(cx: &Context<Self>) -> DemoActionHandler {
         let weak = cx.weak_entity();
         Rc::new(move |action, window, cx| {
             let _ = weak.update(cx, |this, cx| {
@@ -180,86 +274,65 @@ impl StudioShell {
         })
     }
 
-    fn render_center_stage(
+    fn render_inspector_pane(
         &mut self,
         preset: &DesignPreset,
-        ui_font: &SharedString,
         mono_font: &SharedString,
+        serif_font: &SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if let StudioPage::Patterns(pattern_page) = self.active_page {
-            return self
-                .patterns
-                .render_page(pattern_page, window, cx)
-                .into_any_element();
-        }
-
-        let page_body = match self.active_page {
-            StudioPage::Foundations(FoundationsPage::ColorsAndElevation) => {
-                render_colors_and_elevation(preset, mono_font)
-            }
-            StudioPage::Foundations(FoundationsPage::TypographyAndDensity) => {
-                render_typography_and_density(preset, ui_font, mono_font)
-            }
-            StudioPage::Foundations(FoundationsPage::MotionAndFeedback) => {
-                let on_demo = Self::make_demo_handler(cx);
-                render_motion_and_feedback(preset, &self.demo, mono_font, window, cx, on_demo)
-            }
-            StudioPage::Components(ComponentsPage::ControlsAndInputs) => {
-                let (entities, newly_created) = self.demo.ensure_controls(window, cx);
-                if newly_created {
-                    let sub =
-                        cx.subscribe(&entities.text_input, |_this, _, event: &InputEvent, cx| {
-                            if matches!(event, InputEvent::Change) {
-                                cx.notify();
-                            }
-                        });
-                    self.subscriptions.push(sub);
-                }
-                let on_demo = Self::make_demo_handler(cx);
-                render_controls_and_inputs(preset, &self.demo, &entities, mono_font, cx, on_demo)
-            }
-            StudioPage::Components(ComponentsPage::NavigationAndTabs) => {
-                let on_demo = Self::make_demo_handler(cx);
-                render_navigation_and_tabs(
-                    preset,
-                    &self.demo,
-                    &self.inspector.local_scope_preview,
-                    mono_font,
-                    on_demo,
-                )
-            }
-            StudioPage::Components(ComponentsPage::OverlaysAndFeedback) => {
-                let on_demo = Self::make_demo_handler(cx);
-                render_overlays_and_feedback(preset, &self.demo, mono_font, on_demo)
-            }
-            StudioPage::Patterns(_) => div(),
-        };
-
-        let page_pad_x = if window.viewport_size().width < px(1020.0) {
-            px(16.0)
+    ) -> NorelDrawerReveal {
+        let viewport_w = window.viewport_size().width;
+        let inspector_w = if viewport_w < px(1060.0) {
+            px(272.0)
         } else {
-            px(24.0)
+            px(284.0)
+        };
+        let leading_gap = stage_shells::inspector_leading_gap(preset, viewport_w);
+        let reveal =
+            NorelDrawerReveal::new("studio-inspector-reveal", self.inspector.open, inspector_w)
+                .leading_gap(leading_gap)
+                .fade(true);
+
+        let seed_input = if self.inspector.open {
+            Some(self.ensure_custom_seed_input(window, cx))
+        } else {
+            self.custom_seed_input.clone()
+        };
+        let Some(seed_input) = seed_input else {
+            return reveal;
         };
 
-        div()
-            .id(("studio-page-canvas", self.active_page.index()))
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .overflow_y_scrollbar()
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .max_w(px(940.0))
-                    .mx_auto()
-                    .px(page_pad_x)
-                    .py(px(20.0))
-                    .child(page_body),
+        let (effective_backdrop, fallback_reason) = active_backdrop_status(cx);
+        let state = self.inspector.clone();
+        let preset = preset.clone();
+        let mono_font = mono_font.clone();
+        let serif_font = serif_font.clone();
+        let effective_reduced_motion = cx.reduce_motion();
+        let weak = cx.weak_entity();
+        let on_inspector = Rc::new(
+            move |action: InspectorAction, window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.handle_inspector_action(action, window, cx);
+                });
+            },
+        );
+        reveal.child_with(move || {
+            render_inspector(
+                InspectorRenderProps {
+                    state: &state,
+                    preset: &preset,
+                    custom_seed_input: &seed_input,
+                    effective_backdrop,
+                    fallback_reason,
+                    mono_font: &mono_font,
+                    serif_font: &serif_font,
+                    width: inspector_w,
+                    effective_reduced_motion,
+                },
+                on_inspector,
             )
-            .into_any_element()
+        })
     }
 }
 
@@ -268,64 +341,73 @@ impl Render for StudioShell {
         let preset = active_design_preset(cx);
         let ui_font = norel_ui_font(cx);
         let mono_font = norel_mono_font(cx);
+        let serif_font = norel_serif_font(cx);
         let colors = &preset.style.colors;
-        let viewport_w = window.viewport_size().width;
-        let inspector_w = if viewport_w < px(1060.0) {
-            px(268.0)
-        } else {
-            px(276.0)
+        let root_level = match preset.style.shell_layout {
+            ShellLayoutKind::TonalBlocks => SurfaceLevel::Low,
+            ShellLayoutKind::HardwareChassis => SurfaceLevel::Lowest,
+            ShellLayoutKind::DockedGrid
+            | ShellLayoutKind::EditorialCanvas
+            | ShellLayoutKind::FloatingIsland
+            | ShellLayoutKind::SwissGrid => SurfaceLevel::Canvas,
         };
+        let root_bg = rgba_hsla(active_surface_bg(root_level, cx));
+        let viewport_w = window.viewport_size().width;
+        let is_pattern = matches!(self.active_page, StudioPage::Patterns(_));
 
         let titlebar = self.render_titlebar(&preset, window, cx);
         let nav_rail = self.render_nav_rail(&preset, window, cx);
         let stage = self.render_center_stage(&preset, &ui_font, &mono_font, window, cx);
-
-        let inspector_el = self.inspector.open.then(|| {
-            let weak = cx.weak_entity();
-            let on_inspector = Rc::new(
-                move |action: InspectorAction, window: &mut Window, cx: &mut App| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.handle_inspector_action(action, window, cx);
-                    });
-                },
-            );
-            render_inspector(
-                &self.inspector,
-                &preset,
-                &mono_font,
-                inspector_w,
-                cx.reduce_motion(),
-                on_inspector,
-            )
-        });
+        let inspector_drawer =
+            self.render_inspector_pane(&preset, &mono_font, &serif_font, window, cx);
+        let shell_body = stage_shells::render_shell_body(
+            &preset,
+            viewport_w,
+            is_pattern,
+            nav_rail,
+            stage,
+            inspector_drawer,
+            cx,
+        );
 
         v_flex()
+            .key_context("NorelStudio")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                this.open_command_palette(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_nav_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseActivePane, _window, cx| {
+                if this.inspector.open {
+                    this.inspector.open = false;
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CyclePreset, window, cx| {
+                this.cycle_preset(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CycleThemeMode, window, cx| {
+                this.cycle_theme_mode(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleInspector, _window, cx| {
+                this.toggle_inspector(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                this.toggle_sidebar(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetPresetDefaults, window, cx| {
+                this.reset_preset_defaults(window, cx);
+            }))
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .bg(rgba_hsla(colors.surfaces.surface))
+            .bg(root_bg)
             .text_color(rgba_hsla(colors.on_surface))
             .font_family(ui_font)
             .overflow_hidden()
             .child(titlebar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .w_full()
-                    .overflow_hidden()
-                    .child(nav_rail)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .min_h(px(0.0))
-                            .h_full()
-                            .overflow_hidden()
-                            .child(stage),
-                    )
-                    .children(inspector_el),
-            )
+            .child(shell_body)
     }
 }

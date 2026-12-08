@@ -1,6 +1,8 @@
 //! Pure-Rust document tree, live bilingual search, Markdown parsing, TOC extraction,
 //! reading statistics, and interactive checklist state for [`super::KnowledgePattern`].
 
+use super::knowledge_seed::seeded_docs;
+
 /// Active presentation mode for [`super::KnowledgePattern`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum KnowledgeMode {
@@ -65,10 +67,10 @@ pub enum MarkdownBlock {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnowledgeDoc {
     pub id: u64,
-    pub notebook: &'static str,
+    pub notebook: String,
     pub title: String,
-    pub updated_at: &'static str,
-    pub tags: Vec<&'static str>,
+    pub updated_at: String,
+    pub tags: Vec<String>,
     pub callout_tone: CalloutTone,
     pub callout_title: String,
     pub callout_body: String,
@@ -82,18 +84,23 @@ pub struct KnowledgeModel {
     docs: Vec<KnowledgeDoc>,
     active_doc_id: u64,
     query: String,
-    collapsed_notebooks: Vec<&'static str>,
+    collapsed_notebooks: Vec<String>,
 }
 
 impl KnowledgeModel {
     /// Seeds realistic English + 中文 design and engineering notes across 3 notebooks.
     #[must_use]
     pub fn new_seeded() -> Self {
-        let mut docs = arch_docs();
-        docs.extend(token_and_cjk_docs());
+        Self::from_docs(seeded_docs())
+    }
+
+    /// Creates a caller-driven [`KnowledgeModel`] initialized with custom [`KnowledgeDoc`]s.
+    #[must_use]
+    pub fn from_docs(docs: Vec<KnowledgeDoc>) -> Self {
+        let active_doc_id = docs.first().map_or(0, |d| d.id);
         Self {
             docs,
-            active_doc_id: 1,
+            active_doc_id,
             query: String::new(),
             collapsed_notebooks: Vec::new(),
         }
@@ -122,17 +129,23 @@ impl KnowledgeModel {
         }
     }
 
-    pub fn toggle_notebook(&mut self, notebook: &'static str) {
-        if let Some(pos) = self.collapsed_notebooks.iter().position(|&n| n == notebook) {
+    pub fn toggle_notebook(&mut self, notebook: &str) {
+        if let Some(pos) = self
+            .collapsed_notebooks
+            .iter()
+            .position(|n| n.as_str() == notebook)
+        {
             self.collapsed_notebooks.remove(pos);
         } else {
-            self.collapsed_notebooks.push(notebook);
+            self.collapsed_notebooks.push(notebook.to_string());
         }
     }
 
     #[must_use]
-    pub fn is_notebook_collapsed(&self, notebook: &'static str) -> bool {
-        self.collapsed_notebooks.contains(&notebook)
+    pub fn is_notebook_collapsed(&self, notebook: &str) -> bool {
+        self.collapsed_notebooks
+            .iter()
+            .any(|n| n.as_str() == notebook)
     }
 
     #[must_use]
@@ -154,13 +167,14 @@ impl KnowledgeModel {
     }
 
     #[must_use]
-    pub fn notebook_groups(&self) -> Vec<(&'static str, Vec<&KnowledgeDoc>)> {
-        let mut groups: Vec<(&'static str, Vec<&KnowledgeDoc>)> = Vec::new();
+    pub fn notebook_groups(&self) -> Vec<(&str, Vec<&KnowledgeDoc>)> {
+        let mut groups: Vec<(&str, Vec<&KnowledgeDoc>)> = Vec::new();
         for doc in self.filtered_docs() {
-            if let Some((_, list)) = groups.iter_mut().find(|(nb, _)| *nb == doc.notebook) {
+            let nb = doc.notebook.as_str();
+            if let Some((_, list)) = groups.iter_mut().find(|(existing, _)| *existing == nb) {
                 list.push(doc);
             } else {
-                groups.push((doc.notebook, vec![doc]));
+                groups.push((nb, vec![doc]));
             }
         }
         groups
@@ -311,83 +325,6 @@ const fn is_cjk_char(ch: char) -> bool {
     matches!(ch as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF)
 }
 
-fn chk(id: u64, label: &str, done: bool) -> ChecklistItem {
-    ChecklistItem {
-        id,
-        label: label.into(),
-        done,
-    }
-}
-
-fn arch_docs() -> Vec<KnowledgeDoc> {
-    vec![
-        KnowledgeDoc {
-            id: 1, notebook: "Architecture · 架构", title: "Norel Architecture Rules · 架构铁律".into(),
-            updated_at: "2026-12-06", tags: vec!["GPUI", "Zero-Clip", "Core"],
-            callout_tone: CalloutTone::Info, callout_title: "Structural Inset Framing".into(),
-            callout_body: "Never combine rounded(>0) + overflow_hidden on large scroll viewports. Keep scroll frames square and let NorelSurface cards carry clean corner geometry.".into(),
-            markdown: "# Rendering Invariants\n\nNorel desktop workspaces must stay smooth at 120 Hz across gpui-fast and gpui-pre without static FastRoundedClip scene compilation overhead.\n\n## Surface Discipline · 表面层次\n\n- Precision relies on crisp 1px outline_variant hairlines and tight 4–8px radii.\n- Tonal relies on borderless 5-level HCT surface rungs and generous 20px cards.\n- Always use TabBar::underline() instead of segmented or pill clip frames.\n\n### Layout Slot Verification\n\n```rust\nNorelStableSlot::label(mode.label(), KnowledgeMode::ALL_LABELS)\n```\n\n动态标签统一交由 NorelStableSlot 按当前字体实时测量，保证切换时零抖动。".into(),
-            checklist: vec![
-                chk(101, "Audit scroll containers for zero static FastRoundedClip", true),
-                chk(102, "Verify 720×520 narrow-stage sheet folding", true),
-                chk(103, "Replace dynamic button labels with NorelStableSlot", false),
-                chk(104, "Run clippy -D warnings on gpui-fast and gpui-pre", false),
-            ],
-        },
-        KnowledgeDoc {
-            id: 2, notebook: "Architecture · 架构", title: "Responsive Stage Tiers (680px / 960px)".into(),
-            updated_at: "2026-12-05", tags: vec!["Responsive", "Layout", "Sheets"],
-            callout_tone: CalloutTone::Tip, callout_title: "Three-Tier Folding Contract".into(),
-            callout_body: "Wide (>= 960px) shows all 3 columns, Medium (680–959px) hides auxiliary TOC, and Narrow (< 680px) folds sidebars into NorelRoot::open_sheet.".into(),
-            markdown: "# Stage Width Probe\n\nA zero-height passive canvas observer measures actual stage width and triggers at most one deferred notify when crossing 680px or 960px.\n\n## Flex Shrink Safety\n\n- Every flex column sets min_w(px(0.0)) and min_h(px(0.0)).\n- Top toolbars enable flex_wrap() so controls wrap instead of clipping.\n- Reading canvases cap measure at 680px for comfortable eye scan.".into(),
-            checklist: vec![
-                chk(201, "Mount stage_width_probe on .relative() pattern root", true),
-                chk(202, "Verify 0px horizontal clip at 720×520", false),
-                chk(203, "Confirm right TOC reappears cleanly at >= 960px", false),
-            ],
-        },
-    ]
-}
-
-fn token_and_cjk_docs() -> Vec<KnowledgeDoc> {
-    vec![
-        KnowledgeDoc {
-            id: 3, notebook: "Design Tokens", title: "HCT Tonal Surfaces & OLED Contrast".into(),
-            updated_at: "2026-12-04", tags: vec!["HCT", "OLED", "WCAG"],
-            callout_tone: CalloutTone::Info, callout_title: "Perceptual Luminance".into(),
-            callout_body: "All five curated seed colors (Indigo, Cobalt, Sage, Terracotta, Rose) project into Light, Dark, and pure-black OLED ladders with >= 4.5:1 text contrast.".into(),
-            markdown: "# Five-Level Surface Ladder\n\nSurface elevation moves from surface_container_lowest through surface_container_highest without heavy drop shadows.\n\n## Pure-Black OLED Mode\n\n- Canvas drops to #000000 while elevated cards step cleanly to dark tonal neutrals.\n- Interactive state layers preserve subtle primary tinting in Tonal mode.".into(),
-            checklist: vec![
-                chk(301, "Check primary_container readability across all 5 seeds", true),
-                chk(302, "Validate OLED contrast in Light/Dark toggle sweeps", true),
-                chk(303, "Export updated DesignConfig Rust snippet", false),
-            ],
-        },
-        KnowledgeDoc {
-            id: 4, notebook: "Design Tokens", title: "Spring Physics & Reduced Motion · 物理动效".into(),
-            updated_at: "2026-12-03", tags: vec!["Spring", "Motion", "A11y"],
-            callout_tone: CalloutTone::Warning, callout_title: "Zero Overshoot on Height Containers".into(),
-            callout_body: "NorelExpand clamps damping_ratio >= 1.0 and snaps immediately when reduce_motion is enabled or the window is inactive.".into(),
-            markdown: "# Interruptible Springs\n\nHeight and switch animations integrate analytic spring velocity so rapid toggles reverse mid-flight without snapping.\n\n## Accessibility Policy\n\n- Respect ReduceMotionMode::Reduce with zero idle animation frames.\n- Settle cleanly within 0.5px epsilon to keep GPU utilization at 0% idle.".into(),
-            checklist: vec![
-                chk(401, "Confirm critically-damped NorelExpand convergence", true),
-                chk(402, "Test ReduceMotionMode::Reduce instant settle", false),
-            ],
-        },
-        KnowledgeDoc {
-            id: 5, notebook: "Engineering Notes", title: "双语排版与 CJK IME 输入实践".into(),
-            updated_at: "2026-12-02", tags: vec!["CJK", "IME", "Typography"],
-            callout_tone: CalloutTone::Tip, callout_title: "原生系统字体回退".into(),
-            callout_body: "Windows 默认采用 .SystemUIFont 与 Consolas，避免启动期全量枚举 DirectWrite 字体族，兼顾中英文混排清晰度与冷启动速度。".into(),
-            markdown: "# 中英文混排规范\n\n在桌面知识库与对话流中，最佳阅读行宽控制在 680px 左右，既便于英文单词扫视，也能保证中文长段呼吸感。\n\n## IME 组合输入验证\n\n- 上游 Input 与 Textarea 支持完整中文 IME 候选窗定位与撤回栈。\n- 切换 Read / Edit 模式时实时同步 Markdown 正文、字数统计与目录大纲。".into(),
-            checklist: vec![
-                chk(501, "验证中英文关键词实时检索笔记树", true),
-                chk(502, "测试 Textarea 编辑后切回 Read 立即刷新大纲", false),
-            ],
-        },
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,5 +379,36 @@ mod tests {
         assert_eq!(model.active_doc_id(), 5);
         assert!(!model.select_doc(999));
         assert_eq!(model.active_doc_id(), 5);
+    }
+
+    #[test]
+    fn from_docs_supports_caller_supplied_owned_documents() {
+        let docs = vec![KnowledgeDoc {
+            id: 77,
+            notebook: "Product Specs".into(),
+            title: "Release Checklist".into(),
+            updated_at: "2026-12-07".into(),
+            tags: vec!["Release".into(), "QA".into()],
+            callout_tone: CalloutTone::Tip,
+            callout_title: "Ship Gate".into(),
+            callout_body: "Verify all automated suites pass before tagging.".into(),
+            markdown: "# Overview\n\nAll gates nominal.\n\n## Rollout".into(),
+            checklist: vec![ChecklistItem {
+                id: 1,
+                label: "Tag release commit".into(),
+                done: false,
+            }],
+        }];
+        let mut model = KnowledgeModel::from_docs(docs);
+        assert_eq!(model.active_doc_id(), 77);
+        assert_eq!(model.notebook_groups().len(), 1);
+        assert_eq!(model.active_toc().len(), 2);
+        assert_eq!(model.toggle_check(1), Some(true));
+        model.toggle_notebook("Product Specs");
+        assert!(model.is_notebook_collapsed("Product Specs"));
+
+        let empty = KnowledgeModel::from_docs(Vec::new());
+        assert_eq!(empty.active_doc(), None);
+        assert_eq!(empty.checklist_progress(), (0, 0));
     }
 }

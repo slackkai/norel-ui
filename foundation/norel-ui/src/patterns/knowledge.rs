@@ -1,17 +1,19 @@
 //! Interactive Knowledge / Notes workspace pattern built on `norel-ui` primitives and
 //! upstream `gpui-component` (`Input`, `Textarea`, `Checkbox`, `Button`, `Scrollbar`, `Sheet`).
 
+use std::rc::Rc;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
+    App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
     ScrollHandle, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::preset::DesignPreset;
 use norel_design::spec::SurfaceLevel;
 
-use super::knowledge_data::KnowledgeModel;
+use super::knowledge_data::{KnowledgeDoc, KnowledgeModel};
 use super::knowledge_view::{
     open_notes_sheet, render_document_stage, render_notebook_sidebar, render_toc_panel,
 };
@@ -20,9 +22,14 @@ use super::{
 };
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
-use crate::theme_bridge::{active_design_preset, density_control_size, rgba_to_hsla};
+use crate::theme_bridge::{
+    active_design_preset, active_surface_bg, density_control_size, rgba_to_hsla,
+};
 
 pub use super::knowledge_data::KnowledgeMode;
+
+type DocSelectHandler = Rc<dyn Fn(u64, &mut Window, &mut App) + 'static>;
+type DocChangeHandler = Rc<dyn Fn(&KnowledgeDoc, &mut Window, &mut App) + 'static>;
 
 /// Three-tier responsive Knowledge / Notes pattern featuring a searchable bilingual notebook tree,
 /// optimal-measure (`680px`) reading & checklist canvas, real-time `Textarea` Markdown editing,
@@ -38,6 +45,8 @@ pub struct KnowledgePattern {
     content_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
     toc_scroll: ScrollHandle,
+    on_select: Option<DocSelectHandler>,
+    on_change: Option<DocChangeHandler>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -45,7 +54,18 @@ impl KnowledgePattern {
     /// Creates a new [`KnowledgePattern`] seeded with bilingual engineering & design notes.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = KnowledgeModel::new_seeded();
+        Self::demo(window, cx)
+    }
+
+    /// Creates a demo [`KnowledgePattern`] seeded with bilingual engineering & design notes.
+    #[must_use]
+    pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_model(KnowledgeModel::new_seeded(), window, cx)
+    }
+
+    /// Creates a caller-driven [`KnowledgePattern`] backed by a custom [`KnowledgeModel`].
+    #[must_use]
+    pub fn with_model(model: KnowledgeModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial_md = model
             .active_doc()
             .map_or_else(String::new, |doc| doc.markdown.clone());
@@ -66,13 +86,21 @@ impl KnowledgePattern {
                 cx.notify();
             }
         });
-        let editor_sub = cx.subscribe_in(&editor_state, window, |this, state, event, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.model
-                    .update_markdown(state.read(cx).value().to_string());
-                cx.notify();
-            }
-        });
+        let editor_sub =
+            cx.subscribe_in(&editor_state, window, |this, state, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let next = state.read(cx).value().to_string();
+                    let changed = this
+                        .model
+                        .active_doc()
+                        .is_some_and(|doc| doc.markdown != next);
+                    this.model.update_markdown(next);
+                    if changed {
+                        this.emit_doc_change(window, cx);
+                    }
+                    cx.notify();
+                }
+            });
 
         Self {
             model,
@@ -85,8 +113,27 @@ impl KnowledgePattern {
             content_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             toc_scroll: ScrollHandle::new(),
+            on_select: None,
+            on_change: None,
             _subscriptions: vec![search_sub, editor_sub],
         }
+    }
+
+    /// Registers a callback invoked whenever the user selects a different document.
+    #[must_use]
+    pub fn on_select(mut self, handler: impl Fn(u64, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    /// Registers a callback invoked whenever the active document's Markdown or checklist changes.
+    #[must_use]
+    pub fn on_change(
+        mut self,
+        handler: impl Fn(&KnowledgeDoc, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
     }
 
     /// Returns the active presentation mode (`Read` or `Edit`).
@@ -95,8 +142,15 @@ impl KnowledgePattern {
         self.mode
     }
 
-    pub(super) fn model(&self) -> &KnowledgeModel {
+    /// Read-only access to the underlying [`KnowledgeModel`].
+    #[must_use]
+    pub const fn model(&self) -> &KnowledgeModel {
         &self.model
+    }
+
+    /// Mutable access to the underlying [`KnowledgeModel`].
+    pub fn model_mut(&mut self) -> &mut KnowledgeModel {
+        &mut self.model
     }
 
     pub(super) fn search_input(&self) -> &Entity<InputState> {
@@ -126,18 +180,33 @@ impl KnowledgePattern {
                 self.editor_state
                     .update(cx, |state, cx| state.set_value(md, window, cx));
             }
+            if let Some(cb) = self.on_select.clone() {
+                cb(doc_id, window, cx);
+            }
             cx.notify();
         }
     }
 
-    pub(super) fn toggle_notebook(&mut self, notebook: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_notebook(&mut self, notebook: &str, cx: &mut Context<Self>) {
         self.model.toggle_notebook(notebook);
         cx.notify();
     }
 
-    pub(super) fn toggle_check(&mut self, item_id: u64, cx: &mut Context<Self>) {
+    pub(super) fn toggle_check(
+        &mut self,
+        item_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.model.toggle_check(item_id).is_some() {
+            self.emit_doc_change(window, cx);
             cx.notify();
+        }
+    }
+
+    fn emit_doc_change(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(doc), Some(cb)) = (self.model.active_doc().cloned(), self.on_change.clone()) {
+            cb(&doc, window, cx);
         }
     }
 
@@ -146,7 +215,11 @@ impl KnowledgePattern {
         match next {
             KnowledgeMode::Read => {
                 let latest = self.editor_state.read(cx).value().to_string();
+                let changed = this_markdown_changed(&self.model, &latest);
                 self.model.update_markdown(latest);
+                if changed {
+                    self.emit_doc_change(window, cx);
+                }
             }
             KnowledgeMode::Edit => {
                 if let Some(doc) = self.model.active_doc() {
@@ -187,8 +260,9 @@ impl KnowledgePattern {
         let (notebook, title) = self
             .model
             .active_doc()
-            .map_or(("Notes", "Untitled"), |d| (d.notebook, d.title.as_str()));
-        let title_owned = title.to_string();
+            .map_or(("Notes".to_string(), "Untitled".to_string()), |d| {
+                (d.notebook.clone(), d.title.clone())
+            });
 
         let left_btn = if narrow {
             Button::new("know-open-notes-sheet")
@@ -252,7 +326,7 @@ impl KnowledgePattern {
                             .text_size(px(preset.style.typography.body_px))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgba_to_hsla(colors.on_surface))
-                            .child(title_owned),
+                            .child(title),
                     ),
             )
             .child(self.render_toolbar_actions(preset, wide_aux, cx))
@@ -316,6 +390,10 @@ impl KnowledgePattern {
     }
 }
 
+fn this_markdown_changed(model: &KnowledgeModel, next: &str) -> bool {
+    model.active_doc().is_some_and(|doc| doc.markdown != next)
+}
+
 impl Render for KnowledgePattern {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preset = active_design_preset(cx);
@@ -338,7 +416,7 @@ impl Render for KnowledgePattern {
             .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .bg(rgba_to_hsla(preset.style.colors.surfaces.surface))
+            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(probe)
             .when_some(sidebar, |this, pane| this.child(pane))
             .child(

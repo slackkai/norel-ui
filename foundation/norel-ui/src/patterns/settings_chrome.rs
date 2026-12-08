@@ -3,7 +3,6 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     Context, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
@@ -14,13 +13,15 @@ use norel_design::spec::SurfaceLevel;
 
 use super::settings::SettingsPattern;
 use super::settings_data::{SETTING_COUNT, SettingsCategory};
+use crate::button::NorelButtonSize;
 use crate::expand::NorelExpand;
 use crate::feedback::NorelFeedbackLayer;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
+use crate::tabs::{NorelTabItem, NorelTabs, TabStyle};
 use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
 
-/// Renders the top search bar and narrow-mode `TabBar::underline()` category switcher.
+/// Renders the top search bar and narrow-mode [`NorelTabs`] category switcher.
 pub(super) fn render_header(
     pattern: &SettingsPattern,
     narrow: bool,
@@ -88,22 +89,25 @@ pub(super) fn render_header(
             ),
         )
         .when(narrow, |this| {
-            let tabs = TabBar::new("settings-narrow-tabs")
-                .underline()
-                .with_size(ctrl_size)
-                .selected_index(pattern.active_category().index())
-                .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                    this.select_category(SettingsCategory::from_index(*ix), window, cx);
-                }))
-                .child(Tab::new().label(SettingsCategory::Appearance.label()))
-                .child(Tab::new().label(SettingsCategory::Behavior.label()))
-                .child(Tab::new().label(SettingsCategory::Keybindings.label()))
-                .child(Tab::new().label(SettingsCategory::Network.label()));
+            let tab_items: Vec<NorelTabItem> = SettingsCategory::ALL
+                .into_iter()
+                .map(|cat| NorelTabItem::new(cat.id(), cat.label()))
+                .collect();
+            let tabs = NorelTabs::new(
+                "settings-narrow-tabs",
+                tab_items,
+                pattern.active_category().id(),
+            )
+            .tab_style(TabStyle::Auto)
+            .size(NorelButtonSize::Auto)
+            .on_select(cx.listener(|this, id: &SharedString, window, cx| {
+                this.select_category(SettingsCategory::from_id(id.as_ref()), window, cx);
+            }));
             this.child(div().w_full().min_w(px(0.0)).child(tabs))
         })
 }
 
-/// Renders the smooth `NorelExpand` unsaved-changes banner.
+/// Renders the pinned bottom `NorelExpand` unsaved-changes commit bar.
 pub(super) fn render_dirty_bar(
     is_dirty: bool,
     display_count: usize,
@@ -119,7 +123,7 @@ pub(super) fn render_dirty_bar(
         .w_full()
         .px(px(14.0))
         .py(px(8.0))
-        .border_b_1()
+        .border_t_1()
         .border_color(rgba_to_hsla(c.outline_variant))
         .flex()
         .flex_wrap()
@@ -185,7 +189,9 @@ pub(super) fn render_dirty_bar(
                 ),
         );
 
-    NorelExpand::new("settings-dirty-expand", is_dirty).child(bar)
+    NorelExpand::new("settings-dirty-expand", is_dirty)
+        .flex_shrink_0()
+        .child(bar)
 }
 
 /// Renders the left category navigation sidebar used on medium/wide stages (`>= 680px`).
@@ -278,20 +284,19 @@ fn render_sidebar_row(
                                 .child(Icon::new(category_icon(cat)).size(px(15.0)).text_color(fg))
                                 .child(label_box),
                         )
-                        .when(dirty_in_cat > 0, |this| {
-                            this.child(
-                                NorelStableSlot::label(format!("{dirty_in_cat}"), ["12"])
-                                    .center()
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(preset.style.radius.pill))
-                                    .bg(rgba_to_hsla(c.primary_container))
-                                    .font_family(mono.clone())
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgba_to_hsla(c.on_primary_container)),
-                            )
-                        }),
+                        .child(
+                            NorelStableSlot::label(format!("{dirty_in_cat}"), ["12"])
+                                .center()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(preset.style.radius.pill))
+                                .bg(rgba_to_hsla(c.primary_container))
+                                .font_family(mono.clone())
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgba_to_hsla(c.on_primary_container))
+                                .opacity(if dirty_in_cat > 0 { 1.0 } else { 0.0 }),
+                        ),
                 ),
         )
 }
@@ -303,4 +308,66 @@ fn category_icon(category: SettingsCategory) -> IconName {
         SettingsCategory::Keybindings => IconName::Cpu,
         SettingsCategory::Network => IconName::Globe,
     }
+}
+
+/// Renders the active category or cross-category search section header.
+pub(super) fn render_section_heading(
+    pattern: &SettingsPattern,
+    match_count: usize,
+    preset: &DesignPreset,
+    cx: &mut Context<SettingsPattern>,
+) -> impl IntoElement + use<> {
+    let colors = &preset.style.colors;
+    let searching = pattern.is_searching();
+    let active = pattern.active_category();
+    let (title, caption) = if searching {
+        (
+            "Cross-Category Search Results",
+            format!(
+                "Showing {match_count} match(es) across all 4 categories for \"{}\".",
+                pattern.query_trimmed()
+            ),
+        )
+    } else {
+        (active.label(), active.subtitle().to_string())
+    };
+
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .text_size(px(preset.style.typography.subheading_px))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba_to_hsla(colors.on_surface))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(preset.style.typography.caption_px))
+                        .text_color(rgba_to_hsla(colors.on_surface_muted))
+                        .child(caption),
+                ),
+        )
+        .when(searching, |this| {
+            this.child(
+                Button::new("settings-clear-query")
+                    .with_size(density_control_size(preset.style.density))
+                    .ghost()
+                    .icon(IconName::Close)
+                    .label("Clear")
+                    .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
+            )
+        })
 }

@@ -1,19 +1,23 @@
-//! Foundations / Motion & Feedback interactive lab powered by real Phase 2 primitives:
-//! `NorelFeedbackLayer`, `NorelSwitch`, `NorelExpand`, `gpui_base::spring`, and `TabBar`.
+//! Foundations / Motion & Feedback interactive lab: 6-Signature Interaction Lab,
+//! 6-Style Switch Lab, interruptible `NorelExpand`, analytic springs, and live tokens.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
-    App, Corners, Div, FontWeight, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    App, Div, FontWeight, ParentElement as _, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use norel_design::{DesignPreset, NorelScope, SurfaceLevel};
-use norel_ui::{NorelFeedbackLayer, NorelSurface, NorelSwitch};
+use norel_design::{DesignPreset, InteractionSignature, SurfaceLevel};
+use norel_ui::{NorelFeedbackLayer, NorelSurface, hard_offset_box_shadow};
 
-use super::motion_expand::{render_expand_accordion_card, render_retarget_and_motion_strip};
+use super::motion_expand::{
+    render_asymmetric_ripple_tile, render_expand_accordion_card, render_retarget_and_motion_strip,
+};
 use super::motion_specs::{render_motion_spec_cards, render_spring_tracks_card};
+use super::motion_switch_lab::render_switch_lab_card;
 use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
 use crate::theme_ext::{color_with_alpha, render_page_header, render_section_label, rgba_hsla};
 
-/// Renders the `Foundations / Motion & Feedback` interactive Motion & Feedback Lab.
+/// Renders the `Foundations / Motion & Feedback` interactive 6-Signature & 6-Switch Lab.
 pub fn render_motion_and_feedback(
     preset: &DesignPreset,
     state: &StudioDemoState,
@@ -31,29 +35,21 @@ pub fn render_motion_and_feedback(
         .gap(px(spacing.lg))
         .child(render_page_header(
             "Motion & Feedback Lab",
-            "Click-origin ripples, elastic switches, interruptible spring expanders, and live Theme::motion tokens.",
+            "6-Signature interaction physics, 6-Style spring switches, interruptible expanders, and live motion tokens.",
             preset,
         ))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(12.0))
-                .w_full()
-                .min_w(px(0.0))
-                .child(render_ripple_pad_card(
-                    preset,
-                    state,
-                    mono_font,
-                    on_action.clone(),
-                ))
-                .child(render_elastic_switch_card(
-                    preset,
-                    state,
-                    mono_font,
-                    on_action.clone(),
-                )),
-        )
+        .child(render_interaction_lab_card(
+            preset,
+            state,
+            mono_font,
+            on_action.clone(),
+        ))
+        .child(render_switch_lab_card(
+            preset,
+            state,
+            mono_font,
+            on_action.clone(),
+        ))
         .child(
             div()
                 .flex()
@@ -86,7 +82,42 @@ pub fn render_motion_and_feedback(
         .child(render_motion_spec_cards(preset, mono_font, reduced))
 }
 
-fn render_ripple_pad_card(
+const fn signature_meta(sig: InteractionSignature) -> (&'static str, &'static str, f32) {
+    match sig {
+        InteractionSignature::MechanicalCrisp => (
+            "Precision",
+            "Hover/click: instant 1px crisp accent outline, zero ripple or glow.",
+            4.0,
+        ),
+        InteractionSignature::ElasticRipple => (
+            "Tonal",
+            "Click anywhere: origin ink ripple + underdamped press spring.",
+            16.0,
+        ),
+        InteractionSignature::InkCrossFade => (
+            "Paper",
+            "Hover/press: calm 2px centered warm ink underline + quiet wash.",
+            2.0,
+        ),
+        InteractionSignature::SpecularSpotlight => (
+            "Atmosphere",
+            "Move cursor: real-time radial reveal glow + near-edge specular rim.",
+            12.0,
+        ),
+        InteractionSignature::PhysicalDetent => (
+            "Tactile",
+            "Press down: physical detent depression + hardware lock border, 0% idle CPU.",
+            6.0,
+        ),
+        InteractionSignature::HardOffsetPress => (
+            "Swiss",
+            "Hover/press: bold 2px ink outline + hard offset press shift, 0% idle CPU.",
+            0.0,
+        ),
+    }
+}
+
+fn render_interaction_lab_card(
     preset: &DesignPreset,
     state: &StudioDemoState,
     mono_font: &SharedString,
@@ -94,50 +125,28 @@ fn render_ripple_pad_card(
 ) -> NorelSurface {
     let f = &preset.feedback;
     let colors = &preset.style.colors;
-    let preset_handler = on_action.clone();
-    let override_handler = on_action.clone();
-    let asym_handler = on_action;
-    let override_enabled = !f.ripple_enabled;
 
-    let preset_pad = render_ripple_tile(
-        "motion-ripple-preset",
-        "Preset Default",
-        if f.ripple_enabled {
-            "Click-origin Ink Ripple"
-        } else {
-            "Quiet state layer"
-        },
-        state.ripple_preset_clicks,
-        None,
-        preset,
-        mono_font,
-        move |window, cx| preset_handler(DemoAction::RipplePresetClicked, window, cx),
-    );
-    let override_pad = render_ripple_tile(
-        "motion-ripple-override",
-        "NorelScope Override",
-        if override_enabled {
-            "with_ripple(true)"
-        } else {
-            "with_ripple(false)"
-        },
-        state.ripple_override_clicks,
-        Some(NorelScope::new().with_ripple(override_enabled)),
-        preset,
-        mono_font,
-        move |window, cx| override_handler(DemoAction::RippleOverrideClicked, window, cx),
-    );
-    let asym_pad = render_asymmetric_ripple_tile(
-        state.ripple_asymmetric_clicks,
-        preset,
-        mono_font,
-        move |window, cx| asym_handler(DemoAction::RippleAsymmetricClicked, window, cx),
-    );
+    let mut sig_grid = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(10.0))
+        .w_full()
+        .min_w(px(0.0));
+    for (idx, sig) in InteractionSignature::ALL.into_iter().enumerate() {
+        sig_grid = sig_grid.child(render_signature_pad(
+            idx,
+            sig,
+            state.signature_clicks(sig),
+            preset,
+            mono_font,
+            on_action.clone(),
+        ));
+    }
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()
-        .min_w(px(300.0))
-        .flex_1()
+        .w_full()
+        .min_w(px(0.0))
         .p(px(14.0))
         .child(
             v_flex()
@@ -146,10 +155,11 @@ fn render_ripple_pad_card(
                 .child(
                     h_flex()
                         .w_full()
+                        .flex_wrap()
                         .justify_between()
                         .items_center()
                         .gap(px(8.0))
-                        .child(render_section_label("Click-Origin Ripple Pad", preset))
+                        .child(render_section_label("6-Signature Interaction Lab", preset))
                         .child(
                             div()
                                 .flex_shrink_0()
@@ -159,138 +169,86 @@ fn render_ripple_pad_card(
                                 .text_color(rgba_hsla(colors.on_surface_muted))
                                 .child(format!(
                                     "{} · {}ms · α={:.2}",
-                                    if f.ripple_enabled { "on" } else { "off" },
+                                    f.signature.label(),
                                     f.ripple_duration_ms,
                                     f.ripple_alpha
                                 )),
                         ),
                 )
                 .child(
-                    h_flex()
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(10.0))
                         .w_full()
                         .min_w(px(0.0))
-                        .gap(px(10.0))
-                        .child(preset_pad)
-                        .child(override_pad),
+                        .child(render_active_preset_pad(
+                            state.ripple_preset_clicks,
+                            preset,
+                            mono_font,
+                            on_action.clone(),
+                        ))
+                        .child(render_asymmetric_ripple_tile(
+                            state.ripple_asymmetric_clicks,
+                            preset,
+                            mono_font,
+                            on_action,
+                        )),
                 )
-                .child(asym_pad),
+                .child(sig_grid),
         )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_ripple_tile(
-    id: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
+fn render_active_preset_pad(
     clicks: usize,
-    scope: Option<NorelScope>,
     preset: &DesignPreset,
     mono_font: &SharedString,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    on_action: DemoActionHandler,
 ) -> NorelFeedbackLayer {
     let colors = &preset.style.colors;
+    let sig = preset.feedback.signature;
+    let (_, hint, _) = signature_meta(sig);
     let radius = px(preset.style.radius.md);
-    let mut layer = NorelFeedbackLayer::new(id)
+
+    NorelFeedbackLayer::new("motion-ripple-preset")
+        .min_w(px(230.0))
         .flex_1()
-        .min_w(px(0.0))
         .corner_radius(radius)
-        .on_click(move |_, window, cx| on_click(window, cx));
-    if let Some(scope) = scope {
-        layer = layer.scope(scope);
-    }
-
-    layer.child(
-        NorelSurface::new(SurfaceLevel::Low)
-            .w_full()
-            .p(px(12.0))
-            .rounded(radius)
-            .border_1()
-            .border_color(color_with_alpha(colors.outline_variant, 0.7))
-            .child(
-                v_flex()
-                    .gap(px(4.0))
-                    .min_w(px(0.0))
-                    .child(
-                        div()
-                            .text_size(px(preset.style.typography.body_px))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba_hsla(colors.on_surface))
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(preset.style.typography.caption_px))
-                            .text_color(rgba_hsla(colors.on_surface_muted))
-                            .child(subtitle),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .pt(px(4.0))
-                            .whitespace_nowrap()
-                            .text_size(px(preset.style.typography.mono_px - 1.0))
-                            .font_family(mono_font.clone())
-                            .text_color(rgba_hsla(colors.primary))
-                            .child(format!("Clicks: {clicks}")),
-                    ),
-            ),
-    )
-}
-
-fn render_asymmetric_ripple_tile(
-    clicks: usize,
-    preset: &DesignPreset,
-    mono_font: &SharedString,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> NorelFeedbackLayer {
-    let colors = &preset.style.colors;
-    let corners = Corners {
-        top_left: px(16.0),
-        top_right: px(16.0),
-        bottom_left: px(2.0),
-        bottom_right: px(2.0),
-    };
-
-    NorelFeedbackLayer::new("motion-ripple-asymmetric")
-        .w_full()
-        .min_w(px(0.0))
-        .corner_radii(corners)
-        .scope(NorelScope::new().with_ripple(true))
-        .on_click(move |_, window, cx| on_click(window, cx))
+        .on_click(move |_, window, cx| on_action(DemoAction::RipplePresetClicked, window, cx))
         .child(
             NorelSurface::new(SurfaceLevel::Low)
                 .w_full()
+                .h_full()
+                .flex_1()
                 .px(px(12.0))
                 .py(px(10.0))
-                .rounded_tl(corners.top_left)
-                .rounded_tr(corners.top_right)
-                .rounded_bl(corners.bottom_left)
-                .rounded_br(corners.bottom_right)
+                .rounded(radius)
                 .border_1()
-                .border_color(color_with_alpha(colors.outline_variant, 0.7))
+                .border_color(color_with_alpha(colors.primary, 0.55))
                 .child(
                     v_flex()
                         .w_full()
                         .min_w(px(0.0))
-                        .gap(px(2.0))
+                        .gap(px(3.0))
                         .child(
                             h_flex()
                                 .w_full()
                                 .min_w(px(0.0))
                                 .items_center()
+                                .justify_between()
                                 .gap(px(8.0))
                                 .child(
                                     div()
+                                        .min_w(px(0.0))
                                         .text_size(px(preset.style.typography.body_px))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgba_hsla(colors.on_surface))
-                                        .child("Asymmetric Corners"),
+                                        .truncate()
+                                        .child(format!("Active Preset: {}", sig.label())),
                                 )
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_right()
+                                        .flex_shrink_0()
                                         .whitespace_nowrap()
                                         .text_size(px(preset.style.typography.mono_px - 1.0))
                                         .font_family(mono_font.clone())
@@ -302,84 +260,135 @@ fn render_asymmetric_ripple_tile(
                             div()
                                 .text_size(px(preset.style.typography.caption_px))
                                 .text_color(rgba_hsla(colors.on_surface_muted))
-                                .child("corner_radii([16, 16, 2, 2]) · click any corner"),
+                                .child(hint),
                         ),
                 ),
         )
 }
 
-fn render_elastic_switch_card(
+fn build_signature_surface(
+    sig: InteractionSignature,
+    is_active: bool,
     preset: &DesignPreset,
-    state: &StudioDemoState,
-    mono_font: &SharedString,
-    on_action: DemoActionHandler,
+    pad_radius: f32,
 ) -> NorelSurface {
     let colors = &preset.style.colors;
-    let elastic = preset.feedback.elastic_switch_thumb;
-    let default_handler = on_action.clone();
-    let override_handler = on_action;
-
-    let default_label = if elastic {
-        "Preset: Tonal elastic (52×30px)"
+    let border_col = if is_active {
+        color_with_alpha(colors.primary, 0.72)
+    } else if matches!(
+        sig,
+        InteractionSignature::PhysicalDetent | InteractionSignature::HardOffsetPress
+    ) {
+        rgba_hsla(colors.outline)
     } else {
-        "Preset: Precision crisp (36×20px)"
+        color_with_alpha(colors.outline_variant, 0.7)
     };
-    let override_label = if elastic {
-        "Scope: Precision crisp (36×20px)"
-    } else {
-        "Scope: Tonal elastic (52×30px)"
-    };
+    let hard_shadow_col = rgba_hsla(colors.outline);
 
-    NorelSurface::new(SurfaceLevel::Default)
-        .card()
-        .min_w(px(280.0))
+    NorelSurface::new(SurfaceLevel::Low)
+        .w_full()
+        .h_full()
         .flex_1()
-        .p(px(14.0))
+        .min_h(px(94.0))
+        .p(px(12.0))
+        .rounded(px(pad_radius))
+        .when(sig == InteractionSignature::InkCrossFade, |this| {
+            this.border_t_1().border_b_1().border_color(border_col)
+        })
+        .when(
+            matches!(
+                sig,
+                InteractionSignature::MechanicalCrisp
+                    | InteractionSignature::SpecularSpotlight
+                    | InteractionSignature::PhysicalDetent
+            ),
+            |this| this.border_1().border_color(border_col),
+        )
+        .when(sig == InteractionSignature::HardOffsetPress, |this| {
+            this.bg(rgba_hsla(
+                colors.surfaces.surface_container_low.with_alpha(255),
+            ))
+            .border_2()
+            .border_color(border_col)
+            .shadow(vec![hard_offset_box_shadow(2.0, hard_shadow_col)])
+        })
+        .when(
+            sig == InteractionSignature::ElasticRipple && is_active,
+            |this| this.border_1().border_color(border_col),
+        )
+}
+
+fn render_signature_pad(
+    idx: usize,
+    sig: InteractionSignature,
+    clicks: usize,
+    preset: &DesignPreset,
+    mono_font: &SharedString,
+    on_action: DemoActionHandler,
+) -> NorelFeedbackLayer {
+    let colors = &preset.style.colors;
+    let is_active = preset.feedback.signature == sig;
+    let (origin, hint, pad_radius) = signature_meta(sig);
+    let surface = build_signature_surface(sig, is_active, preset, pad_radius);
+
+    NorelFeedbackLayer::new(("motion-sig-pad", idx))
+        .min_w(px(172.0))
+        .flex_1()
+        .signature(sig)
+        .corner_radius(px(pad_radius))
+        .on_click(move |_, window, cx| on_action(DemoAction::SignaturePadClicked(sig), window, cx))
         .child(
-            v_flex()
-                .gap(px(10.0))
-                .min_w(px(0.0))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(render_section_label("Elastic Switch Showcase", preset))
-                        .child(
-                            div()
-                                .text_size(px(preset.style.typography.caption_px))
-                                .font_family(mono_font.clone())
-                                .text_color(rgba_hsla(colors.on_surface_muted))
-                                .child("gpui_base::Switch"),
-                        ),
-                )
-                .child(
-                    NorelSwitch::new("motion-norel-switch-default")
-                        .checked(state.norel_switch_default)
-                        .label(default_label)
-                        .on_change(move |checked, _, window, cx| {
-                            default_handler(DemoAction::SetNorelSwitchDefault(checked), window, cx)
-                        }),
-                )
-                .child(
-                    NorelSwitch::new("motion-norel-switch-override")
-                        .checked(state.norel_switch_override)
-                        .scope(NorelScope::new().with_elastic_switch(!elastic))
-                        .label(override_label)
-                        .on_change(move |checked, _, window, cx| {
-                            override_handler(
-                                DemoAction::SetNorelSwitchOverride(checked),
-                                window,
-                                cx,
+            surface.child(
+                v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(4.0))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .justify_between()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .text_size(px(preset.style.typography.body_px))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgba_hsla(colors.on_surface))
+                                    .truncate()
+                                    .child(sig.label()),
                             )
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(preset.style.typography.caption_px))
-                        .text_color(rgba_hsla(colors.on_surface_muted))
-                        .child("Tab/Space accessible · rapid clicks preserve spring velocity."),
-                ),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(10.5))
+                                    .font_family(mono_font.clone())
+                                    .text_color(rgba_hsla(if is_active {
+                                        colors.primary
+                                    } else {
+                                        colors.on_surface_muted
+                                    }))
+                                    .child(if is_active { "ACTIVE" } else { origin }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_h(px(32.0))
+                            .text_size(px(11.0))
+                            .text_color(rgba_hsla(colors.on_surface_muted))
+                            .child(hint),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .pt(px(2.0))
+                            .whitespace_nowrap()
+                            .text_size(px(preset.style.typography.mono_px - 1.0))
+                            .font_family(mono_font.clone())
+                            .text_color(rgba_hsla(colors.primary))
+                            .child(format!("Clicks: {clicks}")),
+                    ),
+            ),
         )
 }

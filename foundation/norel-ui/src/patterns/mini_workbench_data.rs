@@ -93,7 +93,7 @@ impl WorkbenchChannel {
     }
 }
 
-/// Tab filter selected in the workbench's top `TabBar`.
+/// Tab filter selected in the workbench's top `NorelTabs` bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterTab {
     All,
@@ -102,20 +102,22 @@ pub enum FilterTab {
 }
 
 impl FilterTab {
+    /// Stable tab identifier for [`crate::NorelTabs`].
     #[must_use]
-    pub const fn index(self) -> usize {
+    pub const fn id(self) -> &'static str {
         match self {
-            Self::All => 0,
-            Self::Alerts => 1,
-            Self::Pinned => 2,
+            Self::All => "all",
+            Self::Alerts => "alerts",
+            Self::Pinned => "pinned",
         }
     }
 
+    /// Parses a tab identifier back into [`FilterTab`].
     #[must_use]
-    pub const fn from_index(ix: usize) -> Self {
-        match ix {
-            1 => Self::Alerts,
-            2 => Self::Pinned,
+    pub fn from_id(raw: &str) -> Self {
+        match raw {
+            "alerts" => Self::Alerts,
+            "pinned" => Self::Pinned,
             _ => Self::All,
         }
     }
@@ -178,7 +180,7 @@ impl ScopeDemoMode {
 ///
 /// Display strings (`timestamp_string`, `summary_string`) are formatted lazily only for
 /// visible rows and the selected inspector entry.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiagnosticEntry {
     pub seq: u32,
     pub severity: EventSeverity,
@@ -189,7 +191,7 @@ pub struct DiagnosticEntry {
 }
 
 impl DiagnosticEntry {
-    /// Static module name (`"gpui-render"`, `"tls-proxy"`, etc.).
+    /// Static module name (`"render-engine"`, `"tls-proxy"`, etc.).
     #[must_use]
     pub const fn module(self) -> &'static str {
         let ix = self.module_ix as usize;
@@ -245,7 +247,7 @@ impl DiagnosticEntry {
 }
 
 const MODULES: [&str; 7] = [
-    "gpui-render",
+    "render-engine",
     "worker-pool",
     "layout-sync",
     "tls-proxy",
@@ -378,5 +380,54 @@ mod tests {
         assert!(net.iter().all(|&ix| {
             WorkbenchChannel::Network.matches_module_ix(entries[ix as usize].module_ix)
         }));
+        assert_eq!(entries[0].module(), "render-engine");
+    }
+
+    #[test]
+    fn supports_caller_supplied_custom_entries_and_filter_tab_ids() {
+        let mk = |seq, severity, module_ix, msg_ix, pinned| DiagnosticEntry {
+            seq,
+            severity,
+            module_ix,
+            msg_ix,
+            latency_ms: 12,
+            pinned,
+        };
+        let custom = vec![
+            mk(7, EventSeverity::Info, 0, 0, false),
+            mk(8, EventSeverity::Error, 3, 3, true),
+            mk(9, EventSeverity::Warning, 5, 7, false),
+        ];
+
+        assert_eq!(
+            filter_indices(&custom, WorkbenchChannel::All, FilterTab::All, ""),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            filter_indices(&custom, WorkbenchChannel::All, FilterTab::Alerts, ""),
+            vec![1, 2]
+        );
+        assert_eq!(
+            filter_indices(&custom, WorkbenchChannel::All, FilterTab::Pinned, ""),
+            vec![1]
+        );
+        assert_eq!(
+            filter_indices(
+                &custom,
+                WorkbenchChannel::Runtime,
+                FilterTab::All,
+                "render-engine"
+            ),
+            vec![0]
+        );
+        assert_eq!(
+            FilterTab::from_id(FilterTab::Alerts.id()),
+            FilterTab::Alerts
+        );
+        assert_eq!(
+            FilterTab::from_id(FilterTab::Pinned.id()),
+            FilterTab::Pinned
+        );
+        assert_eq!(FilterTab::from_id("unknown"), FilterTab::All);
     }
 }

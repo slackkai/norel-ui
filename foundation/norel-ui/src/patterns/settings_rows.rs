@@ -5,7 +5,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, Hsla, IntoElement, ParentElement as _, SharedString,
+    AnyElement, Context, Div, FontWeight, Hsla, IntoElement, ParentElement as _, SharedString,
     Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::preset::DesignPreset;
@@ -136,14 +136,15 @@ fn render_setting_row(
                         r_sm,
                     ))
                 })
-                .when(is_dirty, |this| {
-                    this.child(render_tag(
+                .child(
+                    render_tag(
                         "Modified",
                         rgba_to_hsla(c.primary_container),
                         rgba_to_hsla(c.on_primary_container),
                         r_sm,
-                    ))
-                }),
+                    )
+                    .opacity(if is_dirty { 1.0 } else { 0.0 }),
+                ),
         )
         .child(
             div()
@@ -166,7 +167,7 @@ fn render_setting_row(
         .child(render_setting_control(pattern, desc, preset, mono, cx))
 }
 
-fn render_tag(text: &'static str, bg: Hsla, fg: Hsla, radius: f32) -> impl IntoElement {
+fn render_tag(text: &'static str, bg: Hsla, fg: Hsla, radius: f32) -> Div {
     div()
         .px(px(6.0))
         .py(px(1.0))
@@ -192,8 +193,8 @@ fn render_setting_control(
             let entity = cx.entity();
             NorelSwitch::new(("settings-switch", id.index()))
                 .checked(pattern.bool_value(id))
-                .on_change(move |next, _, _, cx| {
-                    entity.update(cx, |this, cx| this.on_toggle(id, next, cx))
+                .on_change(move |next, _, window, cx| {
+                    entity.update(cx, |this, cx| this.on_toggle(id, next, window, cx))
                 })
                 .into_any_element()
         }
@@ -262,7 +263,9 @@ fn render_choice_group(
                         .corner_radius(px(radius))
                         .px(px(10.0))
                         .py(px(5.0))
-                        .on_click(cx.listener(move |this, _, _, cx| this.on_choice(id, opt_ix, cx)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.on_choice(id, opt_ix, window, cx)
+                        }))
                         .child(
                             NorelStableSlot::label(label, [label])
                                 .center()

@@ -14,7 +14,8 @@ use std::time::Instant;
 use gpui_kit::{Bounds, IntoElement, Pixels, Point, SharedString, Styled as _, canvas};
 use norel_design::spec::{NavStyle, SpringSpec};
 
-pub(crate) const PRECISION_BAR_WIDTH: f32 = 2.5;
+/// Sharp `2px` vertical bar width shared by `ExpandedSidebar` and `EditorialNav` bookmark ticks.
+pub(crate) const PRECISION_BAR_WIDTH: f32 = 2.0;
 
 /// Indicator rectangle relative to the parent stack's top-left origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -231,7 +232,7 @@ impl NavRailMotion {
     }
 }
 
-/// Natural height for the `2.5px` Precision accent bar inside a row of `row_height`.
+/// Natural height for the `2px` vertical accent bar inside a row of `row_height`.
 #[inline]
 #[must_use]
 pub(crate) fn precision_bar_height(row_height: f32) -> f32 {
@@ -290,115 +291,80 @@ mod tests {
     #[test]
     fn layout_driven_bounds_align_across_arbitrary_heights_and_fractional_dpis() {
         for scale in [1.0_f32, 1.1, 1.25, 1.33, 1.5, 1.75, 2.0] {
-            for row_h in [29.0_f32, 31.5, 33.75, 37.0, 41.25] {
+            for row_h in [28.0_f32, 31.5, 34.0, 37.0, 41.25] {
                 let mut book = NavBoundsBook::default();
-                let stack_origin = point(px(11.3 / scale), px(47.7 / scale));
-                book.record_stack(stack_origin);
+                let origin = point(px(11.3 / scale), px(47.7 / scale));
+                book.record_stack(origin);
 
-                let row_offsets = [19.3_f32, 19.3 + row_h + 3.0, 19.3 + 2.0 * row_h + 33.9];
+                let offsets = [19.3_f32, 19.3 + row_h + 3.0, 19.3 + 2.0 * row_h + 33.9];
                 let ids = ["colors", "overlays", "workbench"];
-                for (id, rel_y) in ids.into_iter().zip(row_offsets) {
+                for (id, rel_y) in ids.into_iter().zip(offsets) {
                     let b = Bounds::new(
-                        point(stack_origin.x, stack_origin.y + px(rel_y)),
+                        point(origin.x, origin.y + px(rel_y)),
                         size(px(184.0), px(row_h)),
                     );
                     book.record_slot(SharedString::from(id), b);
                 }
 
                 let bar_h = precision_bar_height(row_h);
-                for (id, rel_y) in ids.into_iter().zip(row_offsets) {
+                for (id, rel_y) in ids.into_iter().zip(offsets) {
                     let Some(slot) = book.relative_slot(&SharedString::from(id), Some(bar_h))
                     else {
                         panic!("missing recorded slot for {id}");
                     };
-                    let expected_center = rel_y + row_h * 0.5;
-                    let actual_center = slot.y + slot.height * 0.5;
-                    assert!(
-                        (actual_center - expected_center).abs() < 1e-3,
-                        "drift at scale={scale} row_h={row_h} id={id}: {actual_center} vs {expected_center}"
-                    );
+                    let drift = ((slot.y + slot.height * 0.5) - (rel_y + row_h * 0.5)).abs();
+                    assert!(drift < 1e-3, "drift={drift} scale={scale} row_h={row_h}");
                 }
             }
         }
     }
 
-    fn sample_sidebar(
-        m: &mut NavRailMotion,
-        id: &SharedString,
-        allow_motion: bool,
-        spec: SpringSpec,
-        t: Instant,
-    ) -> Option<RelativeSlot> {
-        m.sync_and_sample(
-            id,
-            NavStyle::ExpandedSidebar,
-            false,
-            Some(20.0),
-            allow_motion,
-            spec,
-            t,
-        )
-    }
-
     #[test]
-    fn hybrid_motion_stays_settled_on_frame_0_glides_on_click_and_retargets() {
+    fn hybrid_motion_glides_retargets_and_resets_across_all_four_nav_styles() {
         let mut motion = NavRailMotion::new();
-        let spec = SpringSpec {
-            response_ms: 220,
-            damping_ratio: 0.92,
-            epsilon: 0.5,
-        };
+        let spec = SpringSpec::new(220, 0.92, 0.5);
         let t0 = Instant::now();
         let (a, b, c) = (
             SharedString::from("a"),
             SharedString::from("b"),
             SharedString::from("c"),
         );
+        let book_ref = Rc::clone(&motion.book);
+        let mut sample = |id: &SharedString, style, bar, ok, ms| {
+            motion.sync_and_sample(
+                id,
+                style,
+                false,
+                bar,
+                ok,
+                spec,
+                t0 + Duration::from_millis(ms),
+            )
+        };
 
-        assert!(sample_sidebar(&mut motion, &a, true, spec, t0).is_none());
-
+        assert!(sample(&a, NavStyle::ExpandedSidebar, Some(20.0), true, 0).is_none());
         {
-            let mut book = motion.book.borrow_mut();
+            let mut book = book_ref.borrow_mut();
             book.record_stack(point(px(8.0), px(48.0)));
             for (id, y) in [(&a, 67.5_f32), (&b, 133.25), (&c, 211.75)] {
                 book.record_slot(
                     id.clone(),
-                    Bounds::new(point(px(8.0), px(y)), size(px(180.0), px(31.0))),
+                    Bounds::new(point(px(8.0), px(y)), size(px(180.0), px(34.0))),
                 );
             }
         }
 
-        assert!(
-            sample_sidebar(&mut motion, &b, true, spec, t0 + Duration::from_millis(16)).is_some()
-        );
+        assert!(sample(&b, NavStyle::ExpandedSidebar, Some(20.0), true, 16).is_some());
+        let mid = sample(&b, NavStyle::ExpandedSidebar, Some(20.0), true, 64);
+        assert!(mid.is_some_and(|s| s.y > 25.0 && s.y < 95.0));
 
-        let zero = RelativeSlot {
-            x: 0.0,
-            y: 0.0,
-            width: 0.0,
-            height: 0.0,
-        };
-        let mid = sample_sidebar(&mut motion, &b, true, spec, t0 + Duration::from_millis(64))
-            .unwrap_or(zero);
-        assert!(mid.y > 25.0 && mid.y < 91.0, "unexpected mid y={}", mid.y);
-
-        let retarget = sample_sidebar(&mut motion, &c, true, spec, t0 + Duration::from_millis(80))
-            .unwrap_or(zero);
-        assert!((retarget.y - mid.y).abs() < 30.0);
-
-        let settled = (1..=80).any(|step| {
-            sample_sidebar(
-                &mut motion,
-                &c,
-                true,
-                spec,
-                t0 + Duration::from_millis(80 + step * 16),
-            )
-            .is_none()
-        });
+        // Switching NavStyle cancels active glides immediately.
+        assert!(sample(&c, NavStyle::EditorialNav, Some(20.0), true, 80).is_none());
+        assert!(sample(&a, NavStyle::FloatingGlassRail, None, true, 96).is_none());
+        assert!(sample(&c, NavStyle::FloatingGlassRail, None, true, 112).is_some());
+        let settled = (1..=80)
+            .any(|s| sample(&c, NavStyle::FloatingGlassRail, None, true, 112 + s * 16).is_none());
         assert!(settled, "spring must settle back to native layout child");
-        assert!(
-            sample_sidebar(&mut motion, &a, false, spec, t0 + Duration::from_secs(2)).is_none()
-        );
+        assert!(sample(&a, NavStyle::TonalNavRail, None, false, 2000).is_none());
     }
 }

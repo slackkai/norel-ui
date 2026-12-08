@@ -1,12 +1,14 @@
 //! Pure GPU-SDF geometry and bounded ripple store for [`crate::feedback::NorelFeedbackLayer`].
 //!
-//! - Zero `paint_path` / `PathBuilder` calls in animated frames (avoids `gpui-fast`'s thread-local
-//!   path cache accumulation).
+//! - Zero `paint_path` / `PathBuilder` calls in animated frames (avoids animated vector path
+//!   cache accumulation across backends).
 //! - Supports arbitrary asymmetric [`Corners<Pixels>`] (`[tl, tr, br, bl]`).
-//! - On `backend-gpui-fast`, [`compute_circle_quad`] paints an exact expanding circle clipped by
-//!   native shader rounded-overflow clipping mounted ONLY while a ripple is active.
-//! - On `backend-gpui-pre` (rectangular `ContentMask` only), [`compute_ripple_quad`] computes a
-//!   strictly contained single-quad SDF fallback with zero corner protrusion or midline seams.
+//! - When `crate::backend::caps().shader_rounded_clip` is true, [`compute_circle_quad`] paints
+//!   an exact expanding circle clipped by transient rounded overflow clipping mounted ONLY while
+//!   an `ElasticRipple` is active.
+//! - Otherwise, [`compute_ripple_quad`] computes a strictly contained single-quad SDF geometry
+//!   with zero corner protrusion or midline seams (also used for `SpecularSpotlight` concentric
+//!   rings on every backend).
 
 use std::time::{Duration, Instant};
 
@@ -54,7 +56,6 @@ impl CornerRadii {
             || self.bottom_left > 0.5
     }
 
-    #[cfg(any(feature = "backend-gpui-pre", test))]
     #[must_use]
     pub(crate) fn inset(self, amount: f32) -> Self {
         Self {
@@ -174,8 +175,7 @@ pub(crate) struct RippleQuad {
 }
 
 /// Exact circular quad `(ox - r, oy - r, 2r, 2r)` with uniform corner radius `r`, used when the
-/// backend provides native shader rounded-overflow clipping (`backend-gpui-fast`).
-#[cfg(any(feature = "backend-gpui-fast", test))]
+/// active backend supports transient shader rounded-overflow clipping.
 pub(crate) fn compute_circle_quad(ox: f32, oy: f32, radius: f32) -> Option<RippleQuad> {
     if !ox.is_finite() || !oy.is_finite() || !radius.is_finite() || radius <= 0.5 {
         return None;
@@ -194,9 +194,7 @@ pub(crate) fn compute_circle_quad(ox: f32, oy: f32, radius: f32) -> Option<Rippl
 }
 
 /// Computes a single GPU SDF rounded quad strictly contained inside the asymmetric rounded rect
-/// `([0, width] x [0, height], radii)` for backends with rectangular-only `ContentMask`
-/// (`backend-gpui-pre`).
-#[cfg(any(feature = "backend-gpui-pre", test))]
+/// `([0, width] x [0, height], radii)` with zero corner protrusion across both backends.
 pub(crate) fn compute_ripple_quad(
     width: f32,
     height: f32,
@@ -291,7 +289,6 @@ pub(crate) fn compute_ripple_quad(
 
 /// Preserves exact C0 continuity across quadrant midlines in GPUI's `quad_sdf` shader
 /// whenever a corner radius exceeds `half_w` or `half_h` (`max` only tightens containment).
-#[cfg(any(feature = "backend-gpui-pre", test))]
 fn sync_midline_radii(
     tl: &mut f32,
     tr: &mut f32,
@@ -317,7 +314,6 @@ fn sync_midline_radii(
 
 /// Exact tight minimum corner radius so a quad corner inset `(dx, dy)` from the container's
 /// outer corner stays 100% strictly inside the container's `container_r` corner arc.
-#[cfg(any(feature = "backend-gpui-pre", test))]
 fn min_corner_radius(dx: f32, dy: f32, container_r: f32) -> f32 {
     if container_r <= 0.0 || dx >= container_r || dy >= container_r {
         return 0.0;
@@ -330,7 +326,6 @@ fn min_corner_radius(dx: f32, dy: f32, container_r: f32) -> f32 {
     (container_r - dx - dy - (2.0 * dx * dy).sqrt()).max(0.0)
 }
 
-#[cfg(any(feature = "backend-gpui-pre", test))]
 fn corner_ripple_radius(
     dx: f32,
     dy: f32,
@@ -384,7 +379,6 @@ pub(crate) fn max_distance_to_rounded_rect(
     best
 }
 
-#[cfg(any(feature = "backend-gpui-pre", test))]
 fn clamp_inside_rounded_rect(x: f32, y: f32, w: f32, h: f32, c: CornerRadii) -> (f32, f32) {
     let margin = 0.25_f32.min(w * 0.25).min(h * 0.25);
     let mut px_x = x.clamp(margin, w - margin);

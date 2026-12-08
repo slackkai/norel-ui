@@ -13,7 +13,10 @@ use super::mini_workbench_data::{DiagnosticEntry, EventSeverity, ScopeDemoMode};
 use crate::feedback::NorelFeedbackLayer;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
-use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
+use crate::surface_style::{BorderKind, SurfaceRequest, resolve_surface_visual};
+use crate::theme_bridge::{
+    active_backdrop_status, density_control_size, norel_mono_font, rgba_to_hsla,
+};
 
 pub(super) fn render_inspector_pane(
     entry: Option<DiagnosticEntry>,
@@ -59,6 +62,31 @@ pub(super) fn render_inspector_pane(
         )
 }
 
+fn scoped_card_inner_radius(
+    scope: norel_design::spec::NorelScope,
+    preset: &DesignPreset,
+    cx: &Context<MiniWorkbench>,
+) -> f32 {
+    let visual = resolve_surface_visual(
+        &preset.style,
+        &preset.feedback,
+        SurfaceRequest {
+            level: SurfaceLevel::Default,
+            is_card: true,
+            card_style_override: None,
+            specular_rim_override: None,
+            scope,
+            backdrop: active_backdrop_status(cx).0,
+        },
+    );
+    let border_inset = match visual.border_kind {
+        BorderKind::Full1 => 1.0,
+        BorderKind::Full2 => 2.0,
+        BorderKind::None | BorderKind::TopBottomOnly => 0.0,
+    };
+    (visual.radius - border_inset).max(0.0)
+}
+
 fn render_scope_demo_card(
     scope_mode: ScopeDemoMode,
     bg_scrolls: usize,
@@ -69,7 +97,7 @@ fn render_scope_demo_card(
     let fg = rgba_to_hsla(colors.on_surface);
     let muted = rgba_to_hsla(colors.on_surface_muted);
     let scope = scope_mode.to_scope(colors.primary);
-    let card_radius = scope.radius_override.unwrap_or(preset.style.radius.card);
+    let card_radius = scoped_card_inner_radius(scope, preset, cx);
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()

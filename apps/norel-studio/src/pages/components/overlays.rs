@@ -1,23 +1,25 @@
-//! Components / Overlays & Feedback page with `NorelRoot` triggers and scroll-bleed stage.
+//! Components / Overlays & Feedback page showcasing six-language `NorelDialog`, `NorelSheet`,
+//! `NorelPopover`, `NorelDropdownMenu`, `NorelTooltip`, toast notifications, and `NorelCallout`.
 
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::notification::NotificationType;
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{IconName, Placement, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{IconName, Placement, h_flex, v_flex};
 use gpui_kit::{
-    Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px, uniform_list,
+    Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px, uniform_list,
 };
-use norel_design::{DesignPreset, SurfaceLevel};
-use norel_ui::{NorelStableSlot, NorelSurface};
+use norel_design::{DesignPreset, SurfaceLevel, ToastLevel};
+use norel_ui::{
+    NorelBadge, NorelBadgeVariant, NorelButton, NorelButtonVariant, NorelDropdownMenu,
+    NorelMenuItem, NorelPopover, NorelRoot, NorelStableSlot, NorelSurface, NorelTooltip,
+    OpenCommandPalette,
+};
 
+use super::overlays_kit::{render_callouts_card, render_dividers_card};
 use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
-use crate::theme_ext::{
-    button_radius, color_with_alpha, control_size, render_page_header, render_section_label,
-    rgba_hsla,
-};
+use crate::theme_ext::{color_with_alpha, render_page_header, render_section_label, rgba_hsla};
 
-/// Renders the `Components / Overlays & Feedback` page with real `NorelRoot` triggers.
+/// Renders the `Components / Overlays & Feedback` page with six-language overlay wrappers.
 pub fn render_overlays_and_feedback(
     preset: &DesignPreset,
     state: &StudioDemoState,
@@ -31,31 +33,26 @@ pub fn render_overlays_and_feedback(
         .gap(px(spacing.xl))
         .child(render_page_header(
             "Overlays & Feedback",
-            "Managed gpui_base::Root Dialog, scroll-guarded Sheet, Popover, and NotificationList.",
+            "Adaptive modal dialogs, edge drawers, anchored popovers, dropdown menus, tooltips, toast notifications, and callout banners.",
             preset,
         ))
-        .child(render_overlay_triggers_card(
-            preset,
-            state,
-            on_action.clone(),
-        ))
+        .child(render_callouts_card(preset, state, on_action.clone()))
+        .child(render_dividers_card(preset))
+        .child(render_overlay_triggers_card(preset, state, on_action.clone()))
         .child(render_notifications_card(preset, on_action))
         .child(render_scroll_bleed_stage(preset, state, mono_font))
 }
 
-fn render_demo_popover(preset: &DesignPreset) -> Popover {
+fn render_demo_popover(preset: &DesignPreset) -> NorelPopover {
     let colors = &preset.style.colors;
-    let size = control_size(preset.style.density);
-    let radius = button_radius(preset);
-    let popover_fg = rgba_hsla(colors.on_surface);
-    let popover_muted = rgba_hsla(colors.on_surface_muted);
+    let fg = rgba_hsla(colors.on_surface);
+    let muted = rgba_hsla(colors.on_surface_muted);
+    let name: SharedString = preset.display_name().to_string().into();
 
-    Popover::new("studio-overlays-popover")
+    NorelPopover::new("studio-overlays-popover")
         .trigger(
-            Button::new("studio-popover-trigger")
+            NorelButton::new("studio-popover-trigger")
                 .outline()
-                .with_size(size)
-                .rounded(radius)
                 .icon(IconName::Info)
                 .label("Inspect Popover"),
         )
@@ -64,18 +61,100 @@ fn render_demo_popover(preset: &DesignPreset) -> Popover {
                 .w(px(236.0))
                 .gap(px(6.0))
                 .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(popover_fg)
-                        .child("Managed Popover Surface"),
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child("Anchored Popover"),
+                        )
+                        .child(
+                            NorelBadge::new(name.clone())
+                                .small()
+                                .variant(NorelBadgeVariant::Primary),
+                        ),
                 )
-                .child(
-                    div().text_size(px(12.0)).text_color(popover_muted).child(
-                        "Anchored via gpui-base Positioner and styled by Theme popover tokens.",
-                    ),
-                )
+                .child(div().text_size(px(12.0)).text_color(muted).child(
+                    "Surface chrome, borders, and elevation morph live with the active language.",
+                ))
         })
+}
+
+fn render_demo_dropdown_menu(
+    state: &StudioDemoState,
+    on_action: DemoActionHandler,
+) -> NorelDropdownMenu {
+    let show_callout = !state.overlays_callout_dismissed;
+    let (h_callout, h_dialog) = (on_action.clone(), on_action.clone());
+    let (h_sheet, h_danger) = (on_action.clone(), on_action);
+
+    NorelDropdownMenu::new("studio-overlays-dropdown-menu")
+        .trigger(
+            NorelButton::new("studio-overlays-menu-btn")
+                .outline()
+                .icon(IconName::Menu)
+                .trailing_icon(IconName::ChevronDown)
+                .label("Overlay Menu"),
+        )
+        .items([
+            NorelMenuItem::section("Workspace Overlays"),
+            NorelMenuItem::action("Show Callout Banner")
+                .checked(show_callout)
+                .shortcut("Ctrl+B")
+                .on_click(move |w, cx| {
+                    h_callout(DemoAction::SetOverlaysCalloutDismissed(show_callout), w, cx)
+                }),
+            NorelMenuItem::action("Open Modal Dialog")
+                .icon(IconName::Frame)
+                .shortcut("Ctrl+D")
+                .on_click(move |w, cx| h_dialog(DemoAction::OpenStudioDialog, w, cx)),
+            NorelMenuItem::action("Open Right Sheet")
+                .icon(IconName::PanelRightOpen)
+                .shortcut("Ctrl+Shift+R")
+                .on_click(move |w, cx| {
+                    h_sheet(DemoAction::OpenStudioSheet(Placement::Right), w, cx)
+                }),
+            NorelMenuItem::separator(),
+            NorelMenuItem::section("Destructive"),
+            NorelMenuItem::action("Dismiss Active Banner")
+                .icon(IconName::CircleX)
+                .danger(true)
+                .shortcut("Shift+Del")
+                .on_click(move |w, cx| {
+                    h_danger(DemoAction::SetOverlaysCalloutDismissed(true), w, cx);
+                    NorelRoot::push_toast(
+                        ToastLevel::Warning,
+                        "Banner Dismissed",
+                        "Dismissible callout banner hidden via dropdown menu.",
+                        w,
+                        cx,
+                    );
+                }),
+        ])
+}
+
+fn render_demo_tooltip_trigger(on_action: DemoActionHandler) -> impl IntoElement {
+    div()
+        .id("studio-overlays-tooltip-trigger")
+        .tooltip(|window, cx| {
+            NorelTooltip::new("Adaptive tooltip styled in the active design language")
+                .action(&OpenCommandPalette, None)
+                .build(window, cx)
+        })
+        .child(
+            NorelButton::new("studio-overlays-tooltip-btn")
+                .ghost()
+                .icon(IconName::Eye)
+                .label("Hover Tooltip")
+                .on_click(move |_, w, cx| {
+                    on_action(DemoAction::PushNotification(NotificationType::Info), w, cx)
+                }),
+        )
 }
 
 fn render_overlay_triggers_card(
@@ -84,137 +163,115 @@ fn render_overlay_triggers_card(
     on_action: DemoActionHandler,
 ) -> Div {
     let colors = &preset.style.colors;
-    let size = control_size(preset.style.density);
-    let radius = button_radius(preset);
-    let h_dlg = on_action.clone();
-    let h_sheet_r = on_action.clone();
-    let h_sheet_l = on_action;
+    let (h_dlg, h_sr, h_sl) = (on_action.clone(), on_action.clone(), on_action.clone());
+    let (h_menu, h_tip) = (on_action.clone(), on_action);
+
+    let triggers = h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap(px(8.0))
+        .items_center()
+        .child(
+            NorelButton::new("overlay-open-dialog")
+                .primary()
+                .icon(IconName::Frame)
+                .label("Open Dialog")
+                .on_click(move |_, w, cx| h_dlg(DemoAction::OpenStudioDialog, w, cx)),
+        )
+        .child(
+            NorelButton::new("overlay-open-sheet-right")
+                .secondary()
+                .icon(IconName::PanelRightOpen)
+                .label("Open Right Sheet")
+                .on_click(move |_, w, cx| {
+                    h_sr(DemoAction::OpenStudioSheet(Placement::Right), w, cx)
+                }),
+        )
+        .child(
+            NorelButton::new("overlay-open-sheet-left")
+                .outline()
+                .icon(IconName::PanelLeftOpen)
+                .label("Open Left Sheet")
+                .on_click(move |_, w, cx| {
+                    h_sl(DemoAction::OpenStudioSheet(Placement::Left), w, cx)
+                }),
+        )
+        .child(render_demo_popover(preset))
+        .child(render_demo_dropdown_menu(state, h_menu))
+        .child(render_demo_tooltip_trigger(h_tip));
 
     v_flex()
         .gap(px(10.0))
         .min_w(px(0.0))
-        .child(render_section_label("Modal & Sheet Overlays", preset))
+        .child(render_section_label(
+            "Dialogs, Sheets, Popovers, Menus & Tooltips",
+            preset,
+        ))
         .child(
             NorelSurface::new(SurfaceLevel::Default)
                 .card()
                 .w_full()
                 .p(px(14.0))
                 .child(
-                    v_flex()
-                        .gap(px(12.0))
-                        .min_w(px(0.0))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .flex_wrap()
-                                .gap(px(8.0))
-                                .items_center()
-                                .child(
-                                    Button::new("overlay-open-dialog")
-                                        .primary()
-                                        .with_size(size)
-                                        .rounded(radius)
-                                        .icon(IconName::Frame)
-                                        .label("Open Dialog")
-                                        .on_click(move |_, window, cx| {
-                                            h_dlg(DemoAction::OpenStudioDialog, window, cx)
-                                        }),
-                                )
-                                .child(
-                                    Button::new("overlay-open-sheet-right")
-                                        .secondary()
-                                        .with_size(size)
-                                        .rounded(radius)
-                                        .icon(IconName::PanelRightOpen)
-                                        .label("Open Right Sheet")
-                                        .on_click(move |_, window, cx| {
-                                            h_sheet_r(
-                                                DemoAction::OpenStudioSheet(Placement::Right),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    Button::new("overlay-open-sheet-left")
-                                        .outline()
-                                        .with_size(size)
-                                        .rounded(radius)
-                                        .icon(IconName::PanelLeftOpen)
-                                        .label("Open Left Sheet")
-                                        .on_click(move |_, window, cx| {
-                                            h_sheet_l(
-                                                DemoAction::OpenStudioSheet(Placement::Left),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                )
-                                .child(render_demo_popover(preset)),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(18.0))
-                                .text_size(px(preset.style.typography.caption_px))
-                                .text_color(rgba_hsla(colors.on_surface_muted))
-                                .truncate()
-                                .child(state.last_overlay_status.clone()),
-                        ),
+                    v_flex().gap(px(12.0)).min_w(px(0.0)).child(triggers).child(
+                        div()
+                            .w_full()
+                            .h(px(18.0))
+                            .text_size(px(preset.style.typography.caption_px))
+                            .text_color(rgba_hsla(colors.on_surface_muted))
+                            .truncate()
+                            .child(state.last_overlay_status.clone()),
+                    ),
                 ),
         )
 }
 
 fn render_notifications_card(preset: &DesignPreset, on_action: DemoActionHandler) -> Div {
-    let size = control_size(preset.style.density);
-    let radius = button_radius(preset);
     let specs = [
         (
             "notif-info",
             "Info Toast",
             NotificationType::Info,
-            ButtonVariant::Default,
+            NorelButtonVariant::Secondary,
         ),
         (
             "notif-success",
             "Success Toast",
             NotificationType::Success,
-            ButtonVariant::Success,
+            NorelButtonVariant::Success,
         ),
         (
             "notif-warning",
             "Warning Toast",
             NotificationType::Warning,
-            ButtonVariant::Warning,
+            NorelButtonVariant::Warning,
         ),
         (
             "notif-error",
             "Error Toast",
             NotificationType::Error,
-            ButtonVariant::Danger,
+            NorelButtonVariant::Danger,
         ),
     ];
 
-    let mut row = h_flex().w_full().flex_wrap().gap(px(8.0)).items_center();
-    for (id, label, kind, variant) in specs {
-        let handler = on_action.clone();
-        row = row.child(
-            Button::new(id)
-                .with_variant(variant)
-                .with_size(size)
-                .rounded(radius)
+    let row = h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap(px(8.0))
+        .items_center()
+        .children(specs.into_iter().map(|(id, label, kind, variant)| {
+            let handler = on_action.clone();
+            NorelButton::new(id)
+                .variant(variant)
                 .icon(IconName::Bell)
                 .label(label)
-                .on_click(move |_, window, cx| {
-                    handler(DemoAction::PushNotification(kind), window, cx)
-                }),
-        );
-    }
+                .on_click(move |_, w, cx| handler(DemoAction::PushNotification(kind), w, cx))
+        }));
 
     v_flex()
         .gap(px(10.0))
         .min_w(px(0.0))
-        .child(render_section_label("Upstream NotificationList", preset))
+        .child(render_section_label("Toast Notifications", preset))
         .child(
             NorelSurface::new(SurfaceLevel::Default)
                 .card()
@@ -232,16 +289,17 @@ fn render_scroll_bleed_stage(
     mono_font: &SharedString,
 ) -> Div {
     let colors = &preset.style.colors;
-    let card_r = preset.style.radius.card;
-    let inner_r = (card_r - 8.0).clamp(4.0, 12.0);
+    let inner_r = (preset.style.radius.card - 8.0).clamp(4.0, 12.0);
     let well_pad_y = if inner_r >= 10.0 { 8.0 } else { 4.0 };
-    let row_height = px(preset.style.spacing.list_row_height);
+    let row_h = px(preset.style.spacing.list_row_height);
     let mono_px = px(preset.style.typography.mono_px);
     let body_px = px(preset.style.typography.body_px);
-    let muted_color = rgba_hsla(colors.on_surface_muted);
-    let text_color = rgba_hsla(colors.on_surface);
-    let divider_color = color_with_alpha(colors.outline_variant, 0.4);
-    let row_mono_font = mono_font.clone();
+    let (muted, fg) = (
+        rgba_hsla(colors.on_surface_muted),
+        rgba_hsla(colors.on_surface),
+    );
+    let divider = color_with_alpha(colors.outline_variant, 0.4);
+    let row_mono = mono_font.clone();
 
     let rows = uniform_list(
         "overlay-scroll-bleed-list",
@@ -249,7 +307,7 @@ fn render_scroll_bleed_stage(
         move |range, _, _| {
             range
                 .map(|ix| {
-                    let row_num = ix + 1;
+                    let n = ix + 1;
                     let content = h_flex()
                         .flex_1()
                         .w_full()
@@ -259,27 +317,24 @@ fn render_scroll_bleed_stage(
                         .justify_between()
                         .gap(px(12.0))
                         .child(
-                            NorelStableSlot::label(format!("ROW-{row_num:03}"), ["ROW-000"])
+                            NorelStableSlot::label(format!("ROW-{n:03}"), ["ROW-000"])
                                 .start()
                                 .text_size(mono_px)
-                                .font_family(row_mono_font.clone())
-                                .text_color(muted_color),
+                                .font_family(row_mono.clone())
+                                .text_color(muted),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(body_px)
-                                .text_color(text_color)
+                                .text_color(fg)
                                 .truncate()
-                                .child(
-                                    "Scrollable underlay surface — stays stationary beneath Dialog and Sheet",
-                                ),
+                                .child("Scrollable workspace feed — stays anchored beneath active modals and drawers"),
                         );
-                    let mut row = v_flex().w_full().h(row_height).min_w(px(0.0)).child(content);
-                    if row_num < OVERLAY_STAGE_ROW_COUNT {
-                        // Horizontally inset divider never touches the outer rounded well border.
-                        row = row.child(div().mx(px(12.0)).h(px(1.0)).bg(divider_color));
+                    let mut row = v_flex().w_full().h(row_h).min_w(px(0.0)).child(content);
+                    if n < OVERLAY_STAGE_ROW_COUNT {
+                        row = row.child(div().mx(px(12.0)).h(px(1.0)).bg(divider));
                     }
                     row
                 })
@@ -290,22 +345,15 @@ fn render_scroll_bleed_stage(
     .h(px(210.0))
     .track_scroll(&state.overlay_scroll);
 
-    let scroll_viewport = div()
-        .relative()
-        .w_full()
-        .h(px(210.0))
-        .min_w(px(0.0))
-        .child(rows)
-        .vertical_scrollbar(&state.overlay_scroll);
-
-    // Structural inset framing: vertical well padding + horizontally inset dividers keep rows,
-    // hairlines, and scrollbar cleanly clear of rounded corners on solid, gradient, or Mica
-    // surfaces across both GPUI backends without fake opaque corner patches.
-    let scroll_clip = div()
-        .w_full()
-        .min_w(px(0.0))
-        .overflow_hidden()
-        .child(scroll_viewport);
+    let scroll_clip = div().w_full().min_w(px(0.0)).overflow_hidden().child(
+        div()
+            .relative()
+            .w_full()
+            .h(px(210.0))
+            .min_w(px(0.0))
+            .child(rows)
+            .vertical_scrollbar(&state.overlay_scroll),
+    );
     let scroll_well = div()
         .w_full()
         .min_w(px(0.0))
@@ -317,7 +365,7 @@ fn render_scroll_bleed_stage(
     v_flex()
         .gap(px(10.0))
         .min_w(px(0.0))
-        .child(render_section_label("Scroll-Bleed Occlusion Stage", preset))
+        .child(render_section_label("Scrollable Underlay Stage", preset))
         .child(
             NorelSurface::new(SurfaceLevel::Default)
                 .card()

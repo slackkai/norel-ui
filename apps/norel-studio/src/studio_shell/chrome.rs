@@ -1,16 +1,26 @@
-//! Titlebar chrome rendering helpers for [`super::StudioShell`].
+//! Responsive titlebar chrome helpers for [`super::StudioShell`] with 6-language preset
+//! switcher morphing, `NorelButton` controls, and `720x520` zero-clipping guarantees.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{IconName, Sizable as _, h_flex};
+use gpui_kit::component::{IconName, h_flex};
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use norel_design::{DesignPreset, NavStyle, PresetId, ThemeMode};
-use norel_ui::{NorelStableSlot, NorelTitlebar, active_backend_badge};
+use norel_design::{DesignPreset, KeyChord, PresetId, ShadowElevation, ShellLayoutKind, ThemeMode};
+use norel_ui::{
+    NorelButton, NorelKbd, NorelStableSlot, NorelTitlebar, active_backdrop_status,
+    norel_serif_font, shadow_box_shadows,
+};
 
 use super::StudioShell;
-use crate::theme_ext::{button_radius, color_with_alpha, rgba_hsla};
+use super::chrome_switcher::{
+    SwitcherChrome, render_switcher_tab, style_compact_cycle_btn, switcher_outer_bar,
+};
+use crate::theme_ext::{resolve_specular_rim, specular_rim_overlay};
+
+const FULL_PRESET_BAR_MIN_WIDTH_PX: f32 = 1040.0;
+const PALETTE_KBD_MIN_WIDTH_PX: f32 = 820.0;
+const INSPECTOR_LABEL_MIN_WIDTH_PX: f32 = 780.0;
 
 impl StudioShell {
     pub(super) fn render_titlebar(
@@ -19,20 +29,26 @@ impl StudioShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> NorelTitlebar {
-        let is_expanded_sidebar = matches!(preset.interaction.nav_style, NavStyle::ExpandedSidebar);
+        let viewport_w = f32::from(window.viewport_size().width);
+        let wide_bar = viewport_w >= FULL_PRESET_BAR_MIN_WIDTH_PX;
+        let supports_collapse = preset.interaction.nav_style.supports_collapse();
         let nav_collapsed = self.effective_nav_collapsed(preset, window);
 
-        let mut titlebar = NorelTitlebar::new("Norel Studio")
-            .subtitle(active_backend_badge())
-            .center(self.render_preset_pill(preset, cx))
-            .trailing(self.render_titlebar_trailing(preset, cx));
+        let center = if wide_bar {
+            self.render_preset_switcher(preset, cx)
+        } else {
+            self.render_compact_preset_cycle(preset, cx)
+        };
 
-        if is_expanded_sidebar {
+        let mut titlebar = NorelTitlebar::new("Norel Studio")
+            .center(center)
+            .trailing(self.render_titlebar_trailing(viewport_w, cx));
+
+        if supports_collapse {
             titlebar = titlebar.leading(
-                Button::new("titlebar-nav-toggle")
+                NorelButton::new("titlebar-nav-toggle")
                     .ghost()
                     .xsmall()
-                    .rounded(button_radius(preset))
                     .icon(if nav_collapsed {
                         IconName::PanelLeftOpen
                     } else {
@@ -48,117 +64,132 @@ impl StudioShell {
         titlebar
     }
 
-    fn render_preset_pill(&self, preset: &DesignPreset, cx: &mut Context<Self>) -> Div {
-        let colors = &preset.style.colors;
-        let active_preset = self.inspector.config.preset;
-        let pill_radius = px(preset.style.radius.pill);
+    fn render_preset_switcher(&self, preset: &DesignPreset, cx: &mut Context<Self>) -> Div {
+        let style = &preset.style;
+        let translucent = active_backdrop_status(cx).0.is_translucent();
+        let layout = style.shell_layout;
+        let chrome = SwitcherChrome {
+            layout,
+            translucent,
+            rim: resolve_specular_rim(style),
+            shadows: shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark()),
+            serif: (layout == ShellLayoutKind::EditorialCanvas).then(|| norel_serif_font(cx)),
+        };
 
-        h_flex()
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(pill_radius)
-            .bg(rgba_hsla(colors.surfaces.surface_container_high))
-            .border_1()
-            .border_color(color_with_alpha(colors.outline_variant, 0.5))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(
-                PresetId::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(preset_ix, id)| {
-                        let selected = active_preset == id;
-                        let (bg, fg) = if selected {
-                            (rgba_hsla(colors.primary), rgba_hsla(colors.on_primary))
-                        } else {
-                            (
-                                color_with_alpha(colors.surfaces.surface_container_high, 0.0),
-                                rgba_hsla(colors.on_surface_muted),
-                            )
-                        };
-                        let label_el = div()
-                            .font_weight(if selected {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .whitespace_nowrap()
-                            .child(id.label());
-                        div()
-                            .id(("titlebar-preset", preset_ix))
-                            .h(px(22.0))
-                            .px(px(12.0))
-                            .rounded(pill_radius)
-                            .bg(bg)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_size(px(11.5))
-                            .text_color(fg)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_preset(id, window, cx);
-                            }))
-                            .child(
-                                NorelStableSlot::new(
-                                    label_el,
-                                    [PresetId::Precision.label(), PresetId::Tonal.label()],
-                                )
-                                .center()
-                                .font_weight(FontWeight::SEMIBOLD),
-                            )
-                    }),
-            )
+        let mut bar = switcher_outer_bar(preset, &chrome)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (ix, id) in PresetId::ALL.into_iter().enumerate() {
+            let selected = self.inspector.config.preset == id;
+            let tab = render_switcher_tab(ix, id, selected, preset, &chrome).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.set_preset(id, window, cx);
+                },
+            ));
+            bar = bar.child(tab);
+        }
+
+        if layout == ShellLayoutKind::FloatingIsland {
+            bar = bar.child(specular_rim_overlay(9.0, chrome.rim));
+        }
+        bar
     }
 
-    fn render_titlebar_trailing(&self, preset: &DesignPreset, cx: &mut Context<Self>) -> Div {
+    fn render_compact_preset_cycle(&self, preset: &DesignPreset, cx: &mut Context<Self>) -> Div {
+        let style = &preset.style;
+        let active_preset = self.inspector.config.preset;
+        let translucent = active_backdrop_status(cx).0.is_translucent();
+        let all_labels = PresetId::ALL.map(PresetId::label);
+
+        let mut label_el = div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .child(active_preset.label());
+        if style.shell_layout == ShellLayoutKind::EditorialCanvas {
+            label_el = label_el.font_family(norel_serif_font(cx));
+        }
+
+        let slot = NorelStableSlot::new(label_el, all_labels)
+            .center()
+            .font_weight(FontWeight::SEMIBOLD);
+
+        let btn = div()
+            .id("titlebar-preset-cycle")
+            .h(px(23.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_size(px(11.5))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.cycle_preset(window, cx);
+            }));
+
+        let styled = style_compact_cycle_btn(btn, slot, preset, translucent);
+        h_flex()
+            .items_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(styled)
+    }
+
+    fn render_titlebar_trailing(&self, viewport_w: f32, cx: &mut Context<Self>) -> Div {
         let active_mode = self.inspector.config.mode;
         let inspector_open = self.inspector.open;
+        let show_palette_kbd = viewport_w >= PALETTE_KBD_MIN_WIDTH_PX;
+        let show_inspector_label = viewport_w >= INSPECTOR_LABEL_MIN_WIDTH_PX;
         let mode_icon = match active_mode {
             ThemeMode::Light => IconName::Sun,
             ThemeMode::Dark | ThemeMode::Oled => IconName::Moon,
         };
 
+        let mut palette_btn = NorelButton::new("titlebar-command-palette")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Search)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_command_palette(window, cx);
+            }));
+        if show_palette_kbd {
+            palette_btn = palette_btn.child(NorelKbd::chord(KeyChord::primary('k')).compact(true));
+        }
+
+        let mut inspector_btn = NorelButton::new("titlebar-inspector-toggle")
+            .ghost()
+            .xsmall()
+            .icon(if inspector_open {
+                IconName::PanelRightClose
+            } else {
+                IconName::PanelRightOpen
+            })
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.toggle_inspector(cx);
+            }));
+        if show_inspector_label {
+            inspector_btn = inspector_btn.label("Inspector");
+        }
+
         h_flex()
-            .gap(px(6.0))
+            .gap(px(4.0))
             .items_center()
+            .child(palette_btn)
             .child(
-                Button::new("titlebar-mode-cycle")
+                NorelButton::new("titlebar-mode-cycle")
                     .ghost()
                     .xsmall()
-                    .rounded(button_radius(preset))
                     .icon(mode_icon)
-                    .child(
-                        NorelStableSlot::label(
-                            active_mode.label(),
-                            [
-                                ThemeMode::Light.label(),
-                                ThemeMode::Dark.label(),
-                                ThemeMode::Oled.label(),
-                            ],
-                        )
-                        .start(),
+                    .stable_label(
+                        active_mode.label(),
+                        [
+                            ThemeMode::Light.label(),
+                            ThemeMode::Dark.label(),
+                            ThemeMode::Oled.label(),
+                        ],
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
-                        let next = this.inspector.config.mode.cycle();
-                        this.inspector.config.mode = next;
-                        this.apply_config(window, cx);
+                        this.cycle_theme_mode(window, cx);
                     })),
             )
-            .child(
-                Button::new("titlebar-inspector-toggle")
-                    .ghost()
-                    .xsmall()
-                    .rounded(button_radius(preset))
-                    .icon(if inspector_open {
-                        IconName::PanelRightClose
-                    } else {
-                        IconName::PanelRightOpen
-                    })
-                    .label("Inspector")
-                    .on_click(cx.listener(|this, _, _window, cx| {
-                        this.inspector.open = !this.inspector.open;
-                        cx.notify();
-                    })),
-            )
+            .child(inspector_btn)
     }
 }

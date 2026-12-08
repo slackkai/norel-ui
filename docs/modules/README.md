@@ -8,12 +8,19 @@
 - [02-phase1-norel-studio.md](02-phase1-norel-studio.md) — Phase 1：精简 3-Crate 架构（`norel-design` + `norel-ui` + `norel-studio`）、`Precision` / `Tonal` 双预设与 `MiniWorkbench`
 - [03-phase2-motion-feedback.md](03-phase2-motion-feedback.md) — Phase 2：差异化交互原语（`NorelFeedbackLayer` / `NorelSwitch` / `NorelExpand` / 弹簧导航）与零空闲 CPU 压测
 - [04-phase3-patterns.md](04-phase3-patterns.md) — Phase 3：五大生产级应用 Patterns、`720×520` 窄屏响应式与双后端基准实证
+- [05-slice1-ui-completeness.md](05-slice1-ui-completeness.md) — Slice 1 + 1B：四预设体系、结构级视觉与交互分化（4 种布局/导航/卡片/按钮/输入框/开关/交互签名、18 环零色带聚光灯、Paper 衬线快路径、6 级透气 Mica 阶梯）、`NorelCommandPalette` / 桌面原语、14 页 Studio 与双后端全量视觉验收实证
+- [06-slice2-general-ui-library.md](06-slice2-general-ui-library.md) — Slice 2：引擎无关解耦（`backend.rs` 单一能力缝、零 `PresetId` 控件分支、Patterns 去引擎怪癖文案）、双大胆新语言（`Tactile` 工业硬件 + `Signal` 种子 / `Swiss` 0px 2px 实墨硬影网格，6 大语言 + 198 组 WCAG/OLED 矩阵）、10 大通用组件家族、5 大 Patterns 数据驱动 API 与双后端全量验收实证
+- [07-slice3-superset-ui-library.md](07-slice3-superset-ui-library.md) — Slice 3：`norel-ui` 严格超集入口（140/140 `ThemeColor` 投影、HCT `DataPalette` & `NamedPalette`、`DesignPresetBuilder` + `ContrastReport`、20 轴 `NorelScope` & `NorelScopeBox`、6 大语言重型控件封装、`syntect`-free `Chart`/`Calendar`/`Dock`/`Diff` 重导出、`NorelApp` + 3 独立示例与 Studio 深度展示双后端全量验收实证）
 
 ## 接口冻结契约
 
 - [phase1-contracts.md](phase1-contracts.md) — Phase 1 公开 API 与 6 通道主题投影契约
 - [phase2-contracts.md](phase2-contracts.md) — Phase 2 差异化交互原语与动效不变量契约
 - [phase3-contracts.md](phase3-contracts.md) — Phase 3 应用级 Patterns 与窄屏响应式断点契约
+- [slice1-contracts.md](slice1-contracts.md) — Slice 1 四预设、原生 Backdrop、命令面板与 14 页 Studio 接口冻结契约
+- [slice1b-differentiation-contracts.md](slice1b-differentiation-contracts.md) — Slice 1B 四大设计语言结构级视觉与交互分化接口冻结契约
+- [slice2-general-ui-contracts.md](slice2-general-ui-contracts.md) — Slice 2 引擎无关解耦、6 大设计语言（`Tactile`/`Swiss`）、10 大通用组件家族与 Patterns 数据驱动 API 接口冻结契约
+- [slice3-superset-contracts.md](slice3-superset-contracts.md) — Slice 3 `norel-ui` 严格超集、140/140 主题投影、可编程设计系统、20 轴 `NorelScope`、6 大语言重型控件封装与 `NorelApp` 接口冻结契约
 
 ## 新增独立模块设计模板
 

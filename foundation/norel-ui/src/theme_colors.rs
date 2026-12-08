@@ -1,12 +1,73 @@
 //! Semantic color role projection from `norel-design` [`ColorRoles`] into upstream
 //! `gpui-component` [`ThemeColor`].
 
-use gpui_kit::Hsla;
 use gpui_kit::component::ThemeColor;
+use gpui_kit::{App, Hsla};
 use norel_design::color::RgbaColor;
-use norel_design::spec::ColorRoles;
+use norel_design::spec::{ColorRoles, DataPalette, NorelScope};
 
-use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
+use crate::theme_bridge::{active_design_preset, color_with_alpha, rgba_to_hsla};
+
+/// Eight-series HCT data-visualization palette projected into GPUI [`Hsla`] tokens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NorelDataPalette {
+    /// Eight perceptually separated categorical series colors.
+    pub series: [Hsla; 8],
+    /// Upward / positive financial delta color (`ThemeColor::chart_bullish`).
+    pub bullish: Hsla,
+    /// Downward / negative financial delta color (`ThemeColor::chart_bearish`).
+    pub bearish: Hsla,
+    /// Subtle structural chart gridline color (`ThemeColor::chart_grid`).
+    pub grid: Hsla,
+}
+
+/// Alias for [`NorelDataPalette`] tailored for chart cards and plots.
+pub type NorelChartPalette = NorelDataPalette;
+
+impl NorelDataPalette {
+    /// Converts a pure-Rust [`DataPalette`] into GPUI [`Hsla`] colors.
+    #[must_use]
+    pub fn from_data_palette(data: &DataPalette) -> Self {
+        Self {
+            series: data.series.map(rgba_to_hsla),
+            bullish: rgba_to_hsla(data.bullish),
+            bearish: rgba_to_hsla(data.bearish),
+            grid: rgba_to_hsla(data.grid),
+        }
+    }
+
+    /// Returns the categorical series color at `idx`, wrapping modulo `8` (never panics).
+    #[must_use]
+    pub const fn series(&self, idx: usize) -> Hsla {
+        self.series[idx % 8]
+    }
+
+    /// Returns the series color at `idx` (modulo `8`) with clamped alpha in `0.0..=1.0`.
+    #[must_use]
+    pub fn series_alpha(&self, idx: usize, alpha: f32) -> Hsla {
+        self.series[idx % 8].alpha(alpha.clamp(0.0, 1.0))
+    }
+}
+
+/// Returns the active global preset's [`NorelDataPalette`].
+#[must_use]
+pub fn active_data_palette(cx: &App) -> NorelDataPalette {
+    let preset = active_design_preset(cx);
+    NorelDataPalette::from_data_palette(&preset.style.colors.data)
+}
+
+/// Alias for [`active_data_palette`] for chart builders.
+#[must_use]
+pub fn active_chart_palette(cx: &App) -> NorelDataPalette {
+    active_data_palette(cx)
+}
+
+/// Returns the [`NorelDataPalette`] resolved for an optional local [`NorelScope`].
+#[must_use]
+pub fn active_data_palette_for_scope(scope: Option<&NorelScope>, cx: &App) -> NorelDataPalette {
+    let preset = crate::scope::resolve_scoped_preset(scope, cx);
+    NorelDataPalette::from_data_palette(&preset.style.colors.data)
+}
 
 pub(crate) fn project_theme_colors(out: &mut ThemeColor, roles: &ColorRoles, is_dark: bool) {
     let tint = if is_dark {
@@ -15,8 +76,24 @@ pub(crate) fn project_theme_colors(out: &mut ThemeColor, roles: &ColorRoles, is_
         RgbaColor::from_hex(0x00_00_00)
     };
     project_surface_and_accent(out, roles, is_dark, tint);
-    project_chrome_and_lists(out, roles, tint);
+    project_chrome_and_lists(out, roles, is_dark, tint);
     project_status_triplets(out, roles, tint);
+    project_data_and_named_palettes(out, roles);
+}
+
+fn switch_track_rgba(roles: &ColorRoles, is_dark: bool) -> RgbaColor {
+    let s = roles.surfaces;
+    if !is_dark {
+        s.surface.blend(roles.on_surface_muted, 0.42)
+    } else {
+        let lift = if roles.on_primary.relative_luminance() < 0.2 {
+            0.35
+        } else {
+            0.25
+        };
+        s.surface_container_highest
+            .blend(roles.on_surface_muted, lift)
+    }
 }
 
 fn mix_state(base: RgbaColor, overlay: RgbaColor, amount: f32) -> Hsla {
@@ -73,7 +150,12 @@ fn project_surface_and_accent(
     out.button_secondary_active = mix_state(roles.secondary_container, tint, 0.15);
 }
 
-fn project_chrome_and_lists(out: &mut ThemeColor, roles: &ColorRoles, tint: RgbaColor) {
+fn project_chrome_and_lists(
+    out: &mut ThemeColor,
+    roles: &ColorRoles,
+    is_dark: bool,
+    tint: RgbaColor,
+) {
     let s = roles.surfaces;
 
     out.sidebar = rgba_to_hsla(s.surface_container_low);
@@ -117,9 +199,12 @@ fn project_chrome_and_lists(out: &mut ThemeColor, roles: &ColorRoles, tint: Rgba
     out.title_bar_border = rgba_to_hsla(roles.outline_variant);
     out.status_bar = rgba_to_hsla(s.surface_container_low);
     out.status_bar_border = rgba_to_hsla(roles.outline_variant);
+    out.description_list_label = rgba_to_hsla(s.surface_container_low);
+    out.description_list_label_foreground = rgba_to_hsla(roles.on_surface_muted);
+    out.window_border = rgba_to_hsla(roles.outline_variant);
     out.overlay = rgba_to_hsla(roles.overlay_scrim);
 
-    out.switch = rgba_to_hsla(s.surface_container_highest);
+    out.switch = rgba_to_hsla(switch_track_rgba(roles, is_dark));
     out.switch_thumb = rgba_to_hsla(roles.on_primary);
     out.slider_bar = rgba_to_hsla(roles.primary);
     out.slider_thumb = rgba_to_hsla(roles.on_primary);
@@ -138,39 +223,150 @@ fn project_chrome_and_lists(out: &mut ThemeColor, roles: &ColorRoles, tint: Rgba
 }
 
 fn project_status_triplets(out: &mut ThemeColor, roles: &ColorRoles, tint: RgbaColor) {
-    out.danger = rgba_to_hsla(roles.danger);
-    out.danger_foreground = rgba_to_hsla(roles.on_danger);
-    out.danger_hover = mix_state(roles.danger, tint, 0.10);
-    out.danger_active = mix_state(roles.danger, tint, 0.18);
-    out.button_danger = out.danger;
-    out.button_danger_foreground = out.danger_foreground;
-    out.button_danger_hover = out.danger_hover;
-    out.button_danger_active = out.danger_active;
+    macro_rules! set_group {
+        ($base:ident, $fg:ident, $hov:ident, $act:ident,
+         $bb:ident, $bfg:ident, $bhov:ident, $bact:ident => $bg_rgb:expr, $fg_rgb:expr) => {{
+            out.$base = rgba_to_hsla($bg_rgb);
+            out.$fg = rgba_to_hsla($fg_rgb);
+            out.$hov = mix_state($bg_rgb, tint, 0.10);
+            out.$act = mix_state($bg_rgb, tint, 0.18);
+            (out.$bb, out.$bfg, out.$bhov, out.$bact) = (out.$base, out.$fg, out.$hov, out.$act);
+        }};
+    }
+    set_group!(danger, danger_foreground, danger_hover, danger_active, button_danger, button_danger_foreground, button_danger_hover, button_danger_active => roles.danger, roles.on_danger);
+    set_group!(success, success_foreground, success_hover, success_active, button_success, button_success_foreground, button_success_hover, button_success_active => roles.success, roles.on_success);
+    set_group!(warning, warning_foreground, warning_hover, warning_active, button_warning, button_warning_foreground, button_warning_hover, button_warning_active => roles.warning, roles.on_warning);
+    set_group!(info, info_foreground, info_hover, info_active, button_info, button_info_foreground, button_info_hover, button_info_active => roles.primary, roles.on_primary);
+}
 
-    out.success = rgba_to_hsla(roles.success);
-    out.success_foreground = rgba_to_hsla(roles.on_success);
-    out.success_hover = mix_state(roles.success, tint, 0.10);
-    out.success_active = mix_state(roles.success, tint, 0.18);
-    out.button_success = out.success;
-    out.button_success_foreground = out.success_foreground;
-    out.button_success_hover = out.success_hover;
-    out.button_success_active = out.success_active;
+fn project_data_and_named_palettes(out: &mut ThemeColor, roles: &ColorRoles) {
+    let (d, n, h) = (&roles.data, &roles.named, rgba_to_hsla);
+    (
+        out.chart_1,
+        out.chart_2,
+        out.chart_3,
+        out.chart_4,
+        out.chart_5,
+    ) = (
+        h(d.series[0]),
+        h(d.series[1]),
+        h(d.series[2]),
+        h(d.series[3]),
+        h(d.series[4]),
+    );
+    (out.chart_bullish, out.chart_bearish, out.chart_grid) =
+        (h(d.bullish), h(d.bearish), h(d.grid));
+    (out.red, out.red_light) = (h(n.red), h(n.red_light));
+    (out.green, out.green_light) = (h(n.green), h(n.green_light));
+    (out.blue, out.blue_light) = (h(n.blue), h(n.blue_light));
+    (out.yellow, out.yellow_light) = (h(n.yellow), h(n.yellow_light));
+    (out.magenta, out.magenta_light) = (h(n.magenta), h(n.magenta_light));
+    (out.cyan, out.cyan_light) = (h(n.cyan), h(n.cyan_light));
+}
 
-    out.warning = rgba_to_hsla(roles.warning);
-    out.warning_foreground = rgba_to_hsla(roles.on_warning);
-    out.warning_hover = mix_state(roles.warning, tint, 0.10);
-    out.warning_active = mix_state(roles.warning, tint, 0.18);
-    out.button_warning = out.warning;
-    out.button_warning_foreground = out.warning_foreground;
-    out.button_warning_hover = out.warning_hover;
-    out.button_warning_active = out.warning_active;
+#[cfg(test)]
+mod tests {
+    use gpui_kit::hsla;
+    use norel_design::pal::PlatformCapabilities;
+    use norel_design::preset::{DesignPreset, SeedColor};
+    use norel_design::spec::ThemeMode;
 
-    out.info = rgba_to_hsla(roles.primary);
-    out.info_foreground = rgba_to_hsla(roles.on_primary);
-    out.info_hover = mix_state(roles.primary, tint, 0.10);
-    out.info_active = mix_state(roles.primary, tint, 0.18);
-    out.button_info = out.info;
-    out.button_info_foreground = out.info_foreground;
-    out.button_info_hover = out.info_hover;
-    out.button_info_active = out.info_active;
+    use super::*;
+
+    fn six_presets(mode: ThemeMode) -> [DesignPreset; 6] {
+        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
+        [
+            DesignPreset::precision(mode),
+            DesignPreset::tonal(mode, SeedColor::Indigo),
+            DesignPreset::paper(mode),
+            DesignPreset::atmosphere(mode, win11),
+            DesignPreset::tactile(mode),
+            DesignPreset::swiss(mode),
+        ]
+    }
+
+    macro_rules! check_all_140_fields {
+        ($colors:expr, $sentinel:expr, $preset:expr, $mode:expr; $($field:ident),+ $(,)?) => {{
+            $($colors.$field = $sentinel;)+
+            project_theme_colors($colors, &$preset.style.colors, $mode.is_dark());
+            let mut count = 0usize;
+            $(
+                assert_ne!(
+                    $colors.$field, $sentinel,
+                    "{:?} {:?}: ThemeColor::{} stayed at sentinel",
+                    $preset.id, $mode, stringify!($field)
+                );
+                count += 1;
+            )+
+            count
+        }};
+    }
+
+    #[test]
+    fn project_theme_colors_syncs_all_140_fields_and_data_palette() {
+        let sentinel = hsla(0.1234, 0.9876, 0.5432, 0.7654);
+        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Oled] {
+            for preset in &six_presets(mode) {
+                let mut colors = ThemeColor::default();
+                let checked = check_all_140_fields!(
+                    &mut colors, sentinel, preset, mode;
+                    accent, accent_foreground, accordion, background, border, button,
+                    button_active, button_foreground, button_hover, button_danger,
+                    button_danger_active, button_danger_foreground, button_danger_hover,
+                    button_info, button_info_active, button_info_foreground, button_info_hover,
+                    button_primary, button_primary_active, button_primary_foreground,
+                    button_primary_hover, button_secondary, button_secondary_active,
+                    button_secondary_foreground, button_secondary_hover, button_success,
+                    button_success_active, button_success_foreground, button_success_hover,
+                    button_warning, button_warning_active, button_warning_foreground,
+                    button_warning_hover, group_box, group_box_foreground, caret, chart_1,
+                    chart_2, chart_3, chart_4, chart_5, chart_bullish, chart_bearish, chart_grid,
+                    danger, danger_active, danger_foreground, danger_hover, description_list_label,
+                    description_list_label_foreground, drag_border, drop_target, foreground, info,
+                    info_active, info_foreground, info_hover, input, link, link_active, link_hover,
+                    list, list_active, list_active_border, list_even, list_head, list_hover,
+                    list_highlight_foreground, muted, muted_foreground, popover,
+                    popover_foreground, primary, primary_active, primary_foreground, primary_hover,
+                    progress_bar, ring, scrollbar, scrollbar_thumb, scrollbar_thumb_hover,
+                    secondary, secondary_active, secondary_foreground, secondary_hover, selection,
+                    sidebar, sidebar_accent, sidebar_accent_foreground, sidebar_border,
+                    sidebar_foreground, sidebar_primary, sidebar_primary_foreground, skeleton,
+                    slider_bar, slider_thumb, success, success_foreground, success_hover,
+                    success_active, switch, switch_thumb, tab, tab_active, tab_active_foreground,
+                    tab_bar, tab_bar_segmented, tab_foreground, table, table_active,
+                    table_active_border, table_even, table_head, table_head_foreground, table_foot,
+                    table_foot_foreground, table_hover, table_row_border, title_bar,
+                    title_bar_border, status_bar, status_bar_border, warning, warning_active,
+                    warning_hover, warning_foreground, overlay, window_border, red, red_light,
+                    green, green_light, blue, blue_light, yellow, yellow_light, magenta,
+                    magenta_light, cyan, cyan_light,
+                );
+                assert_eq!(checked, 140);
+                let pal = NorelDataPalette::from_data_palette(&preset.style.colors.data);
+                assert_eq!(colors.chart_1, pal.series(0));
+                assert_eq!(pal.series(0), pal.series(8));
+                assert_eq!(pal.series(3), pal.series(11));
+                assert!((pal.series_alpha(2, 0.35).a - 0.35).abs() < 1e-4);
+                assert!((pal.series_alpha(2, 1.5).a - 1.0).abs() < 1e-4);
+                assert_eq!(colors.chart_bullish, pal.bullish);
+                assert_eq!(colors.chart_bearish, pal.bearish);
+                assert_eq!(colors.chart_grid, pal.grid);
+            }
+        }
+    }
+
+    #[test]
+    fn switch_track_contrasts_with_thumb_and_card_across_all_presets_and_modes() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Oled] {
+            for preset in &six_presets(mode) {
+                let roles = &preset.style.colors;
+                let mut colors = ThemeColor::default();
+                project_theme_colors(&mut colors, roles, mode.is_dark());
+                assert_ne!(colors.switch, colors.switch_thumb);
+                let track = switch_track_rgba(roles, mode.is_dark());
+                assert!(track.contrast_ratio(roles.on_primary) >= 1.8);
+                assert!(track.contrast_ratio(roles.surfaces.surface_container) >= 1.4);
+            }
+        }
+    }
 }

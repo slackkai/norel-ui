@@ -3,12 +3,10 @@
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString,
+    Styled as _, div, prelude::FluentBuilder as _, px, relative,
 };
 use norel_design::preset::DesignPreset;
 use norel_design::spec::SurfaceLevel;
@@ -17,6 +15,7 @@ use super::knowledge::KnowledgePattern;
 use super::knowledge_data::{
     CalloutTone, KnowledgeDoc, KnowledgeMode, MarkdownBlock, parse_markdown_blocks,
 };
+use crate::smooth_scroll::NorelSmoothScroll;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::theme_bridge::{color_with_alpha, density_control_size, norel_mono_font, rgba_to_hsla};
@@ -51,37 +50,26 @@ pub(super) fn render_document_stage(
     let checklist_card =
         render_checklist_card(doc, pattern.model().checklist_progress(), preset, cx);
 
-    div()
-        .relative()
+    NorelSmoothScroll::new("know-read-scroll")
+        .track_scroll(pattern.content_scroll())
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .overflow_hidden()
+        .px(pad_x)
+        .py(px(18.0))
         .child(
             div()
-                .id("know-read-scroll")
-                .size_full()
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .track_scroll(pattern.content_scroll())
-                .px(pad_x)
-                .py(px(18.0))
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(680.0))
-                        .mx_auto()
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.0))
-                        .child(render_doc_header(doc, preset, &mono))
-                        .child(render_callout(doc, preset))
-                        .child(div().flex().flex_col().gap(px(10.0)).children(body_blocks))
-                        .child(checklist_card),
-                ),
+                .w_full()
+                .max_w(px(680.0))
+                .mx_auto()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .child(render_doc_header(doc, preset, &mono))
+                .child(render_callout(doc, preset))
+                .child(div().flex().flex_col().gap(px(10.0)).children(body_blocks))
+                .child(checklist_card),
         )
-        .child(Scrollbar::vertical(pattern.content_scroll()))
         .into_any_element()
 }
 
@@ -125,7 +113,7 @@ fn render_doc_header(doc: &KnowledgeDoc, preset: &DesignPreset, mono: &SharedStr
             .text_color(rgba_to_hsla(colors.on_secondary_container))
             .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
-            .child(*tag)
+            .child(tag.clone())
     });
 
     div()
@@ -162,7 +150,7 @@ fn render_doc_header(doc: &KnowledgeDoc, preset: &DesignPreset, mono: &SharedStr
                                 .font_family(mono.clone())
                                 .text_size(px(11.0))
                                 .text_color(rgba_to_hsla(colors.on_surface_muted))
-                                .child(doc.updated_at),
+                                .child(doc.updated_at.clone()),
                         ),
                 ),
         )
@@ -302,14 +290,17 @@ fn render_checklist_card(
     } else {
         done as f32 / total as f32
     };
-    let items = doc.checklist.iter().map(|item| {
-        let item_id = item.id;
-        Checkbox::new(("know-check", item_id))
-            .with_size(ctrl_size)
-            .checked(item.done)
-            .label(item.label.clone())
-            .on_change(cx.listener(move |this, _: &bool, _, cx| this.toggle_check(item_id, cx)))
-    });
+    let items =
+        doc.checklist.iter().map(|item| {
+            let item_id = item.id;
+            Checkbox::new(("know-check", item_id))
+                .with_size(ctrl_size)
+                .checked(item.done)
+                .label(item.label.clone())
+                .on_change(cx.listener(move |this, _: &bool, window, cx| {
+                    this.toggle_check(item_id, window, cx)
+                }))
+        });
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()

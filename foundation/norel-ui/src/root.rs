@@ -11,8 +11,13 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     MouseButton, Render, SharedString, Styled as _, Window, div, px,
 };
+use norel_design::keymap::{CommandId, CommandRegistry};
 use norel_design::pane::ToastLevel;
 
+use crate::overlays::{
+    NorelDialog, NorelSheet, apply_norel_dialog_chrome, apply_norel_sheet_chrome,
+    apply_norel_toast_chrome,
+};
 use crate::theme_bridge::active_design_preset;
 
 /// Window-scoped `RootPlugin` registered before `gpui-component::WindowState`.
@@ -119,24 +124,40 @@ impl NorelRoot {
         cx.new(|cx| Root::new(view, window, cx))
     }
 
-    /// Opens an upstream-managed modal [`Dialog`] (with `Presence`, `FocusTrap`, backdrop
-    /// occlusion, and scroll bleed-through protection).
+    /// Opens an upstream-managed modal [`Dialog`] (with automatic six-language chrome, `Presence`,
+    /// `FocusTrap`, backdrop occlusion, and scroll bleed-through protection).
     pub fn open_dialog<F>(window: &mut Window, cx: &mut App, build: F)
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
     {
-        window.open_dialog(cx, build);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let dialog = apply_norel_dialog_chrome(dialog, cx);
+            build(dialog, window, cx)
+        });
         NorelOverlayScrollGuard::sync_from_window(window, cx);
     }
 
-    /// Opens an upstream-managed [`Sheet`] at `placement`, armed with Norel's window-level
-    /// scroll and click bleed-through shield so wheel events never reach background lists.
+    /// Opens a declarative six-language [`NorelDialog`] through [`Self::open_dialog`].
+    pub fn open_norel_dialog(dialog: NorelDialog, window: &mut Window, cx: &mut App) {
+        dialog.open(window, cx);
+    }
+
+    /// Opens an upstream-managed [`Sheet`] at `placement` with automatic six-language chrome and
+    /// Norel's window-level scroll/click bleed-through shield.
     pub fn open_sheet<F>(placement: Placement, window: &mut Window, cx: &mut App, build: F)
     where
         F: Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static,
     {
-        window.open_sheet_at(placement, cx, build);
+        window.open_sheet_at(placement, cx, move |sheet, window, cx| {
+            let sheet = apply_norel_sheet_chrome(sheet, placement, cx);
+            build(sheet, window, cx)
+        });
         NorelOverlayScrollGuard::sync_from_window(window, cx);
+    }
+
+    /// Opens a declarative six-language [`NorelSheet`] through [`Self::open_sheet`].
+    pub fn open_norel_sheet(sheet: NorelSheet, window: &mut Window, cx: &mut App) {
+        sheet.open(window, cx);
     }
 
     /// Closes the topmost active [`Dialog`], if any.
@@ -168,7 +189,26 @@ impl NorelRoot {
         window.push_notification(note, cx);
     }
 
-    /// Maps a [`ToastLevel`] intent directly into an upstream [`Notification`].
+    /// Opens a modal command palette backed by [`Self::open_dialog`] and borderless upstream
+    /// `Command`, auto-focusing the search field and closing cleanly on selection or `Esc`.
+    pub fn open_command_palette(
+        registry: CommandRegistry,
+        placeholder: impl Into<SharedString>,
+        on_execute: impl Fn(&CommandId, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        crate::command_palette::NorelCommandPalette::open(
+            registry,
+            placeholder,
+            on_execute,
+            window,
+            cx,
+        );
+    }
+
+    /// Maps a [`ToastLevel`] intent into an upstream [`Notification`] with automatic six-language
+    /// toast chrome.
     pub fn push_toast(
         level: ToastLevel,
         title: impl Into<SharedString>,
@@ -182,10 +222,13 @@ impl NorelRoot {
             ToastLevel::Warning => NotificationType::Warning,
             ToastLevel::Error => NotificationType::Error,
         };
-        let note = Notification::new()
-            .title(title)
-            .message(message)
-            .with_type(kind);
+        let note = apply_norel_toast_chrome(
+            Notification::new()
+                .title(title)
+                .message(message)
+                .with_type(kind),
+            cx,
+        );
         Self::push_notification(note, window, cx);
     }
 }

@@ -1,7 +1,5 @@
-//! Layout-driven item renderers for [`crate::nav_rail::NorelNavRail`].
-//!
-//! When settled, active indicators render directly as native flexbox children inside the active
-//! row/pill (`0.000px` drift across every DPI scale, font size, locale, and custom row height).
+//! Layout-driven item renderers for [`NavStyle::ExpandedSidebar`] (`Precision`) and
+//! [`NavStyle::TonalNavRail`] (`Tonal`) inside [`crate::nav_rail::NorelNavRail`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,84 +10,287 @@ use gpui_kit::{
     MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use norel_design::preset::DesignPreset;
+use norel_design::spec::{NavStyle, NorelScope, StyleSpec, SurfaceLevel};
 
 use crate::nav_rail::NorelNavItem;
-use crate::nav_rail_motion::{NavBoundsBook, PRECISION_BAR_WIDTH, slot_bounds_observer};
+use crate::nav_rail_motion::{
+    NavBoundsBook, PRECISION_BAR_WIDTH, RelativeSlot, request_glide_frame, slot_bounds_observer,
+    stack_bounds_observer,
+};
+use crate::theme_bridge::{
+    active_backdrop_status, active_surface_bg, color_with_alpha, rgba_to_hsla,
+};
 
-pub(crate) const SIDEBAR_ROW_GAP: f32 = 3.0;
-pub(crate) const TONAL_ITEM_GAP: f32 = 4.0;
-pub(crate) const TONAL_PILL_HEIGHT: f32 = 32.0;
-pub(crate) const TONAL_PILL_WIDTH: f32 = 56.0;
+const SIDEBAR_ROW_GAP: f32 = 3.0;
+const TONAL_ITEM_GAP: f32 = 4.0;
+const TONAL_PILL_HEIGHT: f32 = 32.0;
+const TONAL_PILL_WIDTH: f32 = 56.0;
 
 pub(crate) type NavSelectHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone, Copy)]
-pub(crate) struct SidebarRowPalette {
-    pub accent: Hsla,
-    pub active_bg: Hsla,
-    pub hover_bg: Hsla,
-    pub fg: Hsla,
-    pub muted: Hsla,
-    pub row_radius: Pixels,
-    pub row_height: Pixels,
-    pub bar_height: Pixels,
-    pub body_px: Pixels,
-    pub compact: bool,
-    pub show_settled_bar: bool,
+pub(crate) struct RailPadding {
+    pub top: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
+    pub center_slots: bool,
+}
+
+impl RailPadding {
+    const fn new(top: f32, bottom: f32, left: f32, right: f32, center_slots: bool) -> Self {
+        Self {
+            top,
+            bottom,
+            left,
+            right,
+            center_slots,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct TonalItemPalette {
-    pub active_pill_bg: Hsla,
-    pub active_fg: Hsla,
-    pub muted: Hsla,
-    pub hover_pill: Hsla,
-    pub pill_radius: Pixels,
-    pub show_settled_pill: bool,
+pub(crate) struct RailChrome {
+    pub bg: Hsla,
+    pub border: Hsla,
+    pub border_w: f32,
 }
 
-pub(crate) fn build_sidebar_rows(
-    rail_id: &ElementId,
+pub(crate) fn rail_padding(nav_style: NavStyle, compact: bool, style: &StyleSpec) -> RailPadding {
+    let side = if compact { 6.0 } else { 8.0 };
+    match nav_style {
+        NavStyle::ExpandedSidebar => RailPadding::new(8.0, 8.0, 8.0, 8.0, false),
+        NavStyle::TonalNavRail => RailPadding::new(8.0, 10.0, 8.0, 8.0, true),
+        NavStyle::EditorialNav => {
+            let x = if compact { 6.0 } else { 10.0 };
+            RailPadding::new(10.0, 10.0, x, x, false)
+        }
+        NavStyle::FloatingGlassRail => {
+            let inset = style.spacing.island_gap_px.max(8.0);
+            RailPadding::new(
+                inset,
+                inset,
+                if compact { 6.0 } else { inset },
+                if compact { 6.0 } else { 4.0 },
+                false,
+            )
+        }
+        NavStyle::HardwareRail => RailPadding::new(10.0, 10.0, side, side, false),
+        NavStyle::GridIndex => RailPadding::new(0.0, 8.0, 0.0, 0.0, false),
+    }
+}
+
+pub(crate) fn resolve_rail_chrome(
+    nav_style: NavStyle,
+    style: &StyleSpec,
+    scope: NorelScope,
+    cx: &App,
+) -> RailChrome {
+    let border_alpha = if active_backdrop_status(cx).0.is_translucent() {
+        style.backdrop_alpha.border_alpha
+    } else {
+        1.0
+    };
+    let (level, default_border, border_px, strong, scale) = match nav_style {
+        NavStyle::ExpandedSidebar => (SurfaceLevel::Low, true, 1.0, false, 1.0),
+        NavStyle::TonalNavRail | NavStyle::FloatingGlassRail => {
+            (SurfaceLevel::Low, false, 1.0, false, 1.0)
+        }
+        NavStyle::EditorialNav => (SurfaceLevel::Canvas, true, 1.0, false, 0.72),
+        NavStyle::HardwareRail => (SurfaceLevel::Low, true, 1.0, true, 1.0),
+        NavStyle::GridIndex => (SurfaceLevel::Canvas, true, 2.0, true, 1.0),
+    };
+    let base_border = if strong {
+        style.colors.outline
+    } else {
+        style.colors.outline_variant
+    };
+    let show = scope.show_border.unwrap_or(default_border);
+    RailChrome {
+        bg: rgba_to_hsla(active_surface_bg(level, cx)),
+        border: color_with_alpha(base_border, border_alpha * scale),
+        border_w: if show { border_px } else { 0.0 },
+    }
+}
+
+/// Shared context passed from [`crate::nav_rail::NorelNavRail`] to all six style stack builders.
+pub(crate) struct NavStackCtx<'a> {
+    pub rail_id: &'a ElementId,
+    pub active_id: &'a SharedString,
+    pub preset: &'a DesignPreset,
+    pub raw_scope: Option<NorelScope>,
+    pub row_height: f32,
+    pub bar_height: f32,
+    pub compact: bool,
+    pub book: Rc<RefCell<NavBoundsBook>>,
+    pub gliding: Option<RelativeSlot>,
+    pub on_select: &'a Option<NavSelectHandler>,
+}
+
+#[derive(Clone, Copy)]
+struct SidebarRowPalette {
+    accent: Hsla,
+    active_bg: Hsla,
+    hover_bg: Hsla,
+    fg: Hsla,
+    muted: Hsla,
+    row_radius: Pixels,
+    row_height: Pixels,
+    bar_height: Pixels,
+    body_px: Pixels,
+    compact: bool,
+    show_settled_bar: bool,
+}
+
+#[derive(Clone, Copy)]
+struct TonalItemPalette {
+    active_pill_bg: Hsla,
+    active_fg: Hsla,
+    muted: Hsla,
+    hover_pill: Hsla,
+    pill_radius: Pixels,
+    show_settled_pill: bool,
+}
+
+/// Renders an uppercase section divider label shared by `ExpandedSidebar` and `FloatingGlassRail`.
+pub(crate) fn render_caps_section(label: &SharedString, muted: Hsla, first: bool) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .pt(px(if first { 2.0 } else { 10.0 }))
+        .pb(px(4.0))
+        .px(px(10.0))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(muted)
+        .child(label.to_uppercase())
+        .into_any_element()
+}
+
+pub(crate) fn build_expanded_stack(
+    ctx: NavStackCtx<'_>,
     items: Vec<NorelNavItem>,
-    active_id: &SharedString,
-    palette: SidebarRowPalette,
-    book: &Rc<RefCell<NavBoundsBook>>,
-    on_select: &Option<NavSelectHandler>,
-) -> Vec<AnyElement> {
+    cx: &App,
+) -> AnyElement {
+    let style = &ctx.preset.style;
+    let colors = &style.colors;
+    let scope = ctx.raw_scope.unwrap_or_default();
+    let accent = rgba_to_hsla(scope.accent_override.unwrap_or(colors.primary));
+    let hover_tint = if ctx.preset.feedback.use_state_layer_tint {
+        scope.accent_override.unwrap_or(colors.primary)
+    } else {
+        colors.on_surface
+    };
+    let palette = SidebarRowPalette {
+        accent,
+        active_bg: rgba_to_hsla(active_surface_bg(SurfaceLevel::High, cx)),
+        hover_bg: color_with_alpha(hover_tint, ctx.preset.feedback.hover_opacity),
+        fg: rgba_to_hsla(colors.on_surface),
+        muted: rgba_to_hsla(colors.on_surface_muted),
+        row_radius: px(scope.radius_override.unwrap_or(style.radius.md)),
+        row_height: px(ctx.row_height),
+        bar_height: px(ctx.bar_height),
+        body_px: px(style.typography.body_px),
+        compact: ctx.compact,
+        show_settled_bar: ctx.gliding.is_none(),
+    };
     let mut rows = Vec::with_capacity(items.len() + 4);
     let mut last_section: Option<SharedString> = None;
-
     for (ix, item) in items.into_iter().enumerate() {
-        if !palette.compact
+        if !ctx.compact
             && let Some(sec) = &item.section
             && last_section.as_ref() != Some(sec)
         {
-            let top_pad = if ix == 0 { 2.0 } else { 10.0 };
-            rows.push(
-                div()
-                    .flex_shrink_0()
-                    .pt(px(top_pad))
-                    .pb(px(4.0))
-                    .px(px(10.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.muted)
-                    .child(sec.to_uppercase())
-                    .into_any_element(),
-            );
+            rows.push(render_caps_section(sec, palette.muted, ix == 0));
             last_section = Some(sec.clone());
         }
-
-        let selected = item.id == *active_id;
+        let selected = item.id == *ctx.active_id;
         rows.push(
-            render_sidebar_item(rail_id, item, selected, palette, book, on_select)
-                .into_any_element(),
+            render_sidebar_item(
+                ctx.rail_id,
+                item,
+                selected,
+                palette,
+                &ctx.book,
+                ctx.on_select,
+            )
+            .into_any_element(),
         );
     }
 
-    rows
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(SIDEBAR_ROW_GAP))
+        .child(stack_bounds_observer(ctx.book))
+        .children(rows)
+        .when_some(ctx.gliding, |this, slot| {
+            this.child(
+                div()
+                    .absolute()
+                    .left(px(slot.x))
+                    .top(px(slot.y))
+                    .w(px(slot.width))
+                    .h(px(slot.height))
+                    .rounded(px(1.0))
+                    .bg(accent)
+                    .child(request_glide_frame()),
+            )
+        })
+        .into_any_element()
+}
+
+pub(crate) fn build_tonal_stack(ctx: NavStackCtx<'_>, items: Vec<NorelNavItem>) -> AnyElement {
+    let style = &ctx.preset.style;
+    let colors = &style.colors;
+    let scope = ctx.raw_scope.unwrap_or_default();
+    let pill_bg = scope
+        .accent_override
+        .map(|c| color_with_alpha(c, 0.22))
+        .unwrap_or_else(|| rgba_to_hsla(colors.secondary_container));
+    let palette = TonalItemPalette {
+        active_pill_bg: pill_bg,
+        active_fg: rgba_to_hsla(colors.on_secondary_container),
+        muted: rgba_to_hsla(colors.on_surface_muted),
+        hover_pill: color_with_alpha(colors.on_surface, ctx.preset.feedback.hover_opacity),
+        pill_radius: px(style.radius.pill),
+        show_settled_pill: ctx.gliding.is_none(),
+    };
+
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(TONAL_ITEM_GAP))
+        .child(stack_bounds_observer(Rc::clone(&ctx.book)))
+        .when_some(ctx.gliding, |this, slot| {
+            this.child(
+                div()
+                    .absolute()
+                    .left(px(slot.x))
+                    .top(px(slot.y))
+                    .w(px(slot.width))
+                    .h(px(slot.height))
+                    .rounded(palette.pill_radius)
+                    .bg(pill_bg)
+                    .child(request_glide_frame()),
+            )
+        })
+        .children(items.into_iter().map(|item| {
+            let selected = item.id == *ctx.active_id;
+            render_tonal_item(
+                ctx.rail_id,
+                item,
+                selected,
+                palette,
+                &ctx.book,
+                ctx.on_select,
+            )
+        }))
+        .into_any_element()
 }
 
 fn render_sidebar_item(
@@ -100,10 +301,7 @@ fn render_sidebar_item(
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> impl IntoElement + use<> {
-    let item_id = item.id.clone();
-    let obs_id = item.id.clone();
-    let handler = on_select.clone();
-
+    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
     div()
         .id((rail_id.clone(), item.id.clone()))
         .relative()
@@ -113,7 +311,7 @@ fn render_sidebar_item(
         .when(p.compact, |this| this.justify_center())
         .gap(px(8.0))
         .min_h(p.row_height)
-        .py(px(4.0))
+        .py(px(3.0))
         .px(if p.compact { px(0.0) } else { px(10.0) })
         .rounded(p.row_radius)
         .cursor_pointer()
@@ -139,7 +337,7 @@ fn render_sidebar_item(
                         div()
                             .w(px(PRECISION_BAR_WIDTH))
                             .h(p.bar_height)
-                            .rounded(px(2.0))
+                            .rounded(px(1.0))
                             .bg(p.accent),
                     ),
             )
@@ -168,7 +366,7 @@ fn render_sidebar_item(
         })
 }
 
-pub(crate) fn render_tonal_item(
+fn render_tonal_item(
     rail_id: &ElementId,
     item: NorelNavItem,
     selected: bool,
@@ -176,10 +374,7 @@ pub(crate) fn render_tonal_item(
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> impl IntoElement + use<> {
-    let item_id = item.id.clone();
-    let obs_id = item.id.clone();
-    let handler = on_select.clone();
-
+    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
     div()
         .id((rail_id.clone(), item.id.clone()))
         .flex_shrink_0()

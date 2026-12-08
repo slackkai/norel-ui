@@ -140,14 +140,28 @@ pub struct ChatAgentModel {
 }
 
 impl ChatAgentModel {
-    /// Seeds realistic bilingual design-engineering sessions with tool traces and code cards.
+    /// Seeds realistic bilingual engineering & architecture sessions with tool traces and code cards.
     #[must_use]
     pub fn new_seeded() -> Self {
+        Self::from_threads(seeded_threads())
+    }
+
+    /// Creates a caller-driven [`ChatAgentModel`] initialized with custom conversation `threads`.
+    #[must_use]
+    pub fn from_threads(threads: Vec<ChatThread>) -> Self {
+        let active_thread_id = threads.first().map_or(0, |t| t.id);
+        let max_tid = threads.iter().map(|t| t.id).max().unwrap_or(0);
+        let max_mid = threads
+            .iter()
+            .flat_map(|t| t.messages.iter())
+            .map(|m| m.id)
+            .max()
+            .unwrap_or(0);
         Self {
-            threads: seeded_threads(),
-            active_thread_id: 1,
-            next_thread_id: 4,
-            next_message_id: 20,
+            threads,
+            active_thread_id,
+            next_thread_id: max_tid.saturating_add(1).max(1),
+            next_message_id: max_mid.saturating_add(1).max(1),
             turn_clock_mins: 10 * 60 + 24,
         }
     }
@@ -187,11 +201,11 @@ impl ChatAgentModel {
             mid,
             &ts,
             AgentMode::Balanced,
-            "New Norel Agent session ready. Ask about layout clipping, HCT contrast, spring physics, or CJK typography — 新会话已就绪。",
+            "New session ready. Ask about system architecture, API contracts, latency budgets, or bilingual layouts — 新会话已就绪。",
             vec![step(
                 "workspace_context",
-                "Loaded active preset & surface tokens",
-                "Precision / Tonal indexed · 0 warnings",
+                "Loaded project architecture & design notes",
+                "Indexed specifications · 0 warnings",
                 14,
                 ToolStepStatus::Cached,
             )],
@@ -347,5 +361,40 @@ mod tests {
                 && m.trace_expanded
                 && m.snippet.is_some()));
         }
+    }
+
+    #[test]
+    fn from_threads_supports_caller_supplied_conversations_without_id_collisions() {
+        let threads = vec![ChatThread {
+            id: 42,
+            title: "Custom Architecture Review".into(),
+            updated_at: "11:00".into(),
+            messages: vec![ChatMessage {
+                id: 100,
+                role: MessageRole::User,
+                timestamp: "11:00".into(),
+                mode: None,
+                content: "Summarize storage contract".into(),
+                tool_steps: Vec::new(),
+                trace_expanded: false,
+                snippet: None,
+            }],
+        }];
+        let mut model = ChatAgentModel::from_threads(threads);
+        assert_eq!(model.thread_count(), 1);
+        assert_eq!(model.active_thread_id(), 42);
+        assert_eq!(model.active_message_count(), 1);
+
+        let reply_id = model.send_message("Check batch API", AgentMode::Balanced);
+        assert!(reply_id.is_some_and(|id| id > 100));
+        assert_eq!(model.active_message_count(), 3);
+
+        let next_tid = model.create_thread();
+        assert!(next_tid > 42);
+        assert_eq!(model.thread_count(), 2);
+
+        let empty = ChatAgentModel::from_threads(Vec::new());
+        assert_eq!(empty.thread_count(), 0);
+        assert_eq!(empty.active_message_count(), 0);
     }
 }

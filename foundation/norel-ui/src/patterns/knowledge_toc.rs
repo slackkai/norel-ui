@@ -77,7 +77,10 @@ fn render_stats_card(
     let colors = &preset.style.colors;
     let (words, minutes) = pattern.model().reading_stats();
     let (done, total) = pattern.model().checklist_progress();
-    let updated = pattern.model().active_doc().map_or("-", |d| d.updated_at);
+    let updated = pattern
+        .model()
+        .active_doc()
+        .map_or("-", |d| d.updated_at.as_str());
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()

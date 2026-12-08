@@ -1,18 +1,16 @@
 //! End-to-end interactive application pattern validating `norel-design` + `norel-ui` +
-//! upstream `gpui-component` (`NorelNavRail`, `TabBar`, `Input` CJK IME, `h_resizable`,
-//! 10,000-row `uniform_list`, `NorelSurface` + `NorelScope`, and `NorelRoot` Dialog/Sheet/Toast).
+//! upstream `gpui-component` (`NorelNavRail`, `NorelTabs`, `Input` CJK IME, `h_resizable`,
+//! virtualized `uniform_list`, `NorelSurface` + `NorelScope`, and `NorelRoot` Dialog/Sheet/Toast).
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{IconName, Sizable as _, h_resizable, resizable_panel};
+use std::rc::Rc;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{IconName, h_resizable, resizable_panel};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    px,
+    Styled as _, Subscription, UniformListScrollHandle, Window, div, px,
 };
 use norel_design::pane::{IntentQueue, ToastLevel, WorkspaceIntent};
-use norel_design::preset::DesignPreset;
 use norel_design::spec::SurfaceLevel;
 
 use super::mini_workbench_data::{
@@ -22,15 +20,13 @@ use super::mini_workbench_data::{
 use super::mini_workbench_inspector::render_inspector_pane;
 use super::mini_workbench_list::render_list_pane;
 use super::mini_workbench_overlays::{open_workbench_dialog, open_workbench_sheet};
+use super::mini_workbench_toolbar::render_toolbar;
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::nav_rail::{NorelNavItem, NorelNavRail};
 use crate::root::NorelRoot;
-use crate::stable_slot::NorelStableSlot;
-use crate::surface::NorelSurface;
-use crate::switch::NorelSwitch;
-use crate::theme_bridge::{
-    active_design_preset, density_control_size, norel_mono_font, rgba_to_hsla,
-};
+use crate::theme_bridge::{active_design_preset, active_surface_bg, rgba_to_hsla};
+
+type EntryCallback = Rc<dyn Fn(DiagnosticEntry, &mut Window, &mut App) + 'static>;
 
 /// Real interactive miniature workspace pattern demonstrating every layer of Norel's design system.
 pub struct MiniWorkbench {
@@ -46,19 +42,42 @@ pub struct MiniWorkbench {
     bg_scroll_events: usize,
     stage_width: Option<f32>,
     intents: IntentQueue,
+    on_select: Option<EntryCallback>,
+    on_change: Option<EntryCallback>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl MiniWorkbench {
-    /// Creates a new interactive [`MiniWorkbench`] seeded with 10,000 diagnostic entries.
+    /// Creates a new interactive [`MiniWorkbench`] seeded with the built-in 10,000-row demo stream.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let entries = generate_entries();
+        Self::demo(window, cx)
+    }
+
+    /// Creates a demo [`MiniWorkbench`] seeded with 10,000 deterministic diagnostic entries.
+    #[must_use]
+    pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_entries(generate_entries(), window, cx)
+    }
+
+    /// Creates a caller-driven [`MiniWorkbench`] backed by custom `entries`.
+    #[must_use]
+    pub fn with_entries(
+        entries: Vec<DiagnosticEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let filtered: Vec<u32> = (0..entries.len() as u32).collect();
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Filter 10,000 events (支持中文/English 实时过滤)...")
-        });
+        let selected_entry_ix = (!entries.is_empty()).then_some(0);
+        let placeholder = if entries.len() == WORKBENCH_ROW_COUNT {
+            "Filter 10,000 events (支持中文/English 实时过滤)...".to_string()
+        } else {
+            format!(
+                "Filter {} events (支持中文/English 实时过滤)...",
+                entries.len()
+            )
+        };
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
 
         let sub = cx.subscribe_in(&search_input, window, |this, state, event, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -74,15 +93,37 @@ impl MiniWorkbench {
             channel: WorkbenchChannel::All,
             tab: FilterTab::All,
             query: String::new(),
-            selected_entry_ix: Some(0),
+            selected_entry_ix,
             scope_mode: ScopeDemoMode::InheritGlobal,
             search_input,
             list_scroll: UniformListScrollHandle::new(),
             bg_scroll_events: 0,
             stage_width: None,
             intents: IntentQueue::new(),
+            on_select: None,
+            on_change: None,
             _subscriptions: vec![sub],
         }
+    }
+
+    /// Registers a callback invoked whenever a user selects an entry in the stream list.
+    #[must_use]
+    pub fn on_select(
+        mut self,
+        handler: impl Fn(DiagnosticEntry, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    /// Registers a callback invoked whenever an entry is modified (e.g. pin toggled).
+    #[must_use]
+    pub fn on_change(
+        mut self,
+        handler: impl Fn(DiagnosticEntry, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
     }
 
     /// Opens the scroll-isolated upstream `Sheet` for the currently selected diagnostic entry.
@@ -101,10 +142,10 @@ impl MiniWorkbench {
         open_workbench_dialog(self.selected_entry(), window, cx);
     }
 
-    /// Total generated entries (`10_000`).
+    /// Total entries managed by this workbench instance.
     #[must_use]
-    pub const fn total_rows(&self) -> usize {
-        WORKBENCH_ROW_COUNT
+    pub fn total_rows(&self) -> usize {
+        self.entries.len()
     }
 
     /// Current filtered row count visible in the virtual list.
@@ -117,6 +158,33 @@ impl MiniWorkbench {
     #[must_use]
     pub const fn background_scroll_events(&self) -> usize {
         self.bg_scroll_events
+    }
+
+    pub(super) fn search_input(&self) -> &Entity<InputState> {
+        &self.search_input
+    }
+
+    pub(super) const fn active_tab(&self) -> FilterTab {
+        self.tab
+    }
+
+    pub(super) fn set_filter_tab(&mut self, tab: FilterTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.recompute_filter();
+        cx.notify();
+    }
+
+    pub(super) fn notify_stream_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.intents.push(WorkspaceIntent::ShowToast {
+            level: ToastLevel::Success,
+            message: format!(
+                "Stream '{}' active ({} / {} rows visible)",
+                self.channel.label(),
+                self.filtered.len(),
+                self.entries.len()
+            ),
+        });
+        self.flush_intents(window, cx);
     }
 
     pub(super) fn list_scroll_handle(&self) -> &UniformListScrollHandle {
@@ -135,8 +203,18 @@ impl MiniWorkbench {
         self.selected_entry_ix == Some(entry_ix)
     }
 
-    pub(super) fn select_entry(&mut self, entry_ix: usize, cx: &mut Context<Self>) {
+    pub(super) fn select_entry(
+        &mut self,
+        entry_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.selected_entry_ix = Some(entry_ix);
+        if let (Some(entry), Some(cb)) =
+            (self.entries.get(entry_ix).copied(), self.on_select.clone())
+        {
+            cb(entry, window, cx);
+        }
         cx.notify();
     }
 
@@ -154,8 +232,13 @@ impl MiniWorkbench {
         let Some(ix) = self.selected_entry_ix else {
             return;
         };
-        if let Some(entry) = self.entries.get_mut(ix) {
+        let updated = if let Some(entry) = self.entries.get_mut(ix) {
             entry.pinned = !entry.pinned;
+            Some(*entry)
+        } else {
+            None
+        };
+        if let Some(entry) = updated {
             let state = if entry.pinned { "pinned" } else { "unpinned" };
             let msg = format!("Event #{:05} {state}.", entry.seq);
             self.intents.push(WorkspaceIntent::ShowToast {
@@ -165,6 +248,9 @@ impl MiniWorkbench {
             self.flush_intents(window, cx);
             if self.tab == FilterTab::Pinned {
                 self.recompute_filter();
+            }
+            if let Some(cb) = self.on_change.clone() {
+                cb(entry, window, cx);
             }
             cx.notify();
         }
@@ -199,167 +285,6 @@ impl MiniWorkbench {
             }
         }
     }
-
-    fn render_toolbar(
-        &self,
-        preset: &DesignPreset,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let ctrl_size = density_control_size(preset.style.density);
-        // Use `Underline` variant (`radius == 0`, `inner_radius == 0`) so `Tab` never combines
-        // `.rounded(>0)` + `.overflow_hidden()` on one node (which triggers `gpui-fast`'s
-        // whole-window `FastRoundedClip` scene re-compilation and per-frame clip textures).
-        let tab_bar = TabBar::new("wb-filter-tabs")
-            .underline()
-            .with_size(ctrl_size)
-            .selected_index(self.tab.index())
-            .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                this.tab = FilterTab::from_index(*ix);
-                this.recompute_filter();
-                cx.notify();
-            }))
-            .child(Tab::new().label("All Events"))
-            .child(Tab::new().label("Warnings & Errors"))
-            .child(Tab::new().label("Pinned"));
-
-        let actions = self.render_toolbar_actions(ctrl_size, narrow, cx);
-        let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
-        let border = rgba_to_hsla(preset.style.colors.outline_variant);
-        let mono_font = norel_mono_font(cx);
-
-        NorelSurface::new(SurfaceLevel::Low)
-            .rounded_none()
-            .w_full()
-            .px(px(12.0))
-            .py(px(8.0))
-            .border_b_1()
-            .border_color(border)
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(tab_bar)
-                    .child(actions),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(160.0))
-                            .child(Input::new(&self.search_input).with_size(ctrl_size)),
-                    )
-                    .child(
-                        NorelStableSlot::label(
-                            format!(
-                                "{:5} / {} · {} scrolls",
-                                self.filtered.len(),
-                                WORKBENCH_ROW_COUNT,
-                                self.bg_scroll_events
-                            ),
-                            ["10000 / 10000 · 9999 scrolls"],
-                        )
-                        .end()
-                        .font_family(mono_font)
-                        .text_size(px(11.0))
-                        .text_color(muted),
-                    ),
-            )
-    }
-
-    fn render_toolbar_actions(
-        &self,
-        ctrl_size: gpui_kit::component::Size,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let entity = cx.entity();
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .when(narrow, |this| {
-                this.child(
-                    Button::new("wb-narrow-detail")
-                        .with_size(ctrl_size)
-                        .outline()
-                        .icon(IconName::PanelRightOpen)
-                        .label("Detail")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_inspector_sheet(window, cx);
-                        })),
-                )
-            })
-            .child(
-                NorelSwitch::new("wb-pinned-only-switch")
-                    .checked(self.tab == FilterTab::Pinned)
-                    .label("Pinned Only")
-                    .on_change(move |checked, _, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.tab = if checked {
-                                FilterTab::Pinned
-                            } else {
-                                FilterTab::All
-                            };
-                            this.recompute_filter();
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(
-                Button::new("wb-new-task")
-                    .with_size(ctrl_size)
-                    .primary()
-                    .icon(IconName::Plus)
-                    .label("New Task")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_action_dialog(window, cx);
-                    })),
-            )
-            .when(!narrow, |this| {
-                this.child(
-                    Button::new("wb-settings-sheet")
-                        .with_size(ctrl_size)
-                        .outline()
-                        .icon(IconName::Settings2)
-                        .label("Settings Sheet")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_inspector_sheet(window, cx);
-                        })),
-                )
-            })
-            .child(
-                Button::new("wb-push-toast")
-                    .with_size(ctrl_size)
-                    .ghost()
-                    .icon(IconName::Bell)
-                    .label("Notify")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.intents.push(WorkspaceIntent::ShowToast {
-                            level: ToastLevel::Success,
-                            message: format!(
-                                "Stream '{}' active ({} / {} rows visible)",
-                                this.channel.label(),
-                                this.filtered.len(),
-                                WORKBENCH_ROW_COUNT
-                            ),
-                        });
-                        this.flush_intents(window, cx);
-                    })),
-            )
-    }
 }
 
 impl Render for MiniWorkbench {
@@ -385,7 +310,7 @@ impl Render for MiniWorkbench {
                 cx.notify();
             }));
 
-        let toolbar = self.render_toolbar(&preset, narrow, cx);
+        let toolbar = render_toolbar(self, &preset, narrow, cx);
         let list_pane = render_list_pane(self, &preset, cx);
 
         let body = if narrow {
@@ -421,7 +346,7 @@ impl Render for MiniWorkbench {
             .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .bg(rgba_to_hsla(preset.style.colors.surfaces.surface))
+            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(probe)
             .child(nav)
             .child(

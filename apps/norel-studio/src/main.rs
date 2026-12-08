@@ -11,6 +11,7 @@ compile_error!(
 compile_error!("Enable either `backend-gpui-fast` or `backend-gpui-pre`.");
 
 mod cli;
+mod commands;
 mod inspector;
 mod overlays;
 mod pages;
@@ -21,10 +22,14 @@ use std::process;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, px, size};
-use norel_design::{DesignPreset, PlatformCapabilities};
-use norel_ui::{NorelRoot, frameless_window_options, init_norel_ui};
+use norel_design::DesignPreset;
+use norel_ui::{
+    NorelRoot, bind_standard_norel_keys, detect_host_capabilities, frameless_window_options,
+    init_norel_ui,
+};
 
 use crate::cli::StudioCliArgs;
+use crate::commands::build_studio_command_registry;
 use crate::studio_shell::StudioShell;
 
 fn main() {
@@ -41,11 +46,12 @@ fn main() {
         return;
     }
 
-    let caps = PlatformCapabilities::detect_baseline();
+    let caps = detect_host_capabilities();
     let initial_preset = DesignPreset::resolve(args.config.clone(), caps);
     let window_size = size(px(args.window_width), px(args.window_height));
     let open_dialog = args.open_dialog;
     let open_sheet = args.open_sheet;
+    let open_palette = args.open_palette;
     let auto_exit_ms = args.auto_exit_ms;
     let initial_config = args.config.clone();
 
@@ -53,6 +59,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             init_norel_ui(cx, initial_config, caps);
+            bind_standard_norel_keys(&build_studio_command_registry(), cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -71,17 +78,17 @@ fn main() {
 
             match open_res {
                 Ok(window_handle) => {
-                    if (open_dialog || open_sheet)
-                        && let Some(shell) = shell_handle
-                    {
+                    if let Some(shell) = shell_handle {
                         let _ = window_handle.update(cx, |_root, window, cx| {
                             // Defer past the active `WindowHandle<Root>::update` borrow so
-                            // `NorelRoot::open_dialog` / `open_sheet` can safely read `Root`.
+                            // live backdrop polarity reconciliation and startup overlays can
+                            // safely read `window.appearance()` and mutate `Root`.
                             window.defer(cx, move |window, cx| {
                                 shell.update(cx, |view, cx| {
-                                    view.trigger_startup_overlays(
+                                    view.on_window_opened(
                                         open_dialog,
                                         open_sheet,
+                                        open_palette,
                                         window,
                                         cx,
                                     );

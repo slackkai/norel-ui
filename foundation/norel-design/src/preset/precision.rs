@@ -6,15 +6,18 @@ use crate::color::RgbaColor;
 use crate::pal::PlatformCapabilities;
 use crate::preset::{DesignConfig, DesignPreset, PresetId};
 use crate::spec::{
-    ColorRoles, CubicBezier, Density, FeedbackSpec, InteractionPolicy, MotionSpec, NavStyle,
-    RadiusTokens, ShadowElevation, SpacingTokens, SpringSpec, StyleSpec, SurfacePolicy,
-    SurfaceTokens, ThemeMode, TypographyTokens,
+    BackdropSurfaceAlpha, BorderStyle, ButtonStyle, CardStyle, ColorRoles, CubicBezier,
+    DataPalette, Density, FeedbackSpec, InputStyle, InteractionPolicy, InteractionSignature,
+    MotionSpec, NamedPalette, NavStyle, RadiusTokens, ShadowElevation, ShellLayoutKind,
+    SpacingTokens, SpringSpec, StyleSpec, SurfacePolicy, SurfaceTokens, SwitchStyle, ThemeMode,
+    TypographyTokens,
 };
 
 /// Resolves the complete 8-dimension `Precision` [`DesignPreset`].
 pub(crate) fn resolve_precision(config: DesignConfig, caps: PlatformCapabilities) -> DesignPreset {
     let density = config.effective_density();
-    let resolved_backdrop = caps.resolve_backdrop(config.requested_backdrop);
+    let (resolved_backdrop, _) = caps.explain_backdrop(config.requested_backdrop, config.mode);
+    let backdrop_alpha = BackdropSurfaceAlpha::for_backdrop(resolved_backdrop);
     let surface_policy = if resolved_backdrop.is_translucent() {
         SurfacePolicy::TranslucentBackdrop
     } else {
@@ -31,6 +34,7 @@ pub(crate) fn resolve_precision(config: DesignConfig, caps: PlatformCapabilities
         density,
         surface_policy,
         resolved_backdrop,
+        backdrop_alpha,
         colors,
         radius,
         spacing,
@@ -40,6 +44,15 @@ pub(crate) fn resolve_precision(config: DesignConfig, caps: PlatformCapabilities
         show_card_border: true,
         show_focus_ring: true,
         fonts: caps.platform.font_stack(),
+        shell_layout: ShellLayoutKind::DockedGrid,
+        card_style: CardStyle::HairlineBox,
+        button_style: ButtonStyle::SharpOutlined,
+        input_style: InputStyle::CrispBox,
+        switch_style: SwitchStyle::MechanicalCompact,
+        border_style: BorderStyle::Hairline,
+        use_serif_headings: false,
+        specular_rim_color: RgbaColor::from_hex(0xFF_FF_FF),
+        specular_rim_alpha: 0.0,
     };
 
     let motion = MotionSpec {
@@ -67,6 +80,9 @@ pub(crate) fn resolve_precision(config: DesignConfig, caps: PlatformCapabilities
         ripple_duration_ms: 260,
         ripple_alpha: 0.10,
         elastic_switch_thumb: false,
+        signature: InteractionSignature::MechanicalCrisp,
+        spotlight_radius_px: 128.0,
+        spotlight_alpha: 0.0,
     };
 
     let interaction = InteractionPolicy {
@@ -86,18 +102,20 @@ pub(crate) fn resolve_precision(config: DesignConfig, caps: PlatformCapabilities
         motion,
         feedback,
         interaction,
+        custom_name: None,
+        custom_slug: None,
     }
 }
 
 fn precision_radius() -> RadiusTokens {
     RadiusTokens {
         none: 0.0,
-        sm: 4.0,
-        md: 6.0,
-        lg: 8.0,
-        xl: 10.0,
-        card: 8.0,
-        button: 6.0,
+        sm: 2.0,
+        md: 4.0,
+        lg: 6.0,
+        xl: 8.0,
+        card: 6.0,
+        button: 4.0,
         pill: 999.0,
     }
 }
@@ -112,11 +130,12 @@ fn precision_spacing(density: Density) -> SpacingTokens {
             lg: 16.0,
             xl: 20.0,
             control_height: 28.0,
-            titlebar_height: 36.0,
-            sidebar_width: 200.0,
-            nav_rail_width: 56.0,
+            titlebar_height: 32.0,
+            sidebar_width: 196.0,
+            nav_rail_width: 52.0,
             sidebar_collapse_breakpoint: 760.0,
             list_row_height: 28.0,
+            island_gap_px: 0.0,
         },
         Density::Standard => SpacingTokens {
             xxs: 3.0,
@@ -126,11 +145,12 @@ fn precision_spacing(density: Density) -> SpacingTokens {
             lg: 18.0,
             xl: 24.0,
             control_height: 32.0,
-            titlebar_height: 38.0,
-            sidebar_width: 212.0,
-            nav_rail_width: 60.0,
+            titlebar_height: 36.0,
+            sidebar_width: 206.0,
+            nav_rail_width: 56.0,
             sidebar_collapse_breakpoint: 760.0,
             list_row_height: 32.0,
+            island_gap_px: 0.0,
         },
         Density::Comfortable => SpacingTokens {
             xxs: 4.0,
@@ -140,11 +160,12 @@ fn precision_spacing(density: Density) -> SpacingTokens {
             lg: 20.0,
             xl: 28.0,
             control_height: 36.0,
-            titlebar_height: 40.0,
-            sidebar_width: 220.0,
-            nav_rail_width: 64.0,
+            titlebar_height: 38.0,
+            sidebar_width: 216.0,
+            nav_rail_width: 60.0,
             sidebar_collapse_breakpoint: 760.0,
             list_row_height: 36.0,
+            island_gap_px: 0.0,
         },
     }
 }
@@ -193,25 +214,25 @@ fn resolve_precision_colors(mode: ThemeMode, seed: RgbaColor) -> ColorRoles {
 
     match mode {
         ThemeMode::Light => {
-            precision_light_colors(&accent_palette, &secondary_palette, &tertiary_palette)
+            precision_light_colors(seed, &accent_palette, &secondary_palette, &tertiary_palette)
         }
-        ThemeMode::Dark => precision_dark_colors(
-            false,
+        ThemeMode::Dark | ThemeMode::Oled => precision_dark_colors(
+            mode,
+            seed,
             &accent_palette,
             &secondary_palette,
             &tertiary_palette,
         ),
-        ThemeMode::Oled => {
-            precision_dark_colors(true, &accent_palette, &secondary_palette, &tertiary_palette)
-        }
     }
 }
 
 fn precision_light_colors(
+    seed: RgbaColor,
     accent: &TonalPalette,
     secondary: &TonalPalette,
     tertiary: &TonalPalette,
 ) -> ColorRoles {
+    let outline_variant = RgbaColor::from_hex(0xE3_E6_EC);
     ColorRoles {
         surfaces: SurfaceTokens {
             surface: RgbaColor::from_hex(0xFF_FF_FF),
@@ -224,7 +245,7 @@ fn precision_light_colors(
         on_surface: RgbaColor::from_hex(0x18_1A_1F),
         on_surface_muted: RgbaColor::from_hex(0x5E_66_75),
         outline: RgbaColor::from_hex(0xCB_D1_DC),
-        outline_variant: RgbaColor::from_hex(0xE3_E6_EC),
+        outline_variant,
         primary: RgbaColor::from_material_rgb(accent.tone(42)),
         on_primary: RgbaColor::from_hex(0xFF_FF_FF),
         primary_container: RgbaColor::from_material_rgb(accent.tone(92)),
@@ -249,16 +270,19 @@ fn precision_light_colors(
         inverse_on_surface: RgbaColor::from_hex(0xED_F0_F5),
         inverse_primary: RgbaColor::from_material_rgb(accent.tone(76)),
         overlay_scrim: RgbaColor::from_hex_alpha(0x0F_14_1E_52),
+        data: DataPalette::from_seed(seed, ThemeMode::Light, outline_variant),
+        named: NamedPalette::for_mode(ThemeMode::Light),
     }
 }
 
 fn precision_dark_colors(
-    oled: bool,
+    mode: ThemeMode,
+    seed: RgbaColor,
     accent: &TonalPalette,
     secondary: &TonalPalette,
     tertiary: &TonalPalette,
 ) -> ColorRoles {
-    let surfaces = if oled {
+    let surfaces = if mode.is_oled() {
         SurfaceTokens {
             surface: RgbaColor::from_hex(0x00_00_00),
             surface_container_lowest: RgbaColor::from_hex(0x00_00_00),
@@ -308,5 +332,7 @@ fn precision_dark_colors(
         inverse_on_surface: RgbaColor::from_hex(0x18_1A_1F),
         inverse_primary: RgbaColor::from_material_rgb(accent.tone(42)),
         overlay_scrim: RgbaColor::from_hex_alpha(0x00_00_00_8A),
+        data: DataPalette::from_seed(seed, mode, RgbaColor::from_hex(0x26_2B_35)),
+        named: NamedPalette::for_mode(mode),
     }
 }

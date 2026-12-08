@@ -1,11 +1,10 @@
-//! Motion, micro-feedback, accessibility interaction policy, navigation style,
-//! and local [`NorelScope`] override contracts.
+//! Motion, micro-feedback, accessibility interaction policy, and navigation style contracts.
 
 use serde::{Deserialize, Serialize};
 
-use crate::color::RgbaColor;
 use crate::pal::{PrimaryModifier, WindowControlsSide};
-use crate::spec::style::{Density, SurfaceLevel, SurfacePolicy};
+use crate::spec::differentiation::InteractionSignature;
+pub use crate::spec::scope::NorelScope;
 
 /// Normalized cubic-bezier easing parameters `(x1, y1, x2, y2)` matching
 /// `gpui_base::Easing::cubic_bezier`.
@@ -98,7 +97,15 @@ const fn default_ripple_alpha() -> f32 {
     0.16
 }
 
-/// Hover, press, selection state-layer, ink ripple, elastic switch, and focus feedback specification.
+const fn default_spotlight_radius_px() -> f32 {
+    128.0
+}
+
+const fn default_spotlight_alpha() -> f32 {
+    0.16
+}
+
+/// Hover, press, selection state-layer, ink ripple, elastic switch, spotlight, and focus feedback specification.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FeedbackSpec {
     /// State-layer alpha on pointer hover (`0.0..=1.0`).
@@ -125,6 +132,15 @@ pub struct FeedbackSpec {
     /// (`false` compact Precision / `true` elastic Tonal).
     #[serde(default)]
     pub elastic_switch_thumb: bool,
+    /// Primary tactile/visual interaction signature for `NorelFeedbackLayer` & `NorelButton`.
+    #[serde(default)]
+    pub signature: InteractionSignature,
+    /// Cursor-tracking radial spotlight radius in logical pixels (`SpecularSpotlight`).
+    #[serde(default = "default_spotlight_radius_px")]
+    pub spotlight_radius_px: f32,
+    /// Peak radial spotlight alpha (`0.0..=0.45`; Atmosphere Dark `0.18`, Light `0.24`, others `0.0`).
+    #[serde(default = "default_spotlight_alpha")]
+    pub spotlight_alpha: f32,
 }
 
 /// Application reduced-motion preference mapping 1:1 to `gpui_base::ReduceMotionPreference`.
@@ -163,23 +179,54 @@ impl ReduceMotionMode {
 }
 
 /// Primary navigation shell presentation dictated by the active [`crate::preset::DesignPreset`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NavStyle {
     /// Crisp expanded desktop sidebar with thin vertical accent bar (`Precision`).
+    #[default]
     ExpandedSidebar,
     /// Compact vertical navigation rail with spring-animated pill indicator (`Tonal`).
     TonalNavRail,
+    /// Borderless warm-paper editorial table of contents with ink bookmark notch (`Paper`).
+    EditorialNav,
+    /// Mica-breathing inset rail with frosted glass active capsule & spotlight hover (`Atmosphere`).
+    FloatingGlassRail,
+    /// Anodized hardware instrument rail with recessed active well & 6px signal LED (`Tactile`).
+    HardwareRail,
+    /// 2px-ruled architectural index with monospace `01/02` numbering & inverted active block (`Swiss`).
+    GridIndex,
 }
 
 impl NavStyle {
+    /// All six navigation presentations in canonical preset order.
+    pub const ALL: [Self; 6] = [
+        Self::ExpandedSidebar,
+        Self::TonalNavRail,
+        Self::EditorialNav,
+        Self::FloatingGlassRail,
+        Self::HardwareRail,
+        Self::GridIndex,
+    ];
+
     /// Short human-readable label.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::ExpandedSidebar => "Expanded Sidebar",
             Self::TonalNavRail => "Tonal Nav Rail",
+            Self::EditorialNav => "Editorial TOC",
+            Self::FloatingGlassRail => "Floating Glass Rail",
+            Self::HardwareRail => "Hardware Rail",
+            Self::GridIndex => "Grid Index",
         }
+    }
+
+    /// `true` for sidebars that can collapse into an icon rail on narrow viewports
+    /// (`ExpandedSidebar`, `EditorialNav`, `FloatingGlassRail`, `HardwareRail`, `GridIndex`);
+    /// `false` for `TonalNavRail`.
+    #[must_use]
+    pub const fn supports_collapse(self) -> bool {
+        !matches!(self, Self::TonalNavRail)
     }
 }
 
@@ -198,118 +245,4 @@ pub struct InteractionPolicy {
     pub min_hit_target_px: f32,
     /// Whether visible keyboard focus rings are enabled.
     pub keyboard_focus_ring: bool,
-}
-
-/// Explicit local scope overrides for Norel-owned containers and controls
-/// (e.g. `NorelSurface`, `NorelNavRail`).
-///
-/// Honors the 4-tier override priority:
-/// `Global DesignPreset -> Local NorelScope -> Component Defaults -> Instance Styled`.
-/// Upstream `gpui-component` controls remain driven by global `Theme` plus instance overrides.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct NorelScope {
-    /// Override surface separation policy for this subtree.
-    pub surface_policy: Option<SurfacePolicy>,
-    /// Override surface elevation rung for this container.
-    pub surface_level: Option<SurfaceLevel>,
-    /// Override local control density.
-    pub density: Option<Density>,
-    /// Override corner radius in logical pixels.
-    pub radius_override: Option<f32>,
-    /// Override whether a `1px` hairline border is painted.
-    pub show_border: Option<bool>,
-    /// Override primary accent tint locally.
-    pub accent_override: Option<RgbaColor>,
-    /// Override click-origin ink ripple feedback locally.
-    #[serde(default)]
-    pub ripple_enabled: Option<bool>,
-    /// Override elastic M3 switch thumb morphing locally.
-    #[serde(default)]
-    pub elastic_switch_thumb: Option<bool>,
-}
-
-impl NorelScope {
-    /// Creates an empty scope that inherits everything from the global [`crate::preset::DesignPreset`].
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            surface_policy: None,
-            surface_level: None,
-            density: None,
-            radius_override: None,
-            show_border: None,
-            accent_override: None,
-            ripple_enabled: None,
-            elastic_switch_thumb: None,
-        }
-    }
-
-    /// Returns `true` when no local overrides are configured.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.surface_policy.is_none()
-            && self.surface_level.is_none()
-            && self.density.is_none()
-            && self.radius_override.is_none()
-            && self.show_border.is_none()
-            && self.accent_override.is_none()
-            && self.ripple_enabled.is_none()
-            && self.elastic_switch_thumb.is_none()
-    }
-
-    /// Overrides the surface separation policy.
-    #[must_use]
-    pub const fn with_surface_policy(mut self, policy: SurfacePolicy) -> Self {
-        self.surface_policy = Some(policy);
-        self
-    }
-
-    /// Overrides the surface elevation level.
-    #[must_use]
-    pub const fn with_surface_level(mut self, level: SurfaceLevel) -> Self {
-        self.surface_level = Some(level);
-        self
-    }
-
-    /// Overrides local density.
-    #[must_use]
-    pub const fn with_density(mut self, density: Density) -> Self {
-        self.density = Some(density);
-        self
-    }
-
-    /// Overrides corner radius in logical pixels.
-    #[must_use]
-    pub const fn with_radius(mut self, radius_px: f32) -> Self {
-        self.radius_override = Some(radius_px);
-        self
-    }
-
-    /// Explicitly enables or suppresses hairline borders.
-    #[must_use]
-    pub const fn with_border(mut self, show_border: bool) -> Self {
-        self.show_border = Some(show_border);
-        self
-    }
-
-    /// Overrides the accent color locally.
-    #[must_use]
-    pub const fn with_accent(mut self, accent: RgbaColor) -> Self {
-        self.accent_override = Some(accent);
-        self
-    }
-
-    /// Locally enables or disables click-origin ink ripple feedback.
-    #[must_use]
-    pub const fn with_ripple(mut self, enabled: bool) -> Self {
-        self.ripple_enabled = Some(enabled);
-        self
-    }
-
-    /// Locally enables or disables M3 elastic switch thumb morphing.
-    #[must_use]
-    pub const fn with_elastic_switch(mut self, enabled: bool) -> Self {
-        self.elastic_switch_thumb = Some(enabled);
-        self
-    }
 }

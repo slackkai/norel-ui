@@ -1,16 +1,13 @@
 //! Analytic spring tracks and `MotionSpec` / `FeedbackSpec` token cards for the Motion Lab.
 
 use gpui_kit::base::spring;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::{App, Div, ParentElement as _, SharedString, Styled as _, Window, div, px};
 use norel_design::{DesignPreset, RgbaColor, SurfaceLevel};
-use norel_ui::{NorelStableSlot, NorelSurface};
+use norel_ui::{NorelButton, NorelStableSlot, NorelSurface, switch_geometry};
 
 use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
-use crate::theme_ext::{
-    button_radius, color_with_alpha, control_size, render_kv_row, render_section_label, rgba_hsla,
-};
+use crate::theme_ext::{color_with_alpha, render_kv_row, render_section_label, rgba_hsla};
 
 /// Renders the live `gpui_base::spring` impulse tracks (`spring_control` and `spring_move`).
 pub(super) fn render_spring_tracks_card(
@@ -96,21 +93,16 @@ fn render_spring_lab_header(
     mono_font: &SharedString,
     on_action: DemoActionHandler,
 ) -> Div {
-    let toggle_btn = Button::new("motion-lab-impulse-btn")
+    let toggle_btn = NorelButton::new("motion-lab-impulse-btn")
         .primary()
-        .with_size(control_size(preset.style.density))
-        .rounded(button_radius(preset))
         .icon(IconName::Play)
-        .child(
-            NorelStableSlot::label(
-                if spring_impulse {
-                    "Return Impulse"
-                } else {
-                    "Fire Impulse"
-                },
-                ["Fire Impulse", "Return Impulse"],
-            )
-            .center(),
+        .stable_label(
+            if spring_impulse {
+                "Return Impulse"
+            } else {
+                "Fire Impulse"
+            },
+            ["Fire Impulse", "Return Impulse"],
         )
         .on_click(move |_, window, cx| on_action(DemoAction::ToggleSpringImpulse, window, cx));
 
@@ -270,6 +262,9 @@ fn render_motion_tokens_card(
 
 fn render_feedback_tokens_card(preset: &DesignPreset, mono_font: &SharedString) -> NorelSurface {
     let f = &preset.feedback;
+    let sw = preset.style.switch_style;
+    let geom = switch_geometry(sw);
+
     NorelSurface::new(SurfaceLevel::Default)
         .card()
         .min_w(px(230.0))
@@ -280,6 +275,13 @@ fn render_feedback_tokens_card(preset: &DesignPreset, mono_font: &SharedString) 
                 .gap(px(4.0))
                 .min_w(px(0.0))
                 .child(render_section_label("FeedbackSpec Tokens", preset))
+                .child(render_kv_row(
+                    "Interaction Signature",
+                    f.signature.label(),
+                    preset,
+                    false,
+                    mono_font,
+                ))
                 .child(render_kv_row(
                     "Ink Ripple / Timing",
                     format!(
@@ -293,12 +295,18 @@ fn render_feedback_tokens_card(preset: &DesignPreset, mono_font: &SharedString) 
                     mono_font,
                 ))
                 .child(render_kv_row(
-                    "Elastic Switch Thumb",
-                    if f.elastic_switch_thumb {
-                        "true (52×30px)"
-                    } else {
-                        "false (36×20px)"
-                    },
+                    "Spotlight Radius / Alpha",
+                    format!(
+                        "{:.0}px · α={:.2}",
+                        f.spotlight_radius_px, f.spotlight_alpha
+                    ),
+                    preset,
+                    true,
+                    mono_font,
+                ))
+                .child(render_kv_row(
+                    "Switch Style / Geom",
+                    format!("{} ({:.0}×{:.0}px)", sw.label(), geom.track_w, geom.track_h),
                     preset,
                     true,
                     mono_font,

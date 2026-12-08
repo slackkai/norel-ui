@@ -1,35 +1,42 @@
 //! Interactive AI Chat / Agent conversation pattern built on `norel-ui` primitives and
 //! upstream `gpui-component` (`Input`, `Button`, `Scrollbar`, `Sheet`, `NotificationList`).
 
+use std::rc::Rc;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use norel_design::pane::ToastLevel;
 use norel_design::preset::DesignPreset;
 use norel_design::spec::SurfaceLevel;
 
+use super::chat_agent_composer::render_composer;
 use super::chat_agent_data::ChatAgentModel;
 use super::chat_agent_view::{open_threads_sheet, render_message_card, render_thread_sidebar};
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::root::NorelRoot;
+use crate::smooth_scroll::NorelSmoothScroll;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::theme_bridge::{
-    active_design_preset, density_control_size, norel_mono_font, rgba_to_hsla,
+    active_design_preset, active_surface_bg, density_control_size, norel_mono_font, rgba_to_hsla,
 };
 
 pub use super::chat_agent_data::AgentMode;
+
+type ChatSendHandler = Rc<dyn Fn(&str, AgentMode, &mut Window, &mut App) + 'static>;
+type ThreadSelectHandler = Rc<dyn Fn(u64, &mut Window, &mut App) + 'static>;
 
 /// Multi-thread AI Agent chat pattern with collapsible `NorelExpand` tool/reasoning traces,
 /// clipboard code cards, mode selector (`NorelStableSlot`), and `< 680px` left sheet folding.
 pub struct ChatAgentPattern {
     model: ChatAgentModel,
+    assistant_name: SharedString,
     mode: AgentMode,
     sidebar_open: bool,
     copied_message_id: Option<u64>,
@@ -37,6 +44,8 @@ pub struct ChatAgentPattern {
     composer_input: Entity<InputState>,
     messages_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
+    on_send: Option<ChatSendHandler>,
+    on_select_thread: Option<ThreadSelectHandler>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -44,9 +53,21 @@ impl ChatAgentPattern {
     /// Creates a new [`ChatAgentPattern`] seeded with realistic bilingual sessions.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::demo(window, cx)
+    }
+
+    /// Creates a demo [`ChatAgentPattern`] seeded with bilingual engineering sessions.
+    #[must_use]
+    pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_model(ChatAgentModel::new_seeded(), window, cx)
+    }
+
+    /// Creates a caller-driven [`ChatAgentPattern`] backed by a custom [`ChatAgentModel`].
+    #[must_use]
+    pub fn with_model(model: ChatAgentModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Ask Norel Agent anything (Enter to send · 支持中文输入)...")
+                .placeholder("Ask anything (Enter to send · 支持中文输入)...")
         });
         let sub = cx.subscribe_in(&composer_input, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
@@ -55,7 +76,8 @@ impl ChatAgentPattern {
         });
 
         Self {
-            model: ChatAgentModel::new_seeded(),
+            model,
+            assistant_name: SharedString::from("Assistant"),
             mode: AgentMode::Balanced,
             sidebar_open: true,
             copied_message_id: None,
@@ -63,8 +85,37 @@ impl ChatAgentPattern {
             composer_input,
             messages_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
+            on_send: None,
+            on_select_thread: None,
             _subscriptions: vec![sub],
         }
+    }
+
+    /// Overrides the assistant display name shown on assistant message headers.
+    #[must_use]
+    pub fn assistant_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.assistant_name = name.into();
+        self
+    }
+
+    /// Registers a callback invoked when the user submits a non-empty prompt.
+    #[must_use]
+    pub fn on_send(
+        mut self,
+        handler: impl Fn(&str, AgentMode, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_send = Some(Rc::new(handler));
+        self
+    }
+
+    /// Registers a callback invoked whenever the active conversation thread changes.
+    #[must_use]
+    pub fn on_select_thread(
+        mut self,
+        handler: impl Fn(u64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select_thread = Some(Rc::new(handler));
+        self
     }
 
     /// Total number of conversation threads managed by this pattern.
@@ -79,8 +130,23 @@ impl ChatAgentPattern {
         self.model.active_message_count()
     }
 
-    pub(super) fn model(&self) -> &ChatAgentModel {
+    /// Read-only access to the underlying [`ChatAgentModel`].
+    #[must_use]
+    pub const fn model(&self) -> &ChatAgentModel {
         &self.model
+    }
+
+    /// Mutable access to the underlying [`ChatAgentModel`] for host-driven streaming updates.
+    pub fn model_mut(&mut self) -> &mut ChatAgentModel {
+        &mut self.model
+    }
+
+    pub(super) const fn active_mode(&self) -> AgentMode {
+        self.mode
+    }
+
+    pub(super) fn composer_input(&self) -> &Entity<InputState> {
+        &self.composer_input
     }
 
     pub(super) fn sidebar_scroll(&self) -> &ScrollHandle {
@@ -94,9 +160,17 @@ impl ChatAgentPattern {
         cx.notify();
     }
 
-    pub(super) fn select_thread(&mut self, thread_id: u64, cx: &mut Context<Self>) {
+    pub(super) fn select_thread(
+        &mut self,
+        thread_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.model.select_thread(thread_id) {
             self.copied_message_id = None;
+            if let Some(cb) = self.on_select_thread.clone() {
+                cb(thread_id, window, cx);
+            }
             cx.notify();
         }
     }
@@ -129,14 +203,14 @@ impl ChatAgentPattern {
         cx.notify();
     }
 
-    fn set_mode(&mut self, mode: AgentMode, cx: &mut Context<Self>) {
+    pub(super) fn set_mode(&mut self, mode: AgentMode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.mode = mode;
             cx.notify();
         }
     }
 
-    fn cycle_mode(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cycle_mode(&mut self, cx: &mut Context<Self>) {
         self.mode = self.mode.next();
         cx.notify();
     }
@@ -151,17 +225,20 @@ impl ChatAgentPattern {
         cx.notify();
     }
 
-    fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = self.composer_input.read(cx).value();
-        if self
-            .model
-            .send_message(prompt.as_ref(), self.mode)
-            .is_some()
-        {
+    pub(super) fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.composer_input.read(cx).value().trim().to_string();
+        if prompt.is_empty() {
+            return;
+        }
+        let mode = self.mode;
+        if self.model.send_message(&prompt, mode).is_some() {
             self.composer_input
                 .update(cx, |state, cx| state.set_value("", window, cx));
             self.copied_message_id = None;
             self.messages_scroll.scroll_to_bottom();
+            if let Some(cb) = self.on_send.clone() {
+                cb(&prompt, mode, window, cx);
+            }
             cx.notify();
         }
     }
@@ -263,103 +340,6 @@ impl ChatAgentPattern {
             )
     }
 
-    fn render_composer(
-        &self,
-        preset: &DesignPreset,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let colors = &preset.style.colors;
-        let ctrl_size = density_control_size(preset.style.density);
-        let active_mode = self.mode;
-
-        let mode_controls = if narrow {
-            div().flex().items_center().child(
-                Button::new("chat-mode-cycle")
-                    .with_size(ctrl_size)
-                    .outline()
-                    .icon(IconName::Cpu)
-                    .child(NorelStableSlot::label(
-                        active_mode.label(),
-                        AgentMode::ALL_LABELS,
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_mode(cx))),
-            )
-        } else {
-            let mut row = div().flex().items_center().gap(px(4.0));
-            for mode in AgentMode::ALL {
-                let selected = mode == active_mode;
-                row = row.child(
-                    Button::new(("chat-mode", mode as usize))
-                        .with_size(ctrl_size)
-                        .when(selected, |b| b.secondary())
-                        .when(!selected, |b| b.ghost())
-                        .child(NorelStableSlot::label(mode.label(), AgentMode::ALL_LABELS))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx))),
-                );
-            }
-            row
-        };
-
-        NorelSurface::new(SurfaceLevel::Low)
-            .rounded_none()
-            .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
-            .border_t_1()
-            .border_color(rgba_to_hsla(colors.outline_variant))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(760.0))
-                    .mx_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(160.0))
-                                    .child(Input::new(&self.composer_input).with_size(ctrl_size)),
-                            )
-                            .child(
-                                Button::new("chat-send-btn")
-                                    .with_size(ctrl_size)
-                                    .primary()
-                                    .icon(IconName::ArrowUp)
-                                    .label("Send")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.submit_composer(window, cx)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(mode_controls)
-                            .child(
-                                NorelStableSlot::label(
-                                    active_mode.summary(),
-                                    AgentMode::ALL_SUMMARIES,
-                                )
-                                .end()
-                                .text_size(px(preset.style.typography.caption_px))
-                                .text_color(rgba_to_hsla(colors.on_surface_muted)),
-                            ),
-                    ),
-            )
-    }
-
     fn render_stream(
         &self,
         preset: &DesignPreset,
@@ -371,6 +351,7 @@ impl ChatAgentPattern {
             for msg in &thread.messages {
                 cards.push(render_message_card(
                     msg,
+                    &self.assistant_name,
                     self.copied_message_id == Some(msg.id),
                     narrow,
                     preset,
@@ -380,34 +361,23 @@ impl ChatAgentPattern {
         }
         let pad_x = if narrow { px(10.0) } else { px(18.0) };
 
-        div()
-            .relative()
+        NorelSmoothScroll::new("chat-message-stream")
+            .track_scroll(&self.messages_scroll)
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .overflow_hidden()
+            .px(pad_x)
+            .py(px(14.0))
             .child(
                 div()
-                    .id("chat-message-stream")
-                    .size_full()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.messages_scroll)
-                    .px(pad_x)
-                    .py(px(14.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(760.0))
-                            .mx_auto()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .children(cards),
-                    ),
+                    .w_full()
+                    .max_w(px(760.0))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .children(cards),
             )
-            .child(Scrollbar::vertical(&self.messages_scroll))
     }
 }
 
@@ -423,7 +393,7 @@ impl Render for ChatAgentPattern {
             (!narrow && self.sidebar_open).then(|| render_thread_sidebar(self, &preset, cx));
         let header = self.render_header(&preset, narrow, cx);
         let stream = self.render_stream(&preset, narrow, cx);
-        let composer = self.render_composer(&preset, narrow, cx);
+        let composer = render_composer(self, &preset, narrow, cx);
 
         div()
             .relative()
@@ -432,7 +402,7 @@ impl Render for ChatAgentPattern {
             .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .bg(rgba_to_hsla(preset.style.colors.surfaces.surface))
+            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(probe)
             .when_some(sidebar, |this, pane| this.child(pane))
             .child(

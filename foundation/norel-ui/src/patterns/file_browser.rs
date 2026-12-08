@@ -1,36 +1,37 @@
-//! Interactive ~200-entry workspace file browser pattern featuring clickable `.flex_wrap()`
-//! breadcrumbs, live filtering, multi-column sortable headers with `NorelStableSlot` arrows,
-//! virtualized `uniform_list` inside Structural Inset Framing (`NorelSurface`), and responsive
-//! narrow-stage preview sheet.
+//! Interactive workspace file browser pattern featuring clickable `.flex_wrap()` breadcrumbs,
+//! live filtering, multi-column sortable headers with `NorelStableSlot` arrows, virtualized
+//! `uniform_list` inside Structural Inset Framing (`NorelSurface`), and responsive narrow-stage
+//! preview sheet.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, UniformListScrollHandle, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, UniformListScrollHandle, Window, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
 use norel_design::preset::DesignPreset;
 use norel_design::spec::SurfaceLevel;
 
-use super::file_browser_data::{FileBrowserModel, VisibleFileRow};
+use super::file_browser_data::{FileBrowserModel, FileNode, FileSortKey, VisibleFileRow};
 use super::file_browser_preview::{
     open_file_preview_sheet, render_empty_filter, render_preview_pane,
 };
-use super::file_browser_rows::{render_file_row, render_sort_header};
+use super::file_browser_rows::{render_file_row, render_table_header};
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::feedback::NorelFeedbackLayer;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::theme_bridge::{
-    active_design_preset, density_control_size, norel_mono_font, rgba_to_hsla,
+    active_design_preset, active_surface_bg, density_control_size, norel_mono_font, rgba_to_hsla,
 };
 
-pub use super::file_browser_data::{FileSortKey, SortDirection};
+type FileSelectHandler = Rc<dyn Fn(&FileNode, &mut Window, &mut App) + 'static>;
 
 /// Interactive workspace file browser pattern with virtualized tree list and collapsible preview.
 pub struct FileBrowserPattern {
@@ -39,13 +40,30 @@ pub struct FileBrowserPattern {
     preview_open: bool,
     filter_input: Entity<InputState>,
     list_scroll: UniformListScrollHandle,
+    on_select: Option<FileSelectHandler>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl FileBrowserPattern {
-    /// Creates a new [`FileBrowserPattern`] seeded with the deterministic ~200-entry tree.
+    /// Creates a new [`FileBrowserPattern`] seeded with the built-in ~200-entry demo tree.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::demo(window, cx)
+    }
+
+    /// Creates a demo [`FileBrowserPattern`] seeded with the deterministic ~200-entry tree.
+    #[must_use]
+    pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_model(FileBrowserModel::new(), window, cx)
+    }
+
+    /// Creates a caller-driven [`FileBrowserPattern`] backed by a custom [`FileBrowserModel`].
+    #[must_use]
+    pub fn with_model(
+        model: FileBrowserModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let filter_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Filter files by name, path, or kind (.rs, .wgsl, patterns)...")
@@ -58,13 +76,30 @@ impl FileBrowserPattern {
         });
 
         Self {
-            model: FileBrowserModel::new(),
+            model,
             stage_width_px: None,
             preview_open: true,
             filter_input,
             list_scroll: UniformListScrollHandle::new(),
+            on_select: None,
             _subscriptions: vec![sub],
         }
+    }
+
+    /// Registers a callback invoked whenever the user selects a file or directory row.
+    #[must_use]
+    pub fn on_select(
+        mut self,
+        handler: impl Fn(&FileNode, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(handler));
+        self
+    }
+
+    /// Read-only access to the underlying [`FileBrowserModel`].
+    #[must_use]
+    pub const fn model(&self) -> &FileBrowserModel {
+        &self.model
     }
 
     /// Number of currently visible rows in the virtualized workspace file list.
@@ -99,6 +134,7 @@ impl FileBrowserPattern {
         &mut self,
         row: VisibleFileRow,
         click_count: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.model.select(row.node_id);
@@ -108,6 +144,12 @@ impl FileBrowserPattern {
             } else {
                 self.model.toggle_folder(row.node_id);
             }
+        }
+        if let (Some(node), Some(cb)) = (
+            self.model.node(row.node_id).cloned(),
+            self.on_select.clone(),
+        ) {
+            cb(&node, window, cx);
         }
         cx.notify();
     }
@@ -267,72 +309,6 @@ impl FileBrowserPattern {
         bar
     }
 
-    fn render_table_header(
-        &self,
-        narrow: bool,
-        inner_r: f32,
-        preset: &DesignPreset,
-        mono: &SharedString,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let c = &preset.style.colors;
-        let active_key = self.model.sort_key();
-        let active_dir = self.model.sort_direction();
-
-        div()
-            .h(px(32.0))
-            .flex_shrink_0()
-            .px(px(10.0))
-            .mb(px(4.0))
-            .rounded(px(inner_r))
-            .bg(rgba_to_hsla(c.surfaces.surface_container_low))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(div().flex_1().min_w(px(0.0)).child(render_sort_header(
-                FileSortKey::Name,
-                active_key,
-                active_dir,
-                None,
-                false,
-                preset,
-                mono,
-                cx,
-            )))
-            .child(render_sort_header(
-                FileSortKey::Kind,
-                active_key,
-                active_dir,
-                Some(&["Markdown", "Kind ↑"]),
-                false,
-                preset,
-                mono,
-                cx,
-            ))
-            .when(!narrow, |this| {
-                this.child(render_sort_header(
-                    FileSortKey::Size,
-                    active_key,
-                    active_dir,
-                    Some(&["999.9 KB", "Size ↑"]),
-                    true,
-                    preset,
-                    mono,
-                    cx,
-                ))
-                .child(render_sort_header(
-                    FileSortKey::Modified,
-                    active_key,
-                    active_dir,
-                    Some(&["2026-12-06 10:15", "Modified ↑"]),
-                    true,
-                    preset,
-                    mono,
-                    cx,
-                ))
-            })
-    }
-
     fn render_list_card(
         &self,
         narrow: bool,
@@ -343,7 +319,15 @@ impl FileBrowserPattern {
         let pad = if card_r >= 12.0 { 10.0 } else { 4.0 };
         let inner_r = (card_r - pad).clamp(4.0, 12.0);
         let mono = norel_mono_font(cx);
-        let header = self.render_table_header(narrow, inner_r, preset, &mono, cx);
+        let header = render_table_header(
+            self.model.sort_key(),
+            self.model.sort_direction(),
+            narrow,
+            inner_r,
+            preset,
+            &mono,
+            cx,
+        );
         let count = self.model.visible_count();
         let row_h = preset.style.spacing.list_row_height;
         let preset_snap = preset.clone();
@@ -420,7 +404,7 @@ impl Render for FileBrowserPattern {
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            .bg(rgba_to_hsla(preset.style.colors.surfaces.surface))
+            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(stage_width_probe(cx.entity(), tier, Self::on_stage_width))
             .child(toolbar)
             .child(

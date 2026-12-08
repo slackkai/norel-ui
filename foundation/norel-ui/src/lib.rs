@@ -1,15 +1,20 @@
 //! GPUI adaptation layer for the Norel Design System.
 //!
 //! Responsibilities:
-//! - Dual-backend selection (`backend-gpui-fast` default vs `backend-gpui-pre`, strictly mutually
-//!   exclusive and free of `syntect`);
+//! - Dual-backend selection isolated behind the internal [`backend`] capability seam
+//!   (`backend-gpui-fast` default vs `backend-gpui-pre`, strictly mutually exclusive and free of
+//!   `syntect`);
 //! - [`NorelRoot`] mounting real upstream `gpui-base::Root` + `Dialog` / `Sheet` (with scroll-bleed
 //!   guard) / `NotificationList`;
 //! - [`init_norel_ui`] and [`apply_design_preset`] projecting all 6 channels (Global state,
-//!   `reduce_motion`, `ThemeColor`, Geometry, CJK+Latin Typography, and `Theme::motion`) into
-//!   upstream `gpui-component::Theme`;
-//! - Curated Norel primitives ([`NorelSurface`], [`NorelNavRail`], [`NorelTitlebar`]) and the
-//!   end-to-end [`MiniWorkbench`] application pattern.
+//!   `reduce_motion`, `ThemeColor`, Geometry, CJK+Latin+Serif Typography, and `Theme::motion`)
+//!   into upstream `gpui-component::Theme`;
+//! - Complete 6-language Norel UI component library (`NorelSurface`, `NorelButton`,
+//!   `NorelInputFrame`, `NorelSwitch`, `NorelFeedbackLayer`, `NorelNavRail`, `NorelTitlebar`,
+//!   `NorelSegmentedControl`, `NorelTabs`, `NorelBadge`, `NorelChip`, `NorelProgress`,
+//!   `NorelDivider`, `NorelCallout`, `NorelField`, `NorelCheckbox`, `NorelRadioGroup`,
+//!   `NorelTextareaFrame`, `NorelStepper`, `NorelAvatar`, `NorelBreadcrumb`, `NorelListRow`,
+//!   `NorelToolbar`, `NorelStatusBar`) and caller-driven application patterns.
 
 #![forbid(unsafe_code)]
 
@@ -23,20 +28,71 @@ compile_error!(
 #[cfg(not(any(feature = "backend-gpui-fast", feature = "backend-gpui-pre")))]
 compile_error!("Enable either `backend-gpui-fast` (default) or `backend-gpui-pre`.");
 
+pub mod app;
+pub mod backdrop;
+mod backend;
+pub mod badge;
+mod badge_style;
+pub mod bars;
+mod bars_style;
+pub mod button;
+mod button_style;
+pub mod callout;
+pub mod chart_card;
+pub mod command_palette;
+pub mod data_primitives;
+mod data_primitives_rows;
+mod data_primitives_style;
+pub mod data_views;
+pub mod divider;
+pub mod drawer_reveal;
+pub mod empty_state;
 pub mod expand;
 pub mod feedback;
+mod feedback_effects;
 mod feedback_geom;
+mod feedback_layers;
+pub mod form_controls;
+mod form_controls_radio;
+mod form_controls_style;
+pub mod form_inputs;
+mod form_inputs_style;
+mod indicator_glide;
+pub mod input_frame;
+mod input_frame_style;
+pub mod kbd;
+pub mod keymap_bridge;
+pub mod layout;
+pub mod menu;
 pub mod nav_rail;
+mod nav_rail_hardware_swiss;
 mod nav_rail_items;
 mod nav_rail_motion;
+mod nav_rail_styles;
+pub mod overlays;
+mod overlays_style;
 pub mod patterns;
+pub mod picker;
+mod picker_style;
+pub mod progress;
+mod progress_render;
 pub mod root;
+pub mod scope;
+pub mod segmented;
+mod segmented_style;
+pub mod skeleton;
+pub mod smooth_scroll;
 pub mod stable_slot;
 pub mod surface;
+mod surface_style;
 pub mod switch;
 mod switch_physics;
+mod switch_visuals;
+pub mod tabs;
+mod tabs_style;
 pub mod theme_bridge;
 mod theme_colors;
+mod theme_fonts;
 pub mod titlebar;
 pub mod upstream;
 pub mod windows_manifest;
@@ -44,22 +100,76 @@ pub mod windows_manifest;
 pub use gpui_kit;
 pub use norel_design;
 
-pub use expand::NorelExpand;
-pub use feedback::NorelFeedbackLayer;
-pub use nav_rail::{NorelNavItem, NorelNavRail};
-pub use patterns::{
-    AgentMode, ChatAgentPattern, FileBrowserPattern, FileSortKey, KnowledgeMode, KnowledgePattern,
-    MiniWorkbench, NARROW_PATTERN_BREAKPOINT_PX, SettingsCategory, SettingsPattern, SortDirection,
-    WIDE_AUX_BREAKPOINT_PX, is_narrow_stage, is_wide_aux_stage,
+pub use app::NorelApp;
+pub use backdrop::{
+    apply_window_backdrop, detect_host_capabilities, detect_runtime_capabilities,
+    map_window_background, resolve_window_backdrop,
 };
+pub use badge::{NorelBadge, NorelBadgeSize, NorelBadgeVariant, NorelChip};
+pub use bars::{NorelStatusBar, NorelToolbar};
+pub use button::{NorelButton, NorelButtonSize, NorelButtonVariant};
+pub use callout::{NorelCallout, NorelCalloutTone};
+pub use chart_card::{NorelChartCard, NorelChartLegendItem};
+pub use command_palette::{CommandExecuteHandler, NorelCommandPalette};
+pub use data_primitives::{
+    AvatarSize, AvatarStatus, NorelAvatar, NorelBreadcrumb, NorelBreadcrumbItem, NorelListRow,
+    avatar_initials,
+};
+pub use data_views::{NorelTableFrame, NorelTreeFrame};
+pub use divider::{DividerOrientation, DividerStyle, NorelDivider};
+pub use drawer_reveal::NorelDrawerReveal;
+pub use empty_state::NorelEmptyState;
+pub use expand::NorelExpand;
+pub use feedback::{NorelFeedbackLayer, resolve_interaction_signature};
+pub use form_controls::{
+    NorelCheckbox, NorelField, NorelRadioGroup, NorelRadioOption, RadioLayout,
+};
+pub use form_inputs::{NorelStepper, NorelTextareaFrame, clamp_step_value};
+pub use input_frame::NorelInputFrame;
+pub use kbd::NorelKbd;
+pub use keymap_bridge::{
+    CloseActivePane, CyclePreset, CycleThemeMode, FocusSearch, OpenCommandPalette,
+    ResetPresetDefaults, ToggleInspector, ToggleSidebar, bind_registry_actions,
+    bind_standard_norel_keys, build_key_binding, chord_to_gpui_spec,
+};
+pub use layout::{NorelInsetFrame, NorelSplitLayout};
+pub use menu::{NorelDropdownMenu, NorelMenuItem};
+pub use nav_rail::{NorelNavItem, NorelNavRail};
+pub use overlays::{
+    NorelDialog, NorelPopover, NorelSheet, NorelTooltip, apply_norel_dialog_chrome,
+    apply_norel_sheet_chrome, apply_norel_toast_chrome, norel_dialog_footer, norel_dialog_title,
+    norel_sheet_leading_edge,
+};
+pub use patterns::{
+    AgentMode, CalloutTone, ChatAgentModel, ChatAgentPattern, ChatMessage, ChatThread,
+    ChecklistItem, CodeSnippet, DiagnosticEntry, EventSeverity, FileBrowserModel,
+    FileBrowserPattern, FileKind, FileNode, FileSortKey, FilterTab, KnowledgeDoc, KnowledgeMode,
+    KnowledgeModel, KnowledgePattern, MarkdownBlock, MessageRole, MiniWorkbench,
+    NARROW_PATTERN_BREAKPOINT_PX, SettingDescriptor, SettingId, SettingKind, SettingValue,
+    SettingsCategory, SettingsModel, SettingsPattern, SortDirection, TocHeading, ToolStepStatus,
+    ToolTraceStep, WIDE_AUX_BREAKPOINT_PX, WorkbenchChannel, is_narrow_stage, is_wide_aux_stage,
+};
+pub use picker::{NorelCombobox, NorelSelect};
+pub use progress::{NorelProgress, NorelProgressKind, NorelProgressTone};
 pub use root::NorelRoot;
+pub use scope::{NorelScopeBox, resolve_scoped_preset, scoped_heading_font, scoped_surface_bg};
+pub use segmented::{NorelSegmentItem, NorelSegmentSize, NorelSegmentedControl};
+pub use skeleton::NorelSkeleton;
+pub use smooth_scroll::NorelSmoothScroll;
 pub use stable_slot::{NorelStableSlot, StableAlign};
 pub use surface::NorelSurface;
-pub use switch::NorelSwitch;
+pub use switch::{
+    NorelSwitch, SwitchGeometry, compute_thumb_metrics_for_style, resolve_switch_style,
+    switch_geometry,
+};
+pub use tabs::{NorelTabItem, NorelTabs, TabStyle};
 pub use theme_bridge::{
-    NorelDesignState, active_design_preset, apply_design_preset, build_motion_tokens,
-    color_with_alpha, density_control_size, init_norel_ui, map_reduce_motion, norel_mono_font,
-    norel_ui_font, rgba_to_hsla, shadow_box_shadows,
+    NorelChartPalette, NorelDataPalette, NorelDesignState, active_backdrop_status,
+    active_chart_palette, active_data_palette, active_data_palette_for_scope, active_design_preset,
+    active_heading_font, active_island_bg, active_surface_bg, apply_design_preset,
+    build_motion_tokens, color_with_alpha, density_control_size, hard_offset_box_shadow,
+    init_norel_ui, map_reduce_motion, norel_mono_font, norel_serif_font, norel_ui_font,
+    rgba_to_hsla, shadow_box_shadows,
 };
 pub use titlebar::{NorelTitlebar, frameless_window_options};
 pub use windows_manifest::{WINDOWS_MANIFEST_XML, windows_manifest_xml};
@@ -67,27 +177,19 @@ pub use windows_manifest::{WINDOWS_MANIFEST_XML, windows_manifest_xml};
 /// Returns `true` when compiled against the default `gpui-fast` backend.
 #[must_use]
 pub const fn is_gpui_fast() -> bool {
-    gpui_kit::GPUI_FAST
+    backend::caps().shader_rounded_clip
 }
 
 /// Canonical backend identifier string (`"gpui-fast"` or `"gpui-pre"`).
 #[must_use]
 pub const fn active_backend_name() -> &'static str {
-    if is_gpui_fast() {
-        "gpui-fast"
-    } else {
-        "gpui-pre"
-    }
+    backend::caps().name
 }
 
 /// Compact UI badge string describing the compiled GPUI backend and version.
 #[must_use]
 pub const fn active_backend_badge() -> &'static str {
-    if is_gpui_fast() {
-        "gpui-fast 0.1"
-    } else {
-        "gpui-pre 0.3"
-    }
+    backend::caps().badge
 }
 
 #[cfg(test)]

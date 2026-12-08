@@ -20,6 +20,26 @@ impl SettingsCategory {
     ];
 
     #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Behavior => "behavior",
+            Self::Keybindings => "keybindings",
+            Self::Network => "network",
+        }
+    }
+
+    #[must_use]
+    pub fn from_id(raw: &str) -> Self {
+        match raw {
+            "behavior" => Self::Behavior,
+            "keybindings" => Self::Keybindings,
+            "network" => Self::Network,
+            _ => Self::Appearance,
+        }
+    }
+
+    #[must_use]
     pub const fn index(self) -> usize {
         self as usize
     }

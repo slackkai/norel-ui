@@ -1,119 +1,38 @@
-//! Collapsible right-hand Design System Inspector implementing `phase1-contracts.md` §4.2.
+//! Collapsible right-hand Design System Inspector implementing `slice1-contracts.md` §3.2
+//! and `slice2-general-ui-contracts.md` §5.2 across all 6 `ShellLayoutKind` worlds.
 
+mod backdrop_section;
+mod controls;
 mod sections;
+mod seed_section;
+mod state;
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::{
-    App, Div, FontWeight, InteractiveElement as _, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, Div, Entity, FontWeight, ParentElement as _, Pixels, SharedString, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use norel_design::{
-    Density, DesignConfig, DesignPreset, NorelScope, PlatformCapabilities, PresetId,
-    ReduceMotionMode, SeedColor, SurfacePolicy, ThemeMode,
+    BackdropCapability, BackdropFallbackReason, Density, DesignPreset, PresetId, ReduceMotionMode,
+    RgbaColor, SeedColor, ShadowElevation, ShellLayoutKind, SurfaceLevel, ThemeMode,
 };
+use norel_ui::{NorelButton, NorelSmoothScroll, shadow_box_shadows};
 
-use crate::theme_ext::{button_radius, color_with_alpha, rgba_hsla};
+pub use state::{CodeExportTab, InspectorState, parse_custom_seed_hex};
 
-/// Active code export format inside the collapsible Inspector drawer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodeExportTab {
-    Json,
-    RustSnippet,
-}
-
-/// Right-hand collapsible Inspector state matching `phase1-contracts.md` §4.2.
-#[derive(Debug, Clone)]
-pub struct InspectorState {
-    pub open: bool,
-    pub config: DesignConfig,
-    pub capabilities: PlatformCapabilities,
-    pub show_export_drawer: bool,
-    pub export_drawer_ever_opened: bool,
-    pub export_tab: CodeExportTab,
-    pub cached_export_text: SharedString,
-    pub cached_seed_label: SharedString,
-    pub local_scope_preview: NorelScope,
-}
-
-impl InspectorState {
-    /// Creates an Inspector initialized from startup CLI arguments.
-    #[must_use]
-    pub fn new(open: bool, config: DesignConfig, capabilities: PlatformCapabilities) -> Self {
-        let cached_seed_label = format_seed_label(config.seed);
-        Self {
-            open,
-            config,
-            capabilities,
-            show_export_drawer: false,
-            export_drawer_ever_opened: false,
-            export_tab: CodeExportTab::Json,
-            cached_export_text: SharedString::default(),
-            cached_seed_label,
-            local_scope_preview: NorelScope::new(),
-        }
-    }
-
-    /// Refreshes derived Inspector strings after `config` mutations.
-    ///
-    /// Export serialization (`JSON` / `Rust`) is deferred while the export drawer is closed so
-    /// window resize frames and closed-drawer edits pay zero `serde_json` cost.
-    pub fn refresh_derived_cache(&mut self) {
-        self.cached_seed_label = format_seed_label(self.config.seed);
-        if self.show_export_drawer {
-            self.cached_export_text = self.format_export_text().into();
-        }
-    }
-
-    /// Toggles the collapsible export drawer and populates `cached_export_text` on open.
-    pub fn toggle_export_drawer(&mut self) {
-        self.show_export_drawer = !self.show_export_drawer;
-        if self.show_export_drawer {
-            self.export_drawer_ever_opened = true;
-            self.cached_export_text = self.format_export_text().into();
-        }
-    }
-
-    /// Switches the active export format tab and refreshes the cache while open.
-    pub fn set_export_tab(&mut self, tab: CodeExportTab) {
-        self.export_tab = tab;
-        if self.show_export_drawer {
-            self.cached_export_text = self.format_export_text().into();
-        }
-    }
-
-    /// Returns the currently selected export text (`JSON` or compilable `Rust` snippet).
-    #[must_use]
-    pub fn active_export_text(&self) -> String {
-        if self.show_export_drawer && !self.cached_export_text.is_empty() {
-            return self.cached_export_text.to_string();
-        }
-        self.format_export_text()
-    }
-
-    fn format_export_text(&self) -> String {
-        match self.export_tab {
-            CodeExportTab::Json => self
-                .config
-                .to_json_pretty()
-                .unwrap_or_else(|err| format!("// JSON serialization error: {err}")),
-            CodeExportTab::RustSnippet => self.config.to_rust_snippet(),
-        }
-    }
-}
-
-fn format_seed_label(seed: SeedColor) -> SharedString {
-    format!("{} {}", seed.label(), seed.color().to_hex_rgb()).into()
-}
+use crate::theme_ext::{color_with_alpha, resolve_specular_rim, rgba_hsla, specular_rim_overlay};
 
 /// Unidirectional actions emitted by Inspector controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InspectorAction {
     SetPreset(PresetId),
     SetSeed(SeedColor),
+    ApplyCustomSeedHex(RgbaColor),
     SetMode(ThemeMode),
+    SetBackdrop(BackdropCapability),
     SetDensity(Density),
     SetReduceMotion(ReduceMotionMode),
     ToggleExportDrawer,
@@ -126,100 +45,306 @@ pub enum InspectorAction {
 /// Callback type for Inspector mutations.
 pub type InspectorHandler = Rc<dyn Fn(InspectorAction, &mut Window, &mut App)>;
 
-/// Renders the right-hand collapsible Design System Inspector pane.
-pub fn render_inspector(
-    state: &InspectorState,
-    preset: &DesignPreset,
-    mono_font: &SharedString,
-    width: Pixels,
-    effective_reduced_motion: bool,
-    on_action: InspectorHandler,
-) -> Div {
-    let colors = &preset.style.colors;
-    let is_hairline = matches!(preset.style.surface_policy, SurfacePolicy::Hairline);
-    let border_color = if is_hairline {
-        rgba_hsla(colors.outline_variant)
-    } else {
-        color_with_alpha(colors.outline_variant, 0.35)
-    };
+/// Read-only render properties for [`render_inspector`].
+pub struct InspectorRenderProps<'a> {
+    pub state: &'a InspectorState,
+    pub preset: &'a DesignPreset,
+    pub custom_seed_input: &'a Entity<InputState>,
+    pub effective_backdrop: BackdropCapability,
+    pub fallback_reason: BackdropFallbackReason,
+    pub mono_font: &'a SharedString,
+    pub serif_font: &'a SharedString,
+    pub width: Pixels,
+    pub effective_reduced_motion: bool,
+}
 
-    let body = v_flex()
-        .id("studio-inspector-scroll")
+/// Renders the right-hand collapsible Design System Inspector pane adapted to the active
+/// [`ShellLayoutKind`].
+pub fn render_inspector(props: InspectorRenderProps<'_>, on_action: InspectorHandler) -> Div {
+    let preset = props.preset;
+    let translucent = props.effective_backdrop.is_translucent();
+    let header = render_inspector_header(preset, props.serif_font, translucent, on_action.clone());
+    let body = render_inspector_body(&props, translucent, on_action.clone());
+    let footer = render_inspector_footer(preset, translucent, on_action);
+
+    wrap_inspector_shell(preset, props.width, translucent, header, body, footer)
+}
+
+fn render_inspector_body(
+    props: &InspectorRenderProps<'_>,
+    translucent: bool,
+    on_action: InspectorHandler,
+) -> NorelSmoothScroll {
+    let state = props.state;
+    let preset = props.preset;
+    let serif = props.serif_font;
+
+    // Plain non-rounded clip container inside `NorelSmoothScroll` so `FloatingIsland` and
+    // `HardwareChassis` never chain `.rounded().overflow_hidden()`.
+    NorelSmoothScroll::new("studio-inspector-scroll")
         .flex_1()
+        .w_full()
         .min_h(px(0.0))
         .min_w(px(0.0))
-        .px(px(14.0))
-        .py(px(14.0))
-        .gap(px(16.0))
-        .overflow_y_scroll()
-        .child(sections::render_preset_section(
-            state,
-            preset,
-            on_action.clone(),
-        ))
-        .child(sections::render_seed_section(
-            state,
-            preset,
-            mono_font,
-            on_action.clone(),
-        ))
-        .child(sections::render_mode_section(
-            state,
-            preset,
-            on_action.clone(),
-        ))
-        .child(sections::render_density_section(
-            state,
-            preset,
-            on_action.clone(),
-        ))
-        .child(sections::render_motion_section(
-            state,
-            preset,
-            effective_reduced_motion,
-            on_action.clone(),
-        ))
-        .child(sections::render_export_section(
-            state,
-            preset,
-            mono_font,
-            on_action.clone(),
-        ));
+        .child(
+            v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .px(px(12.0))
+                .py(px(14.0))
+                .gap(px(14.0))
+                .child(sections::render_preset_section(
+                    state,
+                    preset,
+                    serif,
+                    on_action.clone(),
+                ))
+                .child(seed_section::render_seed_section(
+                    state,
+                    preset,
+                    props.custom_seed_input,
+                    props.mono_font,
+                    serif,
+                    on_action.clone(),
+                ))
+                .child(sections::render_mode_section(
+                    state,
+                    preset,
+                    serif,
+                    on_action.clone(),
+                ))
+                .child(backdrop_section::render_backdrop_section(
+                    state,
+                    preset,
+                    props.effective_backdrop,
+                    props.fallback_reason,
+                    props.mono_font,
+                    serif,
+                    on_action.clone(),
+                ))
+                .child(sections::render_density_section(
+                    state,
+                    preset,
+                    serif,
+                    on_action.clone(),
+                ))
+                .child(sections::render_motion_section(
+                    state,
+                    preset,
+                    props.effective_reduced_motion,
+                    serif,
+                    on_action.clone(),
+                ))
+                .child(sections::render_export_section(
+                    state,
+                    preset,
+                    props.mono_font,
+                    serif,
+                    translucent,
+                    on_action,
+                )),
+        )
+}
 
-    v_flex()
+fn wrap_inspector_shell(
+    preset: &DesignPreset,
+    width: Pixels,
+    translucent: bool,
+    header: Div,
+    body: NorelSmoothScroll,
+    footer: Div,
+) -> Div {
+    let style = &preset.style;
+    let colors = &style.colors;
+    let border_alpha = if translucent {
+        style.backdrop_alpha.border_alpha
+    } else {
+        1.0
+    };
+    let base = v_flex()
         .w(width)
         .min_w(width)
         .max_w(width)
         .h_full()
-        .min_h(px(0.0))
-        .bg(rgba_hsla(colors.surfaces.surface_container_low))
-        .border_l_1()
-        .border_color(border_color)
-        .overflow_hidden()
-        .child(render_inspector_header(preset, on_action.clone()))
-        .child(body)
-        .child(render_inspector_footer(preset, on_action))
+        .min_h(px(0.0));
+
+    match style.shell_layout {
+        ShellLayoutKind::DockedGrid => base
+            .bg(rgba_hsla(
+                style.surface_bg_for_backdrop(SurfaceLevel::Low, translucent),
+            ))
+            .border_l_1()
+            .border_color(color_with_alpha(colors.outline_variant, border_alpha))
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .child(footer),
+        ShellLayoutKind::TonalBlocks => base
+            .bg(rgba_hsla(
+                style.surface_bg_for_backdrop(SurfaceLevel::Low, translucent),
+            ))
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .child(footer),
+        ShellLayoutKind::EditorialCanvas => base
+            .bg(rgba_hsla(
+                style.surface_bg_for_backdrop(SurfaceLevel::Canvas, translucent),
+            ))
+            .border_l_1()
+            .border_color(color_with_alpha(colors.outline_variant, 0.55))
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .child(footer),
+        ShellLayoutKind::FloatingIsland => wrap_floating_island_inspector(
+            base,
+            preset,
+            translucent,
+            border_alpha,
+            header,
+            body,
+            footer,
+        ),
+        ShellLayoutKind::HardwareChassis => {
+            wrap_hardware_chassis_inspector(base, preset, translucent, header, body, footer)
+        }
+        ShellLayoutKind::SwissGrid => base
+            .bg(rgba_hsla(
+                style.surface_bg_for_backdrop(SurfaceLevel::Canvas, translucent),
+            ))
+            .border_l_2()
+            .border_color(rgba_hsla(colors.outline))
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .child(footer),
+    }
 }
 
-fn render_inspector_header(preset: &DesignPreset, on_action: InspectorHandler) -> Div {
-    let colors = &preset.style.colors;
+fn wrap_floating_island_inspector(
+    base: Div,
+    preset: &DesignPreset,
+    translucent: bool,
+    border_alpha: f32,
+    header: Div,
+    body: NorelSmoothScroll,
+    footer: Div,
+) -> Div {
+    let style = &preset.style;
+    let island_bg = rgba_hsla(style.island_bg_for_backdrop(translucent));
+    let border = color_with_alpha(style.colors.outline_variant, border_alpha);
+    let rim = resolve_specular_rim(style);
+    let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    // Structural Inset Framing: outer 14px rounded glass island has NO `.overflow_hidden()`.
+    base.relative()
+        .rounded(px(14.0))
+        .bg(island_bg)
+        .border_1()
+        .border_color(border)
+        .shadow(shadows)
+        .child(header)
+        .child(body)
+        .child(footer)
+        .child(specular_rim_overlay(13.0, rim))
+}
+
+fn wrap_hardware_chassis_inspector(
+    base: Div,
+    preset: &DesignPreset,
+    translucent: bool,
+    header: Div,
+    body: NorelSmoothScroll,
+    footer: Div,
+) -> Div {
+    let style = &preset.style;
+    let rim = resolve_specular_rim(style);
+    let lip_alpha = if style.mode.is_dark() { 0.42 } else { 0.22 };
+    let bottom_lip = color_with_alpha(RgbaColor::from_hex(0x0A_0B_0E), lip_alpha);
+    let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    // Structural Inset Framing: outer 8px beveled chassis panel has NO `.overflow_hidden()`.
+    base.relative()
+        .rounded(px(8.0))
+        .bg(rgba_hsla(
+            style.surface_bg_for_backdrop(SurfaceLevel::Low, translucent),
+        ))
+        .border_1()
+        .border_color(rgba_hsla(style.colors.outline))
+        .shadow(shadows)
+        .child(header)
+        .child(body)
+        .child(footer)
+        .child(specular_rim_overlay(7.0, rim))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(7.0))
+                .border_b_2()
+                .border_color(bottom_lip),
+        )
+}
+
+fn render_inspector_header(
+    preset: &DesignPreset,
+    serif_font: &SharedString,
+    translucent: bool,
+    on_action: InspectorHandler,
+) -> Div {
+    let style = &preset.style;
+    let colors = &style.colors;
+    let is_editorial =
+        style.use_serif_headings || style.shell_layout == ShellLayoutKind::EditorialCanvas;
+    let is_swiss = style.shell_layout == ShellLayoutKind::SwissGrid;
+    let is_hardware = style.shell_layout == ShellLayoutKind::HardwareChassis;
+    let divider_alpha = match style.shell_layout {
+        ShellLayoutKind::TonalBlocks
+        | ShellLayoutKind::HardwareChassis
+        | ShellLayoutKind::SwissGrid => None,
+        ShellLayoutKind::DockedGrid => Some(0.85),
+        ShellLayoutKind::EditorialCanvas => Some(0.72),
+        ShellLayoutKind::FloatingIsland => Some(if translucent {
+            style.backdrop_alpha.border_alpha * 0.85
+        } else {
+            0.65
+        }),
+    };
+    let title_weight = match style.shell_layout {
+        ShellLayoutKind::HardwareChassis => FontWeight::BOLD,
+        ShellLayoutKind::SwissGrid => FontWeight::EXTRA_BOLD,
+        _ => FontWeight::SEMIBOLD,
+    };
+
     h_flex()
         .w_full()
         .h(px(38.0))
-        .px(px(14.0))
+        .px(px(12.0))
         .justify_between()
         .items_center()
-        .border_b_1()
-        .border_color(color_with_alpha(colors.outline_variant, 0.6))
+        .when_some(divider_alpha, |this, alpha| {
+            this.border_b_1()
+                .border_color(color_with_alpha(colors.outline_variant, alpha))
+        })
+        .when(is_hardware, |this| {
+            this.border_b_1().border_color(rgba_hsla(colors.outline))
+        })
+        .when(is_swiss, |this| {
+            this.border_b_2().border_color(rgba_hsla(colors.outline))
+        })
         .child(
             div()
-                .text_size(px(preset.style.typography.body_px))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(if is_editorial {
+                    15.0
+                } else {
+                    style.typography.body_px
+                }))
+                .font_weight(title_weight)
+                .when(is_editorial, |d| d.font_family(serif_font.clone()))
                 .text_color(rgba_hsla(colors.on_surface))
-                .child("Inspector"),
+                .child(if is_swiss { "INSPECTOR" } else { "Inspector" }),
         )
         .child(
-            Button::new("inspector-close-btn")
+            NorelButton::new("inspector-close-btn")
                 .ghost()
                 .xsmall()
                 .icon(IconName::WindowClose)
@@ -227,147 +352,50 @@ fn render_inspector_header(preset: &DesignPreset, on_action: InspectorHandler) -
         )
 }
 
-fn render_inspector_footer(preset: &DesignPreset, on_action: InspectorHandler) -> Div {
-    let colors = &preset.style.colors;
+fn render_inspector_footer(
+    preset: &DesignPreset,
+    translucent: bool,
+    on_action: InspectorHandler,
+) -> Div {
+    let style = &preset.style;
+    let colors = &style.colors;
+    let is_hardware = style.shell_layout == ShellLayoutKind::HardwareChassis;
+    let is_swiss = style.shell_layout == ShellLayoutKind::SwissGrid;
+    let divider_alpha = match style.shell_layout {
+        ShellLayoutKind::TonalBlocks
+        | ShellLayoutKind::HardwareChassis
+        | ShellLayoutKind::SwissGrid => None,
+        ShellLayoutKind::DockedGrid => Some(0.85),
+        ShellLayoutKind::EditorialCanvas => Some(0.65),
+        ShellLayoutKind::FloatingIsland => Some(if translucent {
+            style.backdrop_alpha.border_alpha * 0.85
+        } else {
+            0.65
+        }),
+    };
+
     div()
         .w_full()
-        .px(px(14.0))
+        .px(px(12.0))
         .py(px(10.0))
-        .border_t_1()
-        .border_color(color_with_alpha(colors.outline_variant, 0.6))
+        .when_some(divider_alpha, |this, alpha| {
+            this.border_t_1()
+                .border_color(color_with_alpha(colors.outline_variant, alpha))
+        })
+        .when(is_hardware, |this| {
+            this.border_t_1().border_color(rgba_hsla(colors.outline))
+        })
+        .when(is_swiss, |this| {
+            this.border_t_2().border_color(rgba_hsla(colors.outline))
+        })
         .child(
-            Button::new("inspector-reset-btn")
+            NorelButton::new("inspector-reset-btn")
                 .w_full()
                 .small()
                 .outline()
-                .rounded(button_radius(preset))
                 .label("Reset to Preset Defaults")
                 .on_click(move |_, window, cx| {
                     on_action(InspectorAction::ResetDefaults, window, cx)
                 }),
         )
-}
-
-pub(super) fn render_segmented_row(
-    id_prefix: &'static str,
-    items: &[(&'static str, bool, InspectorAction)],
-    preset: &DesignPreset,
-    on_action: InspectorHandler,
-) -> Div {
-    let colors = &preset.style.colors;
-    let outer_radius = px(preset.style.radius.md.min(12.0));
-    let inner_radius = px((preset.style.radius.md - 2.0).clamp(3.0, 10.0));
-
-    let mut row = h_flex()
-        .w_full()
-        .min_w(px(0.0))
-        .p(px(3.0))
-        .gap(px(2.0))
-        .rounded(outer_radius)
-        .bg(rgba_hsla(colors.surfaces.surface_container_high));
-
-    for (idx, &(label, active, action)) in items.iter().enumerate() {
-        let handler = on_action.clone();
-        let (bg, fg, weight) = if active {
-            if matches!(preset.id, PresetId::Tonal) {
-                (
-                    rgba_hsla(colors.secondary_container),
-                    rgba_hsla(colors.on_secondary_container),
-                    FontWeight::SEMIBOLD,
-                )
-            } else {
-                (
-                    rgba_hsla(colors.surfaces.surface),
-                    rgba_hsla(colors.on_surface),
-                    FontWeight::SEMIBOLD,
-                )
-            }
-        } else {
-            (
-                color_with_alpha(colors.surfaces.surface_container_high, 0.0),
-                rgba_hsla(colors.on_surface_muted),
-                FontWeight::NORMAL,
-            )
-        };
-
-        let mut btn = div()
-            .id((id_prefix, idx))
-            .flex_1()
-            .min_w(px(0.0))
-            .h(px(26.0))
-            .px(px(4.0))
-            .rounded(inner_radius)
-            .bg(bg)
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(move |_, window, cx| handler(action, window, cx))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .text_size(px(11.5))
-                    .font_weight(weight)
-                    .text_color(fg)
-                    .whitespace_nowrap()
-                    .child(label),
-            );
-
-        if active && matches!(preset.id, PresetId::Precision) {
-            btn = btn
-                .border_1()
-                .border_color(rgba_hsla(colors.outline_variant));
-        }
-
-        row = row.child(btn);
-    }
-
-    row
-}
-
-pub(super) fn section_title(text: &'static str, preset: &DesignPreset) -> Div {
-    div()
-        .text_size(px(preset.style.typography.caption_px))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgba_hsla(preset.style.colors.on_surface_muted))
-        .child(text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn export_cache_defers_serialization_while_closed_and_refreshes_on_open() {
-        let mut state = InspectorState::new(
-            true,
-            DesignConfig::for_preset(PresetId::Tonal),
-            PlatformCapabilities::default(),
-        );
-        assert!(!state.show_export_drawer);
-        assert!(!state.export_drawer_ever_opened);
-        assert!(state.cached_export_text.is_empty());
-        assert!(state.cached_seed_label.contains("Indigo"));
-
-        // Mutating config while drawer is closed keeps cached_export_text empty.
-        state.config.seed = SeedColor::Sage;
-        state.refresh_derived_cache();
-        assert!(state.cached_export_text.is_empty());
-        assert!(state.cached_seed_label.contains("Sage"));
-
-        // Opening drawer populates cached JSON; switching tab refreshes to Rust snippet.
-        state.toggle_export_drawer();
-        assert!(state.show_export_drawer);
-        assert!(state.export_drawer_ever_opened);
-        assert!(state.cached_export_text.contains("\"preset\": \"tonal\""));
-        assert!(state.cached_export_text.contains("\"seed\": \"sage\""));
-
-        state.set_export_tab(CodeExportTab::RustSnippet);
-        assert!(state.cached_export_text.contains("DesignConfig"));
-
-        // Mutating config while open updates cached_export_text immediately.
-        state.config.preset = PresetId::Precision;
-        state.refresh_derived_cache();
-        assert!(state.cached_export_text.contains("Precision"));
-    }
 }

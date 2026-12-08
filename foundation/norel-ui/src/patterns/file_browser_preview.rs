@@ -2,11 +2,10 @@
 //! for [`super::FileBrowserPattern`].
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName, Placement, Sizable as _};
 use gpui_kit::{
-    App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, ClipboardItem, Context, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::pane::ToastLevel;
 use norel_design::preset::DesignPreset;
@@ -15,6 +14,7 @@ use norel_design::spec::SurfaceLevel;
 use super::file_browser::FileBrowserPattern;
 use super::file_browser_data::{FileKind, FileNode};
 use crate::root::NorelRoot;
+use crate::smooth_scroll::NorelSmoothScroll;
 use crate::surface::NorelSurface;
 use crate::theme_bridge::{
     active_design_preset, color_with_alpha, density_control_size, norel_mono_font, rgba_to_hsla,
@@ -60,12 +60,10 @@ pub(super) fn render_preview_pane(
         .flex_col()
         .py(px(pad_y))
         .child(
-            div()
-                .id("fb-preview-scroll")
+            NorelSmoothScroll::new("fb-preview-scroll")
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .overflow_y_scrollbar()
                 .px(px(14.0))
                 .py(px(6.0))
                 .child(body),
@@ -220,7 +218,7 @@ fn render_node_preview(
                             "SOURCE PREVIEW"
                         }),
                 )
-                .child(render_snippet_block(node.snippet, preset, mono)),
+                .child(render_snippet_block(node.snippet.as_ref(), preset, mono)),
         )
 }
 
@@ -281,7 +279,7 @@ fn render_metadata_block(
         ("Path", node.full_path.clone(), true),
         ("Kind", SharedString::from(node.kind.label()), false),
         ("Size", node.size_label.clone(), true),
-        ("Modified", SharedString::from(node.modified_label), true),
+        ("Modified", node.modified_label.clone(), true),
         (
             if node.is_dir { "Entries" } else { "Lines" },
             SharedString::from(detail_metric.to_owned()),
@@ -328,7 +326,7 @@ fn render_metadata_block(
 }
 
 fn render_snippet_block(
-    snippet: &'static str,
+    snippet: &str,
     preset: &DesignPreset,
     mono: &SharedString,
 ) -> impl IntoElement + use<> {
@@ -360,7 +358,7 @@ fn render_snippet_block(
                         .font_family(mono.clone())
                         .text_size(px(preset.style.typography.mono_px))
                         .text_color(fg)
-                        .child(line),
+                        .child(line.to_string()),
                 ),
         );
     }

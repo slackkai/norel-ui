@@ -179,6 +179,8 @@ fn render_notebook_tree(
     for (nb_ix, (notebook, docs)) in groups.into_iter().enumerate() {
         let collapsed = model.is_notebook_collapsed(notebook);
         let toggle_entity = entity.clone();
+        let nb_label = notebook.to_string();
+        let nb_for_click = nb_label.clone();
         let chevron = if collapsed {
             IconName::ChevronRight
         } else {
@@ -191,7 +193,8 @@ fn render_notebook_tree(
                 .px(px(6.0))
                 .py(px(5.0))
                 .on_click(move |_, _, cx| {
-                    toggle_entity.update(cx, |this, cx| this.toggle_notebook(notebook, cx))
+                    let name = nb_for_click.clone();
+                    toggle_entity.update(cx, |this, cx| this.toggle_notebook(&name, cx))
                 })
                 .child(
                     div()
@@ -217,7 +220,7 @@ fn render_notebook_tree(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgba_to_hsla(colors.on_surface_muted))
                                 .truncate()
-                                .child(notebook),
+                                .child(nb_label),
                         ),
                 )
                 .into_any_element(),

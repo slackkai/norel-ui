@@ -4,11 +4,11 @@
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    Div, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    Corners, Div, FontWeight, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
-use norel_design::{DesignPreset, PresetId, ReduceMotionMode, SurfaceLevel};
-use norel_ui::{NorelExpand, NorelFeedbackLayer, NorelStableSlot, NorelSurface};
+use norel_design::{CardStyle, DesignPreset, ReduceMotionMode, SurfaceLevel};
+use norel_ui::{NorelButton, NorelExpand, NorelFeedbackLayer, NorelStableSlot, NorelSurface};
 
 use crate::pages::{DemoAction, DemoActionHandler, StudioDemoState};
 use crate::theme_ext::{color_with_alpha, control_size, render_section_label, rgba_hsla};
@@ -24,13 +24,33 @@ pub(super) fn render_expand_accordion_card(
     let open = state.expand_lab_open;
     let radius = px(preset.style.radius.md);
 
+    let body_radius = if preset.style.card_style == CardStyle::HardOffsetCard {
+        px(0.0)
+    } else {
+        radius
+    };
+
     let expanded_body = NorelSurface::new(SurfaceLevel::Low)
         .w_full()
         .mt(px(8.0))
         .p(px(12.0))
-        .rounded(radius)
-        .border_1()
-        .border_color(color_with_alpha(colors.outline_variant, 0.5))
+        .rounded(body_radius)
+        .when(preset.style.card_style == CardStyle::HardOffsetCard, |s| {
+            s.border_2().border_color(rgba_hsla(colors.outline))
+        })
+        .when(preset.style.card_style == CardStyle::BeveledChassis, |s| {
+            s.border_1().border_color(rgba_hsla(colors.outline))
+        })
+        .when(
+            matches!(
+                preset.style.card_style,
+                CardStyle::HairlineBox | CardStyle::EditorialRule | CardStyle::SpecularGlass
+            ),
+            |s| {
+                s.border_1()
+                    .border_color(color_with_alpha(colors.outline_variant, 0.5))
+            },
+        )
         .child(
             v_flex()
                 .gap(px(6.0))
@@ -49,7 +69,9 @@ pub(super) fn render_expand_accordion_card(
                     div()
                         .text_size(px(preset.style.typography.caption_px))
                         .text_color(rgba_hsla(colors.on_surface_muted))
-                        .child("Click rapidly mid-flight to reverse height & opacity with zero overshoot."),
+                        .child(
+                            "Click rapidly mid-flight to reverse height & opacity with zero overshoot.",
+                        ),
                 ),
         );
 
@@ -79,34 +101,70 @@ fn render_expand_header(
     mono_font: &SharedString,
     on_action: DemoActionHandler,
 ) -> NorelFeedbackLayer {
-    let colors = &preset.style.colors;
-    let radius = px(preset.style.radius.md);
+    let style = &preset.style;
+    let colors = &style.colors;
+    let header_radius = match style.card_style {
+        CardStyle::HardOffsetCard => px(0.0),
+        CardStyle::EditorialRule => px(2.0),
+        CardStyle::HairlineBox
+        | CardStyle::BorderlessTonal
+        | CardStyle::SpecularGlass
+        | CardStyle::BeveledChassis => px(style.radius.md),
+    };
     let chevron = if open {
         IconName::ChevronDown
     } else {
         IconName::ChevronRight
     };
 
+    let row = match style.card_style {
+        CardStyle::HairlineBox => h_flex()
+            .bg(rgba_hsla(colors.surfaces.surface_container_low))
+            .border_1()
+            .border_color(rgba_hsla(colors.outline_variant)),
+        CardStyle::BorderlessTonal => {
+            h_flex().bg(rgba_hsla(colors.surfaces.surface_container_high))
+        }
+        CardStyle::EditorialRule => h_flex()
+            .border_b_1()
+            .border_color(color_with_alpha(colors.outline_variant, 0.72)),
+        CardStyle::SpecularGlass => h_flex()
+            .bg(color_with_alpha(
+                colors.surfaces.surface_container_low,
+                0.55,
+            ))
+            .border_1()
+            .border_color(color_with_alpha(
+                colors.outline_variant,
+                style.backdrop_alpha.border_alpha,
+            )),
+        CardStyle::BeveledChassis => h_flex()
+            .bg(rgba_hsla(colors.surfaces.surface_container_low))
+            .border_1()
+            .border_color(rgba_hsla(colors.outline)),
+        CardStyle::HardOffsetCard => h_flex()
+            .bg(rgba_hsla(colors.surfaces.surface_container_low))
+            .border_2()
+            .border_color(rgba_hsla(colors.outline)),
+    };
+
     NorelFeedbackLayer::new("motion-expand-toggle")
         .w_full()
-        .corner_radius(radius)
+        .rounded(header_radius)
+        .corner_radius(header_radius)
         .on_click(move |_, window, cx| on_action(DemoAction::ToggleExpandLab, window, cx))
         .child(
-            h_flex()
-                .w_full()
+            row.w_full()
+                .rounded(header_radius)
                 .px(px(10.0))
                 .py(px(8.0))
-                .rounded(radius)
-                .bg(rgba_hsla(colors.surfaces.surface_container_low))
-                .border_1()
-                .border_color(color_with_alpha(colors.outline_variant, 0.65))
                 .justify_between()
                 .items_center()
                 .gap(px(10.0))
                 .child(
                     div()
                         .min_w(px(0.0))
-                        .text_size(px(preset.style.typography.body_px))
+                        .text_size(px(style.typography.body_px))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgba_hsla(colors.on_surface))
                         .truncate()
@@ -122,7 +180,7 @@ fn render_expand_header(
                                 ["Expanded", "Collapsed"],
                             )
                             .end()
-                            .text_size(px(preset.style.typography.caption_px))
+                            .text_size(px(style.typography.caption_px))
                             .font_family(mono_font.clone())
                             .text_color(rgba_hsla(colors.on_surface_muted)),
                         )
@@ -204,16 +262,8 @@ pub(super) fn render_retarget_and_motion_strip(
 }
 
 fn render_reduce_mode_selector(preset: &DesignPreset, on_action: DemoActionHandler) -> Div {
-    let colors = &preset.style.colors;
     let active_mode = preset.interaction.reduce_motion;
-    let outer_r = px(preset.style.radius.md.min(12.0));
-    let inner_r = px((preset.style.radius.md - 2.0).clamp(3.0, 10.0));
-
-    let mut mode_row = h_flex()
-        .p(px(3.0))
-        .gap(px(2.0))
-        .rounded(outer_r)
-        .bg(rgba_hsla(colors.surfaces.surface_container_high));
+    let mut mode_row = h_flex().gap(px(4.0)).items_center();
 
     for (idx, mode) in [
         ReduceMotionMode::System,
@@ -225,62 +275,92 @@ fn render_reduce_mode_selector(preset: &DesignPreset, on_action: DemoActionHandl
     {
         let selected = active_mode == mode;
         let handler = on_action.clone();
-        let (bg, fg) = if selected {
-            if matches!(preset.id, PresetId::Tonal) {
-                (
-                    rgba_hsla(colors.secondary_container),
-                    rgba_hsla(colors.on_secondary_container),
-                )
-            } else {
-                (
-                    rgba_hsla(colors.surfaces.surface),
-                    rgba_hsla(colors.on_surface),
-                )
-            }
-        } else {
-            (
-                color_with_alpha(colors.surfaces.surface_container_high, 0.0),
-                rgba_hsla(colors.on_surface_muted),
-            )
-        };
-        let mode_label = div()
-            .font_weight(if selected {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            })
-            .whitespace_nowrap()
-            .child(mode.label());
         mode_row = mode_row.child(
-            div()
-                .id(("motion-reduce-mode", idx))
-                .h(px(24.0))
-                .px(px(10.0))
-                .rounded(inner_r)
-                .bg(bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
+            NorelButton::new(("motion-reduce-mode", idx))
+                .ghost()
+                .xsmall()
+                .selected(selected)
+                .label(mode.label())
                 .on_click(move |_, window, cx| {
                     handler(DemoAction::SetReduceMotionMode(mode), window, cx)
-                })
-                .child(
-                    NorelStableSlot::new(
-                        mode_label,
-                        [
-                            ReduceMotionMode::System.label(),
-                            ReduceMotionMode::Reduce.label(),
-                            ReduceMotionMode::Allow.label(),
-                        ],
-                    )
-                    .center()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(fg),
-                ),
+                }),
         );
     }
 
     mode_row
+}
+
+/// Renders the asymmetric corner ripple test pad inside the 6-Signature Interaction Lab.
+pub(super) fn render_asymmetric_ripple_tile(
+    clicks: usize,
+    preset: &DesignPreset,
+    mono_font: &SharedString,
+    on_action: DemoActionHandler,
+) -> NorelFeedbackLayer {
+    let colors = &preset.style.colors;
+    let corners = Corners {
+        top_left: px(16.0),
+        top_right: px(16.0),
+        bottom_left: px(2.0),
+        bottom_right: px(2.0),
+    };
+
+    NorelFeedbackLayer::new("motion-ripple-asymmetric")
+        .min_w(px(230.0))
+        .flex_1()
+        .corner_radii(corners)
+        .signature(norel_design::InteractionSignature::ElasticRipple)
+        .on_click(move |_, window, cx| on_action(DemoAction::RippleAsymmetricClicked, window, cx))
+        .child(
+            NorelSurface::new(SurfaceLevel::Low)
+                .w_full()
+                .h_full()
+                .flex_1()
+                .px(px(12.0))
+                .py(px(10.0))
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
+                .border_1()
+                .border_color(color_with_alpha(colors.outline_variant, 0.7))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(3.0))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .min_w(px(0.0))
+                                        .text_size(px(preset.style.typography.body_px))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgba_hsla(colors.on_surface))
+                                        .truncate()
+                                        .child("Asymmetric Corner Ripple"),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_size(px(preset.style.typography.mono_px - 1.0))
+                                        .font_family(mono_font.clone())
+                                        .text_color(rgba_hsla(colors.primary))
+                                        .child(format!("Clicks: {clicks}")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(preset.style.typography.caption_px))
+                                .text_color(rgba_hsla(colors.on_surface_muted))
+                                .child("Radii [16, 16, 2, 2] · click any corner to inspect asymmetric ripple clipping"),
+                        ),
+                ),
+        )
 }

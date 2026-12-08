@@ -1,17 +1,30 @@
 //! Modular 3-tier Studio pages (`Foundations`, `Components`, `Patterns`) and shared demo state.
 
 pub mod components;
+mod demo_state;
 pub mod foundations;
+pub mod mixer_state;
 pub mod patterns;
 
 use std::rc::Rc;
 
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::Placement;
+use gpui_kit::component::combobox::ComboboxState;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::notification::NotificationType;
+use gpui_kit::component::select::{SearchableVec, SelectState};
 use gpui_kit::component::slider::SliderState;
-use gpui_kit::{App, AppContext as _, Entity, SharedString, UniformListScrollHandle, Window};
-use norel_design::ReduceMotionMode;
+use gpui_kit::component::table::TableState;
+use gpui_kit::component::tree::TreeState;
+use gpui_kit::{App, AppContext as _, Entity, SharedString, Window};
+use norel_design::{
+    BackdropCapability, ButtonStyle, CardStyle, InteractionSignature, PresetId, ReduceMotionMode,
+    SwitchStyle, ThemeMode,
+};
+
+pub use demo_state::StudioDemoState;
+pub use mixer_state::CustomMixerState;
 
 /// Lazily initialized GPUI entities used only on the `Components / Controls & Inputs` page.
 #[derive(Clone)]
@@ -22,7 +35,7 @@ pub struct ControlsEntities {
 }
 
 impl ControlsEntities {
-    fn new(window: &mut Window, cx: &mut App) -> Self {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         let slider_state = cx.new(|_| {
             SliderState::new()
                 .min(0.0)
@@ -52,77 +65,45 @@ impl ControlsEntities {
     }
 }
 
-/// Live interactive state backing the Foundations and Components Studio pages.
-pub struct StudioDemoState {
-    pub spring_impulse: bool,
-    pub ripple_preset_clicks: usize,
-    pub ripple_override_clicks: usize,
-    pub ripple_asymmetric_clicks: usize,
-    pub norel_switch_default: bool,
-    pub norel_switch_override: bool,
-    pub expand_lab_open: bool,
-    pub motion_tab: usize,
-    pub switch_primary: bool,
-    pub switch_notifications: bool,
-    pub controls_norel_switch: bool,
-    pub controls_feedback_clicks: usize,
-    pub checkbox_strict: bool,
-    pub checkbox_telemetry: bool,
-    pub checkbox_mixed: bool,
-    pub controls: Option<ControlsEntities>,
-    pub last_control_event: SharedString,
-    pub tab_segmented: usize,
-    pub tab_pill: usize,
-    pub tab_underline: usize,
-    pub overlay_counter: usize,
-    pub last_overlay_status: SharedString,
-    pub overlay_scroll: UniformListScrollHandle,
+/// Lazily initialized GPUI entities used only on the `Components / Lists & Data Views` page.
+#[derive(Clone)]
+pub struct ListsEntities {
+    pub category_select: Entity<SelectState<SearchableVec<SharedString>>>,
+    pub filter_input: Entity<InputState>,
+    pub tag_combobox: Entity<ComboboxState<SearchableVec<SharedString>>>,
+    pub data_table: Entity<TableState<components::lists_superset::StudioDataTableDelegate>>,
+    pub arch_tree: Entity<TreeState>,
 }
 
-impl StudioDemoState {
-    /// Creates lightweight state with zero eager GPUI entity allocations.
-    #[must_use]
-    pub fn new() -> Self {
+impl ListsEntities {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
+        let categories: Vec<SharedString> = components::lists_data::LISTS_CATEGORIES
+            .iter()
+            .copied()
+            .map(SharedString::from)
+            .collect();
+        let category_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(categories),
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        let filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filter by component, status, or detail...")
+        });
+        let tag_combobox = components::lists_superset::build_studio_tag_combobox(window, cx);
+        let data_table = components::lists_superset::build_studio_data_table(window, cx);
+        let arch_tree = components::lists_superset::build_studio_arch_tree(cx);
         Self {
-            spring_impulse: false,
-            ripple_preset_clicks: 0,
-            ripple_override_clicks: 0,
-            ripple_asymmetric_clicks: 0,
-            norel_switch_default: true,
-            norel_switch_override: true,
-            expand_lab_open: true,
-            motion_tab: 0,
-            switch_primary: true,
-            switch_notifications: false,
-            controls_norel_switch: true,
-            controls_feedback_clicks: 0,
-            checkbox_strict: true,
-            checkbox_telemetry: false,
-            checkbox_mixed: false,
-            controls: None,
-            last_control_event: "Ready — interact with any control above".into(),
-            tab_segmented: 0,
-            tab_pill: 1,
-            tab_underline: 0,
-            overlay_counter: 0,
-            last_overlay_status: "No overlay triggered yet".into(),
-            overlay_scroll: UniformListScrollHandle::default(),
+            category_select,
+            filter_input,
+            tag_combobox,
+            data_table,
+            arch_tree,
         }
-    }
-
-    /// Lazily initializes `Controls & Inputs` entities on first visit and returns
-    /// `(entities, newly_created)`.
-    pub fn ensure_controls(
-        &mut self,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (ControlsEntities, bool) {
-        if let Some(existing) = &self.controls {
-            return (existing.clone(), false);
-        }
-        let created = ControlsEntities::new(window, cx);
-        self.controls = Some(created.clone());
-        (created, true)
     }
 }
 
@@ -131,10 +112,15 @@ impl StudioDemoState {
 pub enum DemoAction {
     ToggleSpringImpulse,
     RipplePresetClicked,
+    #[allow(dead_code)]
     RippleOverrideClicked,
     RippleAsymmetricClicked,
+    SignaturePadClicked(InteractionSignature),
+    #[allow(dead_code)]
     SetNorelSwitchDefault(bool),
+    #[allow(dead_code)]
     SetNorelSwitchOverride(bool),
+    SetSwitchLabStyle(SwitchStyle, bool),
     ToggleExpandLab,
     SetMotionTab(usize),
     SetReduceMotionMode(ReduceMotionMode),
@@ -153,6 +139,43 @@ pub enum DemoAction {
     OpenStudioDialog,
     OpenStudioSheet(Placement),
     PushNotification(NotificationType),
+    // Foundations / Styles & Materials
+    SelectPresetFromMaterials(PresetId),
+    SelectBackdropFromMaterials(BackdropCapability),
+    // Components / Lists & Data Views
+    SetListsProgress(f32),
+    ToggleListsSkeleton(bool),
+    ToggleListsEmptyDemo(bool),
+    CycleListsSort(usize),
+    ListsRowAction(SharedString),
+    // Components / Layout Primitives
+    ToggleLayoutStackNarrow(bool),
+    ToggleLayoutAccordion(usize),
+    CycleLayoutNestedScope,
+    // Slice 2 General-Purpose Core Kit actions (§5.1)
+    SetControlsSegment(SharedString),
+    SetControlsRadio(SharedString),
+    SetControlsStepper(f64),
+    ToggleControlsFieldError(bool),
+    SetNavNorelTab(usize, SharedString),
+    SetNavBreadcrumbDepth(usize),
+    ToggleListsChipSelected(usize),
+    RemoveListsChipTag(SharedString),
+    ResetListsChipTags,
+    ToggleListsProgressIndeterminate(bool),
+    SelectListsDemoRow(usize),
+    SetOverlaysCalloutDismissed(bool),
+    // Slice 3 Custom Theme Mixer & Nested NorelScope actions (§5.1 item 3)
+    SetMixerBasePreset(PresetId),
+    SetMixerCardStyle(CardStyle),
+    SetMixerButtonStyle(ButtonStyle),
+    SetMixerSignature(InteractionSignature),
+    ToggleMixerSerif(bool),
+    SetMixerMode(ThemeMode),
+    ApplyCustomMixerTheme,
+    ResetCustomMixerTheme,
+    ToggleNestedTactileSwitch(bool),
+    ToggleNestedPaperSwitch(bool),
 }
 
 /// Shared callback signature for Studio page actions.

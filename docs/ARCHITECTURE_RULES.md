@@ -75,4 +75,17 @@ foundation/norel-design (零 UI 纯 Rust 核心：StyleSpec / MotionSpec / Feedb
 
 ## 5. 引擎与后端局限隔离原则
 
-> **核心铁律**：具体图形引擎或上游 crate 版本引入的实现局限、缓存特性与平台怪癖，**必须被严格隔离在 `foundation/norel-ui`（或平台构建脚本）的适配层边界之内**，并统一登记到 [docs/BACKEND_QUIRKS.md](BACKEND_QUIRKS.md)（写明精确 crate/版本、源码行号、隔离位置与移除条件），**严禁上升为永久设计系统规范或泄漏进 `norel-design` 与应用层业务逻辑**。
+> **核心铁律**：具体图形引擎或上游 crate 版本引入的实现局限、缓存特性与平台怪癖，**必须被严格隔离在 `foundation/norel-ui/src/backend.rs` 内部可替换能力适配器与 [docs/BACKEND_QUIRKS.md](BACKEND_QUIRKS.md) 台账边界之内**（写明精确 crate/版本、源码行号、隔离位置与移除条件），**严禁上升为永久 UI 库 API 禁令、严禁泄漏进 `norel-design`，严禁作为文案硬编码在库组件或 Patterns 之中**。
+
+1. **单一可替换适配点（`backend.rs` + `BACKEND_QUIRKS.md`）**：
+   - 特定后端版本的渲染/窗口差异（如 `gpui-fast 0.1.20` 的 `FastRoundedClip` / `path_cache` 特性、`gpui-pre 0.3.15` 的 DWM Backdrop 复位）统一收口在 `foundation/norel-ui/src/backend.rs`（`BackendCaps` 语义化能力结构体与内部适配辅助函数）并登记在 [docs/BACKEND_QUIRKS.md](BACKEND_QUIRKS.md)；
+   - 各控件与窗口模块（`feedback_layers.rs`、`backdrop.rs` 等）仅查询语义化能力，禁止在控件源码中散落 `#[cfg(feature = "backend-gpui-*")]`。
+2. **禁止将后端局限转化为永久 UI API 禁令**：
+   - 不因上游个别组件存在缓存或动画缺陷就永久删减通用 UI 能力（如环形进度指示器、虚线分隔线、多形态 Tabs、分段选择器等）；
+   - `norel-ui` 对外提供完整、与引擎无关的通用组件词汇表，内部选用对当前后端安全高效的绘制原语（如零缓存 GPU SDF Quad 与轻量布局节点），未来引擎升级后可平滑替换底层实现而零破坏公开 API。
+3. **零 `PresetId` 控件分支（100% Token 驱动）**：
+   - `foundation/norel-ui` 中所有组件、原语与 Patterns 严禁按 `PresetId::*` 做硬编码分支；
+   - 一切几何、边框、阴影、材质与物理反馈均由 `StyleSpec`、`FeedbackSpec`、`MotionSpec`、`InteractionPolicy` 与 `NorelScope` 语义 Token 驱动，保证第三方自定义主题无需修改库源码即可完整工作。
+4. **库层数据与文案中立**：
+   - `foundation/norel-ui` 的组件与 Patterns 默认示例数据严禁混入具体引擎或内部规避术语文案（如 `"FastRoundedClip"`、`"TabBar::underline()"`、`"gpui-render"` 等）；
+   - 所有 Pattern 必须提供调用方驱动的数据模型构造器与事件回调（`with_model` / `with_entries` + `on_select` / `on_change` / `on_apply` / `on_send`），`::new` 仅作为向后兼容的领域中立演示入口。

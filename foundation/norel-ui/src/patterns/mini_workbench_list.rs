@@ -9,11 +9,14 @@ use gpui_kit::{
     uniform_list,
 };
 use norel_design::preset::DesignPreset;
+use norel_design::spec::SurfaceLevel;
 
 use super::mini_workbench::MiniWorkbench;
 use super::mini_workbench_data::DiagnosticEntry;
 use super::mini_workbench_inspector::severity_colors;
-use crate::theme_bridge::{color_with_alpha, norel_mono_font, rgba_to_hsla};
+use crate::theme_bridge::{
+    active_backdrop_status, active_surface_bg, color_with_alpha, norel_mono_font, rgba_to_hsla,
+};
 
 pub(super) fn render_list_pane(
     wb: &MiniWorkbench,
@@ -53,9 +56,16 @@ pub(super) fn render_list_pane(
     .size_full()
     .track_scroll(wb.list_scroll_handle());
 
-    let border = rgba_to_hsla(colors.outline_variant);
+    let (effective_backdrop, _) = active_backdrop_status(cx);
+    let is_translucent = effective_backdrop.is_translucent();
+    let border_alpha = if is_translucent {
+        preset.style.backdrop_alpha.border_alpha
+    } else {
+        1.0
+    };
+    let border = color_with_alpha(colors.outline_variant, border_alpha);
     let muted = rgba_to_hsla(colors.on_surface_muted);
-    let header_bg = rgba_to_hsla(colors.surfaces.surface_container_low);
+    let header_bg = rgba_to_hsla(active_surface_bg(SurfaceLevel::Low, cx));
 
     div()
         .relative()
@@ -64,7 +74,9 @@ pub(super) fn render_list_pane(
         .min_h(px(0.0))
         .flex()
         .flex_col()
-        .bg(rgba_to_hsla(colors.surfaces.surface))
+        .when(!is_translucent, |this| {
+            this.bg(rgba_to_hsla(colors.surfaces.surface))
+        })
         .on_scroll(cx.listener(|this, _, _, cx| {
             this.record_background_scroll(cx);
         }))
@@ -152,13 +164,8 @@ fn render_virtual_row(
     cx: &mut Context<MiniWorkbench>,
 ) -> AnyElement {
     let colors = &preset.style.colors;
-    let base_bg = if selected {
-        rgba_to_hsla(colors.secondary_container)
-    } else if visible_ix.is_multiple_of(2) {
-        rgba_to_hsla(colors.surfaces.surface)
-    } else {
-        rgba_to_hsla(colors.surfaces.surface_container_lowest)
-    };
+    let is_translucent = active_backdrop_status(cx).0.is_translucent();
+    let base_bg = virtual_row_base_bg(visible_ix, selected, is_translucent, preset);
     let hover_bg = color_with_alpha(colors.on_surface, preset.feedback.hover_opacity);
     let fg = if selected {
         rgba_to_hsla(colors.on_secondary_container)
@@ -179,69 +186,106 @@ fn render_virtual_row(
         .flex()
         .items_center()
         .gap(px(8.0))
-        .bg(base_bg)
+        .when_some(base_bg, |this, bg| this.bg(bg))
         .border_b_1()
         .border_color(border)
         .cursor_pointer()
         .when(!selected, |this| this.hover(move |s| s.bg(hover_bg)))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.select_entry(entry_ix, cx);
+            cx.listener(move |this, _, window, cx| {
+                this.select_entry(entry_ix, window, cx);
             }),
         )
-        .child(
-            div()
-                .w(px(56.0))
-                .flex_shrink_0()
-                .font_family(mono_font.clone())
-                .text_size(px(11.0))
-                .text_color(muted)
-                .whitespace_nowrap()
-                .child(format!("#{:05}", entry.seq)),
-        )
+        .child(render_mono_cell(
+            56.0,
+            mono_font.clone(),
+            muted,
+            format!("#{:05}", entry.seq),
+            MonoCellStyle::Plain,
+        ))
         .child(render_severity_pill(
             entry.severity.tag(),
             sev_bg,
             sev_fg,
             preset.style.radius.sm,
         ))
-        .child(
-            div()
-                .w(px(88.0))
-                .flex_shrink_0()
-                .font_family(mono_font.clone())
-                .text_size(px(11.0))
-                .text_color(muted)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(entry.module()),
-        )
-        .child(
-            // Static bilingual message + hardware clip (no per-row `.text_ellipsis()`): avoids
-            // 20-26 DirectWrite CJK+Latin truncation re-shaping calls on every 1px resize frame
-            // while column 1 (`SEQ`) already displays the unique `#00001` identifier.
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(px(12.0))
-                .text_color(fg)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(entry.message()),
-        )
-        .child(
-            div()
-                .w(px(52.0))
-                .flex_shrink_0()
-                .font_family(mono_font.clone())
-                .text_size(px(11.0))
-                .text_color(muted)
-                .text_right()
-                .whitespace_nowrap()
-                .child(format!("{}ms", entry.latency_ms)),
-        )
+        .child(render_mono_cell(
+            88.0,
+            mono_font.clone(),
+            muted,
+            entry.module(),
+            MonoCellStyle::Clipped,
+        ))
+        .child(render_message_cell(entry.message(), fg))
+        .child(render_mono_cell(
+            52.0,
+            mono_font.clone(),
+            muted,
+            format!("{}ms", entry.latency_ms),
+            MonoCellStyle::RightAligned,
+        ))
         .into_any_element()
+}
+
+fn virtual_row_base_bg(
+    visible_ix: usize,
+    selected: bool,
+    is_translucent: bool,
+    preset: &DesignPreset,
+) -> Option<gpui_kit::Hsla> {
+    let colors = &preset.style.colors;
+    if selected {
+        Some(rgba_to_hsla(colors.secondary_container))
+    } else if is_translucent {
+        (!visible_ix.is_multiple_of(2)).then(|| color_with_alpha(colors.on_surface, 0.03))
+    } else if visible_ix.is_multiple_of(2) {
+        Some(rgba_to_hsla(colors.surfaces.surface))
+    } else {
+        Some(rgba_to_hsla(colors.surfaces.surface_container_lowest))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MonoCellStyle {
+    Plain,
+    Clipped,
+    RightAligned,
+}
+
+fn render_mono_cell(
+    width: f32,
+    mono_font: SharedString,
+    color: gpui_kit::Hsla,
+    text: impl IntoElement,
+    style: MonoCellStyle,
+) -> impl IntoElement {
+    let cell = div()
+        .w(px(width))
+        .flex_shrink_0()
+        .font_family(mono_font)
+        .text_size(px(11.0))
+        .text_color(color);
+    let cell = match style {
+        MonoCellStyle::Plain => cell,
+        MonoCellStyle::Clipped => cell.overflow_hidden(),
+        MonoCellStyle::RightAligned => cell.text_right(),
+    };
+    cell.whitespace_nowrap().child(text)
+}
+
+fn render_message_cell(message: &'static str, fg: gpui_kit::Hsla) -> impl IntoElement {
+    // Static bilingual message + hardware clip (no per-row `.text_ellipsis()`): avoids
+    // 20-26 DirectWrite CJK+Latin truncation re-shaping calls on every 1px resize frame
+    // while column 1 (`SEQ`) already displays the unique `#00001` identifier.
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .text_size(px(12.0))
+        .text_color(fg)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(message)
 }
 
 fn render_severity_pill(

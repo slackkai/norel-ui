@@ -217,7 +217,7 @@ fn render_thread_row(
         .py(px(8.0))
         .bg(bg)
         .on_click(move |_, window, cx| {
-            entity.update(cx, |this, cx| this.select_thread(tid, cx));
+            entity.update(cx, |this, cx| this.select_thread(tid, window, cx));
             if close_sheet {
                 NorelRoot::close_sheet(window, cx);
             }

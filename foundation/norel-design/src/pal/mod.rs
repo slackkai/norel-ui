@@ -1,10 +1,14 @@
 //! Zero-UI Platform Abstraction Layer (PAL) primitives and platform capability
 //! degradation rules for Windows, macOS, Linux, and Android.
 
+mod backdrop;
 pub mod fonts;
 
+pub use backdrop::{BackdropCapability, BackdropFallbackReason, WINDOWS_MICA_MIN_BUILD};
 pub use fonts::FontStack;
 use serde::{Deserialize, Serialize};
+
+use crate::spec::ThemeMode;
 
 /// Target operating system family supported by the Norel design system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -169,44 +173,9 @@ impl PrimaryModifier {
     }
 }
 
-/// System window backdrop material capability with explicit opaque fallback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum BackdropCapability {
-    /// Solid opaque surface (always safe on every OS and high-contrast mode).
-    #[default]
-    Opaque,
-    /// Windows 11 Build >= 22621 Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`).
-    Mica,
-    /// Windows 11 Build >= 22621 MicaAlt / Tabbed backdrop.
-    MicaAlt,
-    /// Desktop translucent blur / Acrylic material.
-    Acrylic,
-    /// macOS `NSVisualEffectView` Vibrancy material.
-    Vibrancy,
+const fn default_true() -> bool {
+    true
 }
-
-impl BackdropCapability {
-    /// Returns `true` for any translucent / compositor-driven backdrop material.
-    #[must_use]
-    pub const fn is_translucent(self) -> bool {
-        !matches!(self, Self::Opaque)
-    }
-
-    /// Short human-readable label for inspector/debug displays.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Opaque => "Opaque",
-            Self::Mica => "Mica",
-            Self::MicaAlt => "MicaAlt",
-            Self::Acrylic => "Acrylic",
-            Self::Vibrancy => "Vibrancy",
-        }
-    }
-}
-
-/// Minimum Windows 11 build number supporting `DWMWA_SYSTEMBACKDROP_TYPE` Mica/MicaAlt.
-pub const WINDOWS_MICA_MIN_BUILD: u32 = 22_621;
 
 /// Runtime-probed or baseline platform visual/accessibility capabilities.
 ///
@@ -230,6 +199,12 @@ pub struct PlatformCapabilities {
     pub high_contrast: bool,
     /// Whether OS reduced-motion preference is active.
     pub system_reduce_motion: bool,
+    /// Whether OS compositor transparency effects are enabled (default `true` for legacy JSON).
+    #[serde(default = "default_true")]
+    pub transparency_enabled: bool,
+    /// Optional detected Windows OS build number (e.g. `Some(26300)`), `None` on non-Windows/baseline.
+    #[serde(default)]
+    pub os_build_number: Option<u32>,
 }
 
 impl PlatformCapabilities {
@@ -246,6 +221,8 @@ impl PlatformCapabilities {
                 supports_vibrancy: true,
                 high_contrast: false,
                 system_reduce_motion: false,
+                transparency_enabled: true,
+                os_build_number: None,
             },
             PlatformKind::Windows | PlatformKind::Linux | PlatformKind::Android => Self {
                 platform,
@@ -256,6 +233,8 @@ impl PlatformCapabilities {
                 supports_vibrancy: false,
                 high_contrast: false,
                 system_reduce_motion: false,
+                transparency_enabled: true,
+                os_build_number: None,
             },
         }
     }
@@ -266,13 +245,16 @@ impl PlatformCapabilities {
         Self::for_platform(PlatformKind::current())
     }
 
-    /// Constructs Windows capabilities from an explicit OS build number.
-    ///
-    /// Matches `gpui-fast-windows 0.1.20`: Mica / MicaAlt require Windows 11
-    /// Build `>= 22621`; older builds and high-contrast mode degrade to `Opaque`.
+    /// Full Windows runtime constructor: Mica/MicaAlt/Acrylic require
+    /// `build_number >= WINDOWS_MICA_MIN_BUILD && !high_contrast && transparency_enabled`.
     #[must_use]
-    pub const fn windows_build(build_number: u32, high_contrast: bool) -> Self {
-        let mica_capable = build_number >= WINDOWS_MICA_MIN_BUILD && !high_contrast;
+    pub const fn windows_runtime(
+        build_number: u32,
+        high_contrast: bool,
+        transparency_enabled: bool,
+    ) -> Self {
+        let mica_capable =
+            build_number >= WINDOWS_MICA_MIN_BUILD && !high_contrast && transparency_enabled;
         Self {
             platform: PlatformKind::Windows,
             preferred_backdrop: if mica_capable {
@@ -286,14 +268,24 @@ impl PlatformCapabilities {
             supports_vibrancy: false,
             high_contrast,
             system_reduce_motion: false,
+            transparency_enabled,
+            os_build_number: Some(build_number),
         }
+    }
+
+    /// Constructs Windows capabilities from an explicit OS build number.
+    ///
+    /// Delegates to [`Self::windows_runtime`] with `transparency_enabled = true`.
+    #[must_use]
+    pub const fn windows_build(build_number: u32, high_contrast: bool) -> Self {
+        Self::windows_runtime(build_number, high_contrast, true)
     }
 
     /// Resolves a requested [`BackdropCapability`] against host capabilities,
     /// explicitly degrading to [`BackdropCapability::Opaque`] when unsupported.
     #[must_use]
     pub const fn resolve_backdrop(self, requested: BackdropCapability) -> BackdropCapability {
-        if self.high_contrast {
+        if self.high_contrast || !self.transparency_enabled {
             return BackdropCapability::Opaque;
         }
         let supported = match requested {
@@ -308,6 +300,68 @@ impl PlatformCapabilities {
         } else {
             BackdropCapability::Opaque
         }
+    }
+
+    /// Resolves `requested` against host capabilities AND `mode` (OLED always forces `Opaque`),
+    /// returning `(resolved_backdrop, diagnostic_reason)`.
+    #[must_use]
+    pub const fn explain_backdrop(
+        self,
+        requested: BackdropCapability,
+        mode: ThemeMode,
+    ) -> (BackdropCapability, BackdropFallbackReason) {
+        if matches!(requested, BackdropCapability::Opaque) {
+            return (
+                BackdropCapability::Opaque,
+                BackdropFallbackReason::ExplicitOpaque,
+            );
+        }
+        if mode.is_oled() {
+            return (
+                BackdropCapability::Opaque,
+                BackdropFallbackReason::OledRequiresOpaque,
+            );
+        }
+        if self.high_contrast {
+            return (
+                BackdropCapability::Opaque,
+                BackdropFallbackReason::HighContrastActive,
+            );
+        }
+        if !self.transparency_enabled {
+            return (
+                BackdropCapability::Opaque,
+                BackdropFallbackReason::TransparencyDisabledByOs,
+            );
+        }
+        let supported = match requested {
+            BackdropCapability::Opaque => true,
+            BackdropCapability::Mica => self.supports_mica,
+            BackdropCapability::MicaAlt => self.supports_mica_alt,
+            BackdropCapability::Acrylic => self.supports_acrylic,
+            BackdropCapability::Vibrancy => self.supports_vibrancy,
+        };
+        if supported {
+            return (requested, BackdropFallbackReason::None);
+        }
+        if matches!(self.platform, PlatformKind::Windows)
+            && matches!(
+                requested,
+                BackdropCapability::Mica
+                    | BackdropCapability::MicaAlt
+                    | BackdropCapability::Acrylic
+            )
+            && matches!(self.os_build_number, Some(build) if build < WINDOWS_MICA_MIN_BUILD)
+        {
+            return (
+                BackdropCapability::Opaque,
+                BackdropFallbackReason::UnsupportedOsVersion,
+            );
+        }
+        (
+            BackdropCapability::Opaque,
+            BackdropFallbackReason::UnsupportedPlatformMaterial,
+        )
     }
 }
 
@@ -347,37 +401,5 @@ mod tests {
         );
         assert_eq!(PrimaryModifier::Cmd.symbol(), "⌘");
         assert_eq!(PrimaryModifier::Ctrl.gpui_key_prefix(), "ctrl");
-    }
-
-    #[test]
-    fn platform_capabilities_degrade_safely_to_opaque() {
-        let win10 = PlatformCapabilities::windows_build(19_045, false);
-        assert_eq!(
-            win10.resolve_backdrop(BackdropCapability::Mica),
-            BackdropCapability::Opaque
-        );
-        assert!(!win10.supports_mica);
-
-        let win11 = PlatformCapabilities::windows_build(22_621, false);
-        assert_eq!(
-            win11.resolve_backdrop(BackdropCapability::Mica),
-            BackdropCapability::Mica
-        );
-        assert_eq!(
-            win11.resolve_backdrop(BackdropCapability::Vibrancy),
-            BackdropCapability::Opaque
-        );
-
-        let win11_hc = PlatformCapabilities::windows_build(26_100, true);
-        assert_eq!(
-            win11_hc.resolve_backdrop(BackdropCapability::Mica),
-            BackdropCapability::Opaque
-        );
-
-        let linux = PlatformCapabilities::for_platform(PlatformKind::Linux);
-        assert_eq!(
-            linux.resolve_backdrop(BackdropCapability::Acrylic),
-            BackdropCapability::Opaque
-        );
     }
 }

@@ -147,6 +147,34 @@ impl RgbaColor {
         }
     }
 
+    /// Standard Porter-Duff `src-over` alpha compositing of `self` over opaque `backdrop`.
+    /// Used to prove WCAG 2.1 contrast of translucent `Atmosphere` surfaces over worst-case DWM colors.
+    #[must_use]
+    pub fn composite_over(self, backdrop: Self) -> Self {
+        if self.a == 255 {
+            return self;
+        }
+        if self.a == 0 {
+            return backdrop;
+        }
+        let sa = f64::from(self.a) / 255.0;
+        let da = f64::from(backdrop.a) / 255.0;
+        let out_a = sa + da * (1.0 - sa);
+        if out_a <= f64::EPSILON {
+            return Self::rgba(0, 0, 0, 0);
+        }
+        let mix = |fg: u8, bg: u8| -> u8 {
+            let val = (f64::from(fg) * sa + f64::from(bg) * da * (1.0 - sa)) / out_a;
+            val.round().clamp(0.0, 255.0) as u8
+        };
+        Self {
+            r: mix(self.r, backdrop.r),
+            g: mix(self.g, backdrop.g),
+            b: mix(self.b, backdrop.b),
+            a: (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
+        }
+    }
+
     /// Packs RGB channels into `0x00RRGGBB` (compatible with GPUI `rgb(...)`).
     #[must_use]
     pub const fn to_u32_rgb(self) -> u32 {
@@ -304,5 +332,26 @@ mod tests {
             let decoded: Result<RgbaColor, _> = serde_json::from_str(&encoded);
             assert_eq!(decoded.ok(), Some(RgbaColor::from_hex(0x38_6A_E0)));
         }
+    }
+
+    #[test]
+    fn composite_over_matches_porter_duff_src_over() {
+        let black = RgbaColor::rgb(0, 0, 0);
+        let white = RgbaColor::rgb(255, 255, 255);
+        let half_white = RgbaColor::rgba(255, 255, 255, 128);
+        assert_eq!(white.composite_over(black), white);
+        assert_eq!(
+            RgbaColor::rgba(200, 100, 50, 0).composite_over(black),
+            black
+        );
+
+        let over_black = half_white.composite_over(black);
+        assert_eq!(over_black, RgbaColor::rgb(128, 128, 128));
+
+        let surface = RgbaColor::from_hex(0x14_17_1F).with_alpha(184);
+        let dwm_dark = RgbaColor::from_hex(0x3A_3A_3A);
+        let composited = surface.composite_over(dwm_dark);
+        assert_eq!(composited.a, 255);
+        assert!(composited.r > surface.r && composited.r < dwm_dark.r);
     }
 }

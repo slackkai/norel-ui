@@ -12,9 +12,11 @@ use crate::color::RgbaColor;
 use crate::pal::PlatformCapabilities;
 use crate::preset::{DesignConfig, DesignPreset, PresetId};
 use crate::spec::{
-    ColorRoles, CubicBezier, Density, FeedbackSpec, InteractionPolicy, MotionSpec, NavStyle,
-    RadiusTokens, ShadowElevation, SpacingTokens, SpringSpec, StyleSpec, SurfacePolicy,
-    SurfaceTokens, ThemeMode, TypographyTokens,
+    BackdropSurfaceAlpha, BorderStyle, ButtonStyle, CardStyle, ColorRoles, CubicBezier,
+    DataPalette, Density, FeedbackSpec, InputStyle, InteractionPolicy, InteractionSignature,
+    MotionSpec, NamedPalette, NavStyle, RadiusTokens, ShadowElevation, ShellLayoutKind,
+    SpacingTokens, SpringSpec, StyleSpec, SurfacePolicy, SurfaceTokens, SwitchStyle, ThemeMode,
+    TypographyTokens,
 };
 
 const BASE_SUCCESS_RGB: MaterialRgb = MaterialRgb::new(0x2B, 0x8A, 0x57);
@@ -23,7 +25,8 @@ const BASE_WARNING_RGB: MaterialRgb = MaterialRgb::new(0xB8, 0x7A, 0x14);
 /// Resolves the complete 8-dimension `Tonal` [`DesignPreset`].
 pub(crate) fn resolve_tonal(config: DesignConfig, caps: PlatformCapabilities) -> DesignPreset {
     let density = config.effective_density();
-    let resolved_backdrop = caps.resolve_backdrop(config.requested_backdrop);
+    let (resolved_backdrop, _) = caps.explain_backdrop(config.requested_backdrop, config.mode);
+    let backdrop_alpha = BackdropSurfaceAlpha::for_backdrop(resolved_backdrop);
     let surface_policy = if resolved_backdrop.is_translucent() {
         SurfacePolicy::TranslucentBackdrop
     } else {
@@ -40,6 +43,7 @@ pub(crate) fn resolve_tonal(config: DesignConfig, caps: PlatformCapabilities) ->
         density,
         surface_policy,
         resolved_backdrop,
+        backdrop_alpha,
         colors,
         radius,
         spacing,
@@ -49,6 +53,15 @@ pub(crate) fn resolve_tonal(config: DesignConfig, caps: PlatformCapabilities) ->
         show_card_border: false,
         show_focus_ring: true,
         fonts: caps.platform.font_stack(),
+        shell_layout: ShellLayoutKind::TonalBlocks,
+        card_style: CardStyle::BorderlessTonal,
+        button_style: ButtonStyle::TonalPill,
+        input_style: InputStyle::FilledPill,
+        switch_style: SwitchStyle::MaterialElastic,
+        border_style: BorderStyle::None,
+        use_serif_headings: false,
+        specular_rim_color: RgbaColor::from_hex(0xFF_FF_FF),
+        specular_rim_alpha: 0.0,
     };
 
     let motion = MotionSpec {
@@ -76,6 +89,9 @@ pub(crate) fn resolve_tonal(config: DesignConfig, caps: PlatformCapabilities) ->
         ripple_duration_ms: 380,
         ripple_alpha: 0.16,
         elastic_switch_thumb: true,
+        signature: InteractionSignature::ElasticRipple,
+        spotlight_radius_px: 128.0,
+        spotlight_alpha: 0.0,
     };
 
     let interaction = InteractionPolicy {
@@ -95,6 +111,8 @@ pub(crate) fn resolve_tonal(config: DesignConfig, caps: PlatformCapabilities) ->
         motion,
         feedback,
         interaction,
+        custom_name: None,
+        custom_slug: None,
     }
 }
 
@@ -126,6 +144,7 @@ fn tonal_spacing(density: Density) -> SpacingTokens {
             nav_rail_width: 72.0,
             sidebar_collapse_breakpoint: 760.0,
             list_row_height: 32.0,
+            island_gap_px: 0.0,
         },
         Density::Standard => SpacingTokens {
             xxs: 4.0,
@@ -140,6 +159,7 @@ fn tonal_spacing(density: Density) -> SpacingTokens {
             nav_rail_width: 80.0,
             sidebar_collapse_breakpoint: 760.0,
             list_row_height: 36.0,
+            island_gap_px: 0.0,
         },
         Density::Comfortable => SpacingTokens {
             xxs: 4.0,
@@ -154,6 +174,7 @@ fn tonal_spacing(density: Density) -> SpacingTokens {
             nav_rail_width: 84.0,
             sidebar_collapse_breakpoint: 760.0,
             list_row_height: 40.0,
+            island_gap_px: 0.0,
         },
     }
 }
@@ -228,13 +249,14 @@ fn resolve_tonal_colors(mode: ThemeMode, seed: RgbaColor) -> ColorRoles {
 
     let scrim_alpha = if is_dark { 0x8F } else { 0x52 };
     let overlay_scrim = RgbaColor::from_material_rgb(scheme.scrim).with_alpha(scrim_alpha);
+    let outline_variant = RgbaColor::from_material_rgb(scheme.outline_variant);
 
     ColorRoles {
         surfaces,
         on_surface: RgbaColor::from_material_rgb(scheme.on_surface),
         on_surface_muted: RgbaColor::from_material_rgb(scheme.on_surface_variant),
         outline: RgbaColor::from_material_rgb(scheme.outline),
-        outline_variant: RgbaColor::from_material_rgb(scheme.outline_variant),
+        outline_variant,
         primary: RgbaColor::from_material_rgb(scheme.primary),
         on_primary: RgbaColor::from_material_rgb(scheme.on_primary),
         primary_container: RgbaColor::from_material_rgb(scheme.primary_container),
@@ -259,6 +281,8 @@ fn resolve_tonal_colors(mode: ThemeMode, seed: RgbaColor) -> ColorRoles {
         inverse_on_surface: RgbaColor::from_material_rgb(scheme.inverse_on_surface),
         inverse_primary: RgbaColor::from_material_rgb(scheme.inverse_primary),
         overlay_scrim,
+        data: DataPalette::from_seed(seed, mode, outline_variant),
+        named: NamedPalette::for_mode(mode),
     }
 }
 

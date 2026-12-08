@@ -72,6 +72,29 @@ impl SettingsModel {
         }
     }
 
+    /// Creates a caller-driven [`SettingsModel`] initialized with `overrides` committed as the
+    /// clean baseline (`dirty_count() == 0`). Unspecified settings inherit workspace defaults.
+    #[must_use]
+    pub fn with_values(overrides: impl IntoIterator<Item = (SettingId, SettingValue)>) -> Self {
+        let mut model = Self::new();
+        for (id, value) in overrides {
+            match value {
+                SettingValue::Bool(v) => model.set_bool(id, v),
+                SettingValue::Choice(v) => model.set_choice(id, v),
+                SettingValue::Number(v) => model.set_number(id, v),
+                SettingValue::Text(v) => model.set_text(id, v),
+            }
+        }
+        model.committed = model.draft.clone();
+        model
+    }
+
+    /// Returns the current draft [`SettingValue`] for `id`.
+    #[must_use]
+    pub fn value(&self, id: SettingId) -> &SettingValue {
+        &self.draft[id.index()]
+    }
+
     #[must_use]
     pub const fn active_category(&self) -> SettingsCategory {
         self.active_category
@@ -277,5 +300,40 @@ mod tests {
         assert_eq!(model.apply(), 1);
         assert_eq!(model.dirty_count(), 0);
         assert!((model.number_value(SettingId::TimeoutSecs) - 45.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn with_values_initializes_clean_custom_baseline_and_resets_to_it() {
+        let mut model = SettingsModel::with_values([
+            (SettingId::UiScale, SettingValue::Number(120.0)),
+            (SettingId::HighContrast, SettingValue::Bool(true)),
+            (
+                SettingId::ProxyEndpoint,
+                SettingValue::Text("https://custom.internal:8080".to_string()),
+            ),
+            (SettingId::ConfirmClose, SettingValue::Choice(99)),
+        ]);
+        assert_eq!(model.dirty_count(), 0);
+        assert!(!model.is_dirty());
+        assert_eq!(
+            model.value(SettingId::UiScale),
+            &SettingValue::Number(120.0)
+        );
+        assert!(model.bool_value(SettingId::HighContrast));
+        assert_eq!(
+            model.text_value(SettingId::ProxyEndpoint),
+            "https://custom.internal:8080"
+        );
+        assert_eq!(model.choice_value(SettingId::ConfirmClose), 2);
+
+        model.set_bool(SettingId::HighContrast, false);
+        assert_eq!(model.dirty_count(), 1);
+        model.reset();
+        assert_eq!(model.dirty_count(), 0);
+        assert!(model.bool_value(SettingId::HighContrast));
+        assert_eq!(
+            SettingsCategory::from_id(SettingsCategory::Network.id()),
+            SettingsCategory::Network
+        );
     }
 }

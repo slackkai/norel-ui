@@ -13,6 +13,70 @@ use super::file_browser_preview::file_icon;
 use crate::stable_slot::NorelStableSlot;
 use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
+pub(super) fn render_table_header(
+    active_key: FileSortKey,
+    active_dir: SortDirection,
+    narrow: bool,
+    inner_r: f32,
+    preset: &DesignPreset,
+    mono: &SharedString,
+    cx: &mut Context<FileBrowserPattern>,
+) -> impl IntoElement + use<> {
+    let c = &preset.style.colors;
+    div()
+        .h(px(32.0))
+        .flex_shrink_0()
+        .px(px(10.0))
+        .mb(px(4.0))
+        .rounded(px(inner_r))
+        .bg(rgba_to_hsla(c.surfaces.surface_container_low))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(div().flex_1().min_w(px(0.0)).child(render_sort_header(
+            FileSortKey::Name,
+            active_key,
+            active_dir,
+            None,
+            false,
+            preset,
+            mono,
+            cx,
+        )))
+        .child(render_sort_header(
+            FileSortKey::Kind,
+            active_key,
+            active_dir,
+            Some(&["Markdown", "Kind ↑"]),
+            false,
+            preset,
+            mono,
+            cx,
+        ))
+        .when(!narrow, |this| {
+            this.child(render_sort_header(
+                FileSortKey::Size,
+                active_key,
+                active_dir,
+                Some(&["999.9 KB", "Size ↑"]),
+                true,
+                preset,
+                mono,
+                cx,
+            ))
+            .child(render_sort_header(
+                FileSortKey::Modified,
+                active_key,
+                active_dir,
+                Some(&["2026-12-06 10:15", "Modified ↑"]),
+                true,
+                preset,
+                mono,
+                cx,
+            ))
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_sort_header(
     key: FileSortKey,
@@ -109,7 +173,7 @@ pub(super) fn render_file_row(
     let indent_px = 10.0 + (row.depth.min(6) as f32) * 16.0;
 
     // Rounded interactive row sits cleanly inside card padding without `.overflow_hidden()`
-    // on the rounded node itself (preserving zero `FastRoundedClip` layers).
+    // on the rounded node itself (preserving zero static rounded overflow clipping).
     let content = div()
         .id(("fb-row", node.id))
         .flex_1()
@@ -126,8 +190,8 @@ pub(super) fn render_file_row(
         .when(!selected, |this| this.hover(move |s| s.bg(hover_bg)))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
-                this.on_row_click(row, ev.click_count, cx);
+            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, window, cx| {
+                this.on_row_click(row, ev.click_count, window, cx);
             }),
         )
         .child(render_name_cell(row, node, fg, muted, icon_color))
@@ -147,11 +211,14 @@ pub(super) fn render_file_row(
                     .text_color(muted),
             )
             .child(
-                NorelStableSlot::label(node.modified_label, ["2026-12-06 10:15", "Modified ↑"])
-                    .end()
-                    .font_family(mono.clone())
-                    .text_size(px(11.0))
-                    .text_color(muted),
+                NorelStableSlot::label(
+                    node.modified_label.clone(),
+                    ["2026-12-06 10:15", "Modified ↑"],
+                )
+                .end()
+                .font_family(mono.clone())
+                .text_size(px(11.0))
+                .text_color(muted),
             )
         });
 

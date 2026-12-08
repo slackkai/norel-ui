@@ -2,6 +2,7 @@
 //! upstream `gpui-component` widgets.
 
 mod chat_agent;
+mod chat_agent_composer;
 mod chat_agent_data;
 mod chat_agent_seed;
 mod chat_agent_sidebar;
@@ -16,6 +17,7 @@ mod file_browser_seed;
 mod knowledge;
 mod knowledge_data;
 mod knowledge_panels;
+mod knowledge_seed;
 mod knowledge_toc;
 mod knowledge_view;
 mod mini_workbench;
@@ -23,6 +25,7 @@ mod mini_workbench_data;
 mod mini_workbench_inspector;
 mod mini_workbench_list;
 mod mini_workbench_overlays;
+mod mini_workbench_toolbar;
 mod settings;
 mod settings_catalog;
 mod settings_chrome;
@@ -31,11 +34,24 @@ mod settings_rows;
 
 use gpui_kit::{Context, Entity, IntoElement, Styled as _, Window, canvas, px};
 
-pub use chat_agent::{AgentMode, ChatAgentPattern};
-pub use file_browser::{FileBrowserPattern, FileSortKey, SortDirection};
-pub use knowledge::{KnowledgeMode, KnowledgePattern};
+pub use chat_agent::ChatAgentPattern;
+pub use chat_agent_data::{
+    AgentMode, ChatAgentModel, ChatMessage, ChatThread, CodeSnippet, MessageRole, ToolStepStatus,
+    ToolTraceStep,
+};
+pub use file_browser::FileBrowserPattern;
+pub use file_browser_data::{FileBrowserModel, FileKind, FileNode, FileSortKey, SortDirection};
+pub use knowledge::KnowledgePattern;
+pub use knowledge_data::{
+    CalloutTone, ChecklistItem, KnowledgeDoc, KnowledgeMode, KnowledgeModel, MarkdownBlock,
+    TocHeading,
+};
 pub use mini_workbench::MiniWorkbench;
-pub use settings::{SettingsCategory, SettingsPattern};
+pub use mini_workbench_data::{DiagnosticEntry, EventSeverity, FilterTab, WorkbenchChannel};
+pub use settings::SettingsPattern;
+pub use settings_data::{
+    SettingDescriptor, SettingId, SettingKind, SettingValue, SettingsCategory, SettingsModel,
+};
 
 /// Available stage width below which multi-pane patterns collapse auxiliary panels into sheets or tabs.
 pub const NARROW_PATTERN_BREAKPOINT_PX: f32 = 680.0;

@@ -6,6 +6,115 @@ use gpui_kit::SharedString;
 use super::file_browser_catalog::{TIMESTAMPS, WORKSPACE_GROUPS};
 use super::file_browser_data::{FileKind, FileNode};
 
+impl FileNode {
+    /// Convenience constructor for a caller-supplied folder node.
+    #[must_use]
+    pub fn folder(
+        id: usize,
+        parent: Option<usize>,
+        name: impl Into<SharedString>,
+        full_path: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id,
+            parent,
+            name: name.into(),
+            full_path: full_path.into(),
+            is_dir: true,
+            kind: FileKind::Folder,
+            size_bytes: 0,
+            size_label: SharedString::from("—"),
+            modified_order: 0,
+            modified_label: SharedString::from("—"),
+            line_count: 0,
+            child_count: 0,
+            snippet: SharedString::from("// Directory container"),
+            children: Vec::new(),
+        }
+    }
+
+    /// Convenience constructor for a caller-supplied file node.
+    #[must_use]
+    pub fn file(
+        id: usize,
+        parent: Option<usize>,
+        name: impl Into<SharedString>,
+        full_path: impl Into<SharedString>,
+        size_bytes: u64,
+        modified_label: impl Into<SharedString>,
+        snippet: impl Into<SharedString>,
+    ) -> Self {
+        let name = name.into();
+        let kind = FileKind::from_filename(name.as_ref());
+        let snippet = snippet.into();
+        let line_count = snippet.lines().count().max(1) as u32;
+        Self {
+            id,
+            parent,
+            name,
+            full_path: full_path.into(),
+            is_dir: false,
+            kind,
+            size_bytes,
+            size_label: format_size(size_bytes),
+            modified_order: id as u32,
+            modified_label: modified_label.into(),
+            line_count,
+            child_count: 0,
+            snippet,
+            children: Vec::new(),
+        }
+    }
+}
+
+pub(super) fn normalize_custom_nodes(mut nodes: Vec<FileNode>) -> Vec<FileNode> {
+    if nodes.is_empty() {
+        nodes.push(FileNode::folder(0, None, "workspace", "workspace"));
+    } else if !(nodes[0].is_dir && nodes[0].parent.is_none()) {
+        let mut shifted = Vec::with_capacity(nodes.len() + 1);
+        shifted.push(FileNode::folder(0, None, "workspace", "workspace"));
+        for mut node in nodes {
+            node.id = node.id.saturating_add(1);
+            node.parent = Some(node.parent.map_or(0, |p| p.saturating_add(1)));
+            for child in &mut node.children {
+                *child = child.saturating_add(1);
+            }
+            shifted.push(node);
+        }
+        nodes = shifted;
+    }
+    let len = nodes.len();
+    for (ix, node) in nodes.iter_mut().enumerate() {
+        node.id = ix;
+        node.children.retain(|&c| c < len && c != ix);
+    }
+    for ix in 0..len {
+        if let Some(parent) = nodes[ix].parent
+            && parent < len
+            && parent != ix
+            && !nodes[parent].children.contains(&ix)
+        {
+            nodes[parent].children.push(ix);
+        }
+    }
+    for id in (0..len).rev() {
+        if !nodes[id].is_dir {
+            continue;
+        }
+        let kids = nodes[id].children.clone();
+        nodes[id].child_count = kids.len();
+        if nodes[id].size_bytes == 0 && !kids.is_empty() {
+            let total: u64 = kids
+                .iter()
+                .map(|&cid| nodes[cid].size_bytes)
+                .fold(0, u64::saturating_add);
+            nodes[id].size_bytes = total;
+            nodes[id].size_label = format_size(total);
+        }
+    }
+    nodes
+}
+
 pub(super) fn build_workspace_nodes() -> Vec<FileNode> {
     let mut nodes = vec![make_dir_node(0, None, "workspace", "workspace")];
     for &(dir_path, files) in WORKSPACE_GROUPS {
@@ -61,10 +170,12 @@ fn make_dir_node(id: usize, parent: Option<usize>, name: &str, full_path: &str) 
         size_bytes: 0,
         size_label: SharedString::from("—"),
         modified_order: 0,
-        modified_label: TIMESTAMPS[15],
+        modified_label: SharedString::from(TIMESTAMPS[15]),
         line_count: 0,
         child_count: 0,
-        snippet: "// Directory container — double-click or press Open Folder\n// to focus this subtree in the breadcrumb bar.",
+        snippet: SharedString::from(
+            "// Directory container — double-click or press Open Folder\n// to focus this subtree in the breadcrumb bar.",
+        ),
         children: Vec::new(),
     }
 }
@@ -102,10 +213,10 @@ fn make_file_node(
         size_bytes,
         size_label: format_size(size_bytes),
         modified_order: ts_ix as u32,
-        modified_label: TIMESTAMPS[ts_ix],
+        modified_label: SharedString::from(TIMESTAMPS[ts_ix]),
         line_count: ((size_bytes / 38).max(12)) as u32,
         child_count: 0,
-        snippet: snippet_for(kind),
+        snippet: SharedString::from(snippet_for(kind)),
         children: Vec::new(),
     }
 }
@@ -125,11 +236,12 @@ pub(super) fn finalize_directory_aggregates(nodes: &mut [FileNode]) {
         nodes[id].size_bytes = total_size;
         nodes[id].size_label = format_size(total_size);
         nodes[id].modified_order = max_mod;
-        nodes[id].modified_label = TIMESTAMPS[(max_mod as usize).min(TIMESTAMPS.len() - 1)];
+        nodes[id].modified_label =
+            SharedString::from(TIMESTAMPS[(max_mod as usize).min(TIMESTAMPS.len() - 1)]);
     }
 }
 
-fn format_size(bytes: u64) -> SharedString {
+pub(super) fn format_size(bytes: u64) -> SharedString {
     if bytes < 1024 {
         SharedString::from(format!("{bytes} B"))
     } else if bytes < 1024 * 1024 {
@@ -151,7 +263,7 @@ const fn snippet_for(kind: FileKind) -> &'static str {
             "# Norel Architecture Contract\n\n- Structural Inset Framing keeps scroll surfaces crisp on all backends.\n- Narrow stages (< 680px) collapse auxiliary panels into Sheets or Tabs.\n- Zero hardcoded pixel widths on dynamic labels (`NorelStableSlot`)."
         }
         FileKind::Toml => {
-            "[package]\nname = \"norel-ui\"\nedition = \"2024\"\n\n[features]\ndefault = [\"backend-gpui-fast\"]\nbackend-gpui-fast = [\"gpui-kit/gpui-fast\", \"gpui-kit/component\"]"
+            "[package]\nname = \"acme-workspace\"\nedition = \"2024\"\n\n[features]\ndefault = [\"telemetry\"]\ntelemetry = [\"metrics\", \"tracing\"]"
         }
         FileKind::Json => {
             "{\n  \"preset\": \"tonal\",\n  \"mode\": \"dark\",\n  \"seed\": \"indigo\",\n  \"density\": \"standard\",\n  \"narrow_breakpoint_px\": 680\n}"
@@ -163,14 +275,16 @@ const fn snippet_for(kind: FileKind) -> &'static str {
             "@fragment\nfn fs_sdf_quad(in: QuadVarying) -> @location(0) vec4<f32> {\n    let dist = rounded_box_sdf(in.local_pos, in.half_size, in.radius);\n    let alpha = 1.0 - smoothstep(-0.5, 0.5, dist);\n    return vec4<f32>(in.color.rgb, in.color.a * alpha);\n}"
         }
         FileKind::Text => {
-            "Norel Desktop Environment Workspace\nDual-backend GPUI architecture (gpui-fast + gpui-pre)\nLicensed under MIT OR Apache-2.0"
+            "Acme Desktop Workspace\nModular cross-platform architecture and build notes\nLicensed under MIT OR Apache-2.0"
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::file_browser_data::{FileBrowserModel, FileKind, FileSortKey, SortDirection};
+    use super::super::file_browser_data::{
+        FileBrowserModel, FileKind, FileNode, FileSortKey, SortDirection,
+    };
 
     #[test]
     fn generates_about_200_deterministic_entries_and_supports_expand_collapse() {
@@ -252,5 +366,47 @@ mod tests {
             (model.sort_key(), model.sort_direction()),
             (FileSortKey::Kind, SortDirection::Asc)
         );
+    }
+
+    #[test]
+    fn from_nodes_supports_caller_supplied_trees_and_empty_inputs() {
+        let custom = vec![
+            FileNode::folder(0, None, "acme", "acme"),
+            FileNode::folder(1, Some(0), "crates", "acme/crates"),
+            FileNode::file(
+                2,
+                Some(1),
+                "lib.rs",
+                "acme/crates/lib.rs",
+                2048,
+                "2026-12-07 10:00",
+                "pub fn version() -> &'static str { \"1.0\" }",
+            ),
+            FileNode::file(
+                3,
+                Some(0),
+                "README.md",
+                "acme/README.md",
+                512,
+                "2026-12-07 09:00",
+                "# Acme",
+            ),
+        ];
+        let mut model = FileBrowserModel::from_nodes(custom);
+        assert_eq!(model.total_nodes(), 3);
+        assert_eq!(model.visible_count(), 3);
+        assert_eq!(model.node(1).map(|n| n.child_count), Some(1));
+        assert_eq!(model.node(0).map(|n| n.size_bytes), Some(2560));
+
+        model.set_filter("lib.rs");
+        assert_eq!(model.visible_count(), 1);
+        assert_eq!(
+            model.selected_node().map(|n| n.name.as_ref()),
+            Some("lib.rs")
+        );
+
+        let empty = FileBrowserModel::from_nodes(Vec::new());
+        assert_eq!(empty.total_nodes(), 0);
+        assert_eq!(empty.visible_count(), 0);
     }
 }

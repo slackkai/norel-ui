@@ -12,7 +12,7 @@
       4. Zero-syntect check across Cargo.lock and cargo tree (both GPUI backends)
       5. Zero-AGPL/GPL/LGPL/SSPL license audit across resolved dependency graphs (including patched crates)
       6. Patch policy check (if [patch.crates-io] exists, docs/PATCHES.md must exist and patches/ must stay outside [workspace.members])
-      7. Dual-backend cargo check for norel-ui & norel-studio (backend-gpui-fast & backend-gpui-pre)
+      7. Dual-backend cargo check for norel-ui & norel-studio (backend-gpui-fast & backend-gpui-pre), plus explicit dual-backend norel-ui --examples audit (>= 3 examples)
       8. Zero-UI core isolation check (norel-design & *-core have zero GPUI/UI deps)
       9. Optional cross-target cargo check on zero-UI core crates if non-host rustup targets are installed
 
@@ -488,7 +488,45 @@ try {
         ))
     }
 
-    # 7. Zero-UI core crate isolation check (norel-design & *-core)
+    # 7b. Explicit dual-backend norel-ui examples verification (>= 3 examples)
+    $norelUiPkg = $dualBackendPackages | Where-Object { $_.name -eq "norel-ui" } | Select-Object -First 1
+    if ($null -eq $norelUiPkg) {
+        if ($RequireDualBackend) {
+            Write-Host "    [FAIL] norel-ui dual-backend crate not found for examples check" -ForegroundColor Red
+            Add-CheckResult -Name "norel-ui examples count (>= 3)" -Status "FAIL" -Seconds 0 -Detail "norel-ui dual-backend crate missing"
+        } else {
+            Write-Host "    [SKIP] norel-ui dual-backend crate not present; skipping examples checks" -ForegroundColor Yellow
+            Add-CheckResult -Name "norel-ui examples count (>= 3)" -Status "SKIP" -Seconds 0 -Detail "norel-ui not present"
+        }
+    } else {
+        Write-Host ""
+        Write-Host ">>> [norel-ui-examples] Auditing foundation/norel-ui/examples/*.rs (>= 3)..." -ForegroundColor Cyan
+        $exSw = [System.Diagnostics.Stopwatch]::StartNew()
+        $examplesDir = Join-Path $workspaceRoot "foundation\norel-ui\examples"
+        $exampleFiles = @()
+        if (Test-Path -LiteralPath $examplesDir -PathType Container) {
+            $exampleFiles = @(Get-ChildItem -LiteralPath $examplesDir -Filter "*.rs" -File | Sort-Object Name)
+        }
+        $exSw.Stop()
+        if ($exampleFiles.Count -ge 3) {
+            $exNames = ($exampleFiles | ForEach-Object { $_.BaseName }) -join ", "
+            Write-Host "    [PASS] norel-ui-examples ($($exampleFiles.Count) examples: $exNames, $($exSw.Elapsed.TotalSeconds.ToString('F2'))s)" -ForegroundColor Green
+            Add-CheckResult -Name "norel-ui examples count (>= 3)" -Status "PASS" -Seconds $exSw.Elapsed.TotalSeconds -Detail "$($exampleFiles.Count) examples ($exNames)"
+        } else {
+            $detail = "Expected >= 3 examples in foundation/norel-ui/examples/*.rs, found $($exampleFiles.Count)"
+            Write-Host "    [FAIL] $detail" -ForegroundColor Red
+            Add-CheckResult -Name "norel-ui examples count (>= 3)" -Status "FAIL" -Seconds $exSw.Elapsed.TotalSeconds -Detail $detail
+        }
+
+        [void](Invoke-LiveCommand -Name "check norel-ui --examples [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
+            "check", "-p", "norel-ui", "--examples"
+        ))
+        [void](Invoke-LiveCommand -Name "check norel-ui --examples [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
+            "check", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--examples"
+        ))
+    }
+
+    # 8. Zero-UI core crate isolation check (norel-design & *-core)
     if ($corePackages.Count -eq 0) {
         Write-Host ""
         Write-Host ">>> [zero-ui-isolation] FAIL: Expected zero-UI core crate (norel-design) not found in workspace." -ForegroundColor Red
@@ -522,7 +560,7 @@ try {
         }
     }
 
-    # 8. Optional cross-target check for zero-UI core crates if non-host rustup targets are installed
+    # 9. Optional cross-target check for zero-UI core crates if non-host rustup targets are installed
     if ($SkipCrossTarget) {
         Add-CheckResult -Name "cross-target check" -Status "SKIP" -Seconds 0 -Detail "Skipped via -SkipCrossTarget"
     } else {

@@ -24,3 +24,7 @@ backend-gpui-pre = [
 [dependencies]
 gpui-kit.workspace = true
 norel-design.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6"
+windows-version = "0.1"

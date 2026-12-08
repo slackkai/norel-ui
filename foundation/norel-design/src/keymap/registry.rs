@@ -148,9 +148,39 @@ impl CommandRegistry {
         );
         registry.register(
             CommandDescriptor::new("norel.switch_preset", "Switch Design Preset", "Appearance")
-                .with_description("Toggle between Precision and Tonal design presets")
+                .with_description(
+                    "Cycle between Precision, Tonal, Paper, Atmosphere, Tactile, and Swiss design presets",
+                )
                 .with_shortcut(KeyChord::primary_shift('p'))
-                .with_keywords(["precision", "tonal", "preset", "预设", "设计语言"]),
+                .with_keywords([
+                    "precision",
+                    "tonal",
+                    "paper",
+                    "atmosphere",
+                    "tactile",
+                    "swiss",
+                    "preset",
+                    "预设",
+                    "设计语言",
+                    "纸张",
+                    "半透明",
+                    "硬件",
+                    "工业",
+                    "瑞士",
+                    "网格",
+                    "野兽派",
+                ]),
+        );
+        registry.register(
+            CommandDescriptor::new(
+                "norel.reset_defaults",
+                "Reset Preset Defaults",
+                "Appearance",
+            )
+            .with_description(
+                "Restore mode, seed, density, reduced motion, and backdrop to preset defaults",
+            )
+            .with_keywords(["reset", "defaults", "restore", "重置", "默认"]),
         );
         registry.register(
             CommandDescriptor::new("norel.cycle_theme", "Cycle Theme Mode", "Appearance")

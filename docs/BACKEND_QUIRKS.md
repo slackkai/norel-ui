@@ -1,7 +1,7 @@
 # 上游后端版本局限与临时规避台账（Backend Quirks）
 
 > **文档定位**：本文件专门记录与**特定上游 crate 版本**强绑定的实现局限、实测源码行号、在 Norel 中的隔离边界以及未来升级后的移除条件。  
-> **治理原则**（见 [docs/ARCHITECTURE_RULES.md](ARCHITECTURE_RULES.md) §5）：后端临时规避绝不进入 `norel-design` 或永久架构规范；每次升级 `gpui-kit` / `gpui-fast` / `gpui-pre` / `gpui-base` 时逐条复核并及时清理已过时的规避。
+> **治理原则**（见 [docs/ARCHITECTURE_RULES.md](ARCHITECTURE_RULES.md) §5）：后端临时规避绝不进入 `norel-design` 或永久架构规范；`foundation/norel-ui/src/backend.rs` 作为全库**唯一内部后端能力适配点**（`BackendCaps`、`caps()`、`prepare_backdrop_transition()`、`wrap_transient_rounded_clip()`）集中封装全部 `#[cfg(feature = "backend-gpui-*")]` 差异，其余所有组件与 Patterns 仅查询语义能力；每次升级 `gpui-kit` / `gpui-fast` / `gpui-pre` / `gpui-base` 时逐条复核并及时清理已过时的规避。
 
 ---
 
@@ -19,8 +19,8 @@
   - **已补丁修复的 `frame.rs:288-295` 深度 Bug**：原版 `gpui-fast-windows 0.1.20` 在 `rounded_clip::draw_group` 设置 `restore_upload = true` 后，紧随其后的 `PrimitiveBatch::Quads` 批次会被错误覆盖为扁平视口深度 `[quad_depth(quad_cursor), quad_depth(quad_cursor)]`，导致下方不透明圆角 Quad（如 `Range Slider` 滑块）中心内接方形区域被先前轨道重绘覆盖；当前已由 `patches/gpui-fast-windows` 修复（恢复 `Quads` 批次的 `[0.0, 1.0]` 深度范围）。
   - **`gpui-pre 0.3.15`**：不支持圆角溢出裁剪，`.overflow_hidden()` 仅提交矩形 `ContentMask<Pixels>`。
 - **Norel 隔离边界**：
-  - `foundation/norel-ui/src/feedback.rs`：`#[cfg(feature = "backend-gpui-fast")]` 仅在 `!snapshots.is_empty()` 时为水波纹层临时启用 `.rounded(corners).overflow_hidden()` 并绘制真圆形 `paint_quad`；`#[cfg(feature = "backend-gpui-pre")]` 退回四圆角 GPU SDF `compute_ripple_quad`。
-  - `foundation/norel-ui/src/patterns/mini_workbench.rs`：使用 `TabBar::underline()` 避免上游 `segmented`/`pill` 常驻嵌套圆角裁剪；滚动卡片统一采用与后端无关的结构化内缩框（Structural Inset Framing）。
+  - `foundation/norel-ui/src/backend.rs` + `feedback_layers.rs`：单一适配点 `backend::wrap_transient_rounded_clip` 结合 `backend::caps().shader_rounded_clip`，仅在 `!snapshots.is_empty()` 活跃水波纹期间按需挂载临时圆角裁剪并绘制真圆形 `paint_quad`；无着色器圆角裁剪后端自动退回四圆角 GPU SDF `compute_ripple_quad`。
+  - `foundation/norel-ui/src/tabs.rs` + `segmented.rs` + `patterns/`：`NorelTabs`、`NorelSegmentedControl` 与 `NorelSurface` 结构化内缩框（Structural Inset Framing）在 6 套风格下均不产生常驻 `.rounded(>0).overflow_hidden()` 裁剪层。
 - **移除条件**：当 `gpui-fast` 消除静态圆角裁剪的场景克隆/SRV 抖动，且 `gpui-pre`（或统一上游 GPUI）同步合入着色器圆角裁剪后，可移除 `backend-gpui-pre` 的 SDF 分支并放宽常驻圆角裁剪使用限制。
 
 ---
@@ -33,7 +33,7 @@
   - `PathBuilder::build()` + `window.paint_path()` 将路径写入三级线程局部世代缓存（`BUILT` / `BINNED` / `MOVED`），以绝对坐标 `shape_key` 为键，每级上限 `2 × 8 MiB = 16 MiB`（合计最高滞留 **48 MiB** 才触发淘汰）。
   - 逐帧改变半径或坐标的矢量动画（如每帧重算 96 顶点水波纹多边形，或在 resize 中每像素重建的绝对坐标角标路径）会 100% 未命中并持续钉住数十 MiB 内存（实测连击水波纹曾引发 `+21.6 MiB` 漂移）。
 - **Norel 隔离边界**：
-  - `foundation/norel-ui/src/feedback.rs`：全链路使用零路径缓存的 GPU SDF `window.paint_quad` 绘制水波纹，整个工作区非测试代码 `0` 处逐帧 `paint_path`。
+  - `foundation/norel-ui/src/feedback_layers.rs` + `progress_render.rs` + `divider.rs`：水波纹、`NorelProgress::circular` 环形进度与 `NorelDivider::dashed` 虚线分隔线全链路使用零路径缓存的 GPU SDF `window.paint_quad`（统一受 `backend::caps().avoids_animated_paint_path` 约束），整个工作区非测试代码 `0` 处 `paint_path`。
 - **移除条件**：当 `gpui-fast` 提供免缓存的瞬态路径绘制 API，或 `path_cache` 支持相对坐标归一化与短周期即时回收后，可重新评估动画级 `paint_path`。
 
 ---
@@ -81,6 +81,40 @@
 - **Norel 隔离边界**：
   - 集中隔离在 `foundation/norel-ui/src/windows_manifest.rs` 与各桌面应用 `build.rs`（仅在 `target_os = "windows" && target_env = "msvc" && backend-gpui-fast` 时向链接器传递 `/MANIFEST:EMBED` + `/MANIFESTINPUT`）。
 - **移除条件**：当 `gpui-kit` / `gpui-fast-windows` 默认安全内嵌 ComCtl32 v6 清单或取消对 `TaskDialogIndirect` 的硬性加载期符号依赖后，可移除宿主 `build.rs` 注入。
+
+---
+
+## 6. Slice 1 上游核验局限：DWM Backdrop 生命周期、`KeyBinding::new` 陷阱与 `gpui-component 0.12` 隐性红线控件
+
+- **影响版本**：`gpui-fast 0.1.20`、`patches/gpui-fast-windows`、`gpui-pre 0.3.15`、`gpui-pre-windows 0.3.15`、`gpui-component 0.12.0`、`gpui-base 0.12.0`
+- **核验源码**：
+  - **DWM Backdrop 复位与无安全降级**：
+    - `gpui-pre-windows-0.3.15/src/window.rs:923-940, 1604-1626`、`gpui-pre-windows-0.3.15/src/directx_renderer.rs:376-379`
+    - `patches/gpui-fast-windows/src/window.rs:1008-1026, 1720-1742`、`patches/gpui-fast-windows/src/fast/backdrop.rs:33-48`、`directx_renderer.rs:403-406`、`fast/partial.rs:1241-1244`
+    - `gpui-fast-0.1.20/src/window.rs:3503-3506` / `gpui-pre-0.3.15/src/window.rs:3475-3478`（`set_background_appearance` 不主动触发重绘）
+    - `util.rs:130-144`、`window.rs:663`、`events.rs:1300`（`DWMWA_USE_IMMERSIVE_DARK_MODE` 仅跟随 OS 外观，无应用级覆写接口）
+  - **快捷键 `KeyBinding::new` 陷阱**：
+    - `gpui-fast-0.1.20` / `gpui-pre-0.3.15`：`keymap/binding.rs:35-68`、`platform/keystroke.rs:158-161`
+  - **控件隐性红线**：
+    - `gpui-component-0.12.0/src/skeleton.rs:48-57`（无保护无限 `Animation::new(2s).repeat()`）
+    - `gpui-component-0.12.0/src/progress/progress_circle.rs:183-193` + `gpui-base-0.12.0/src/plot/shape/arc.rs:237, 250`（`window.paint_path` + 无保护无限动画）
+    - `gpui-component-0.12.0/src/separator.rs:90-117`（虚线模式调用 `window.paint_path`）
+    - `gpui-component-0.12.0/src/command/state.rs:960-967`、`accordion.rs:109-114`（默认 `bordered: true` 链式 `.rounded().overflow_hidden()`）、`table/table.rs:113`
+- **真实机制与影响**：
+  - **`gpui-pre-windows` DWM Backdrop 重置缺失与无降级保护**：
+    - `gpui-pre-windows 0.3.15` 在切换回 `Opaque`/`Transparent` 时只调 `set_window_composition_attribute(hwnd, None, 0/2)` 而**从不重置 `DWMWA_SYSTEMBACKDROP_TYPE`**，导致运行期 `Mica -> Opaque` 后底层 Mica 滞留；`Blurred` 始终走未文档化 Win10 WCA `state=4`，直接 `Blurred -> Mica` 会残留 WCA accent；
+    - 两后端在 `dwBuildNumber < 22621`、系统高对比度开启、OS 透明效果关闭或 `GPUI_DISABLE_DIRECT_COMPOSITION=1|true` 时均不主动回退 `Opaque`，仍将后缓冲清空为 `[0.0; 4]`，引发透穿或纯黑帧；且 `DWMWA_USE_IMMERSIVE_DARK_MODE` 仅跟随系统明暗，应用内极性冲突时会产生严重灰雾/对比度劣化；
+    - `Window::set_background_appearance` 仅修改状态而不请求重绘，调用方必须紧跟 `window.refresh()`。
+  - **`KeyBinding::new` Panic 与 `"secondary-"` 拒绝**：`KeyBinding::new` 仅接受 `&'static str`、解析失败直接 panic，且因向 `Keystroke::parse_internal` 传入 `os: None` 而直接拒绝 `"secondary-"` 跨平台主修饰符。
+  - **`gpui-component 0.12` 控件性能与内存陷阱**：
+    - 裸 `Skeleton` 无条件无限重绘且缺少 `cx.reduce_motion()` 与 `window.is_window_active()` 守卫，直接破坏静止 `0.00%` CPU 红线；
+    - `ProgressCircle` 同时触犯 `paint_path`（48 MiB `path_cache`）与无保护无限动画红线；`Separator::{dashed, horizontal_dashed, vertical_dashed}` 触犯 `paint_path` 红线；
+    - `Command` 与 `Accordion` 默认 `bordered: true` 在同一节点链式 `.rounded(radius_lg).overflow_hidden()` 造成常驻 `FastRoundedClip`；stateless `Table` 自带 `.overflow_hidden()`，外部叠加 `.rounded()` 同样触发 `FastRoundedClip`。
+- **Norel 隔离边界**：
+  - `foundation/norel-ui/src/backend.rs` + `backdrop.rs` + `theme_bridge.rs`：零 `unsafe` 结合 `windows-version 0.1` + `windows-registry 0.6` 探测 Win11 Build `>= 22621`、`HighContrast\Flags` bit `0x1`、`EnableTransparency` 与 `GPUI_DISABLE_DIRECT_COMPOSITION`，结合 `window.appearance()` 极性冲突校验自动回退 `Opaque`；过渡前统一调用 `backend::prepare_backdrop_transition(window, target)`（仅当 `caps().needs_pre_backdrop_reset` 时先经 `Opaque` 清除 WCA 残留）并紧跟 `window.refresh()`；`active_surface_bg` 在 `Opaque` 下强制 `a = 255` 实色底彻底遮蔽 `gpui-pre` DWM 滞留。
+  - `foundation/norel-ui/src/keymap_bridge.rs`：全链路使用零 panic 的 `KeyBinding::load(..., cx)`，禁止 `KeyBinding::new`。
+  - `foundation/norel-ui/src/upstream.rs` + `progress.rs` + `divider.rs` + `skeleton.rs` + `command_palette.rs` + `layout.rs`：屏蔽上游 `ProgressCircle` 与裸 `Skeleton`，改为对外提供全功能引擎安全的 `NorelProgress`（线性 + GPU-SDF 环形 + 受窗体活跃度与 `reduce_motion` 门控的可选不确定态）、`NorelDivider`（实线 + GPU-quad 虚线 + 标签）与 `NorelSkeleton`（默认静态）；`Command` 与 `Accordion` 强制 `.bordered(false)` 并由 `NorelSurface` / `NorelInsetFrame` 承载边框与圆角。
+- **移除条件**：当 `gpui-pre-windows` 合入 `DWMSBT_AUTO` 复位与 Win11 Acrylic 路径、两后端内置 Build/HighContrast/DComp 安全降级、上游 `Skeleton` 具备 `reduce_motion` + 失焦停帧、`Command`/`Accordion` 将 `.rounded()` 与 `.overflow_hidden()` 分离至独立节点后，可逐项收缩对应规避层。
 
 ---
 

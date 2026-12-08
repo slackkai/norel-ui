@@ -1,31 +1,37 @@
 //! Interactive multi-category workspace settings pattern built on `norel-ui` primitives
-//! (`NorelSwitch`, `NorelExpand`, `NorelFeedbackLayer`, `NorelStableSlot`, `NorelSurface`,
-//! `NorelRoot`) and upstream `gpui-component` (`Input`, `Slider`, `TabBar::underline`, `Button`).
+//! (`NorelSwitch`, `NorelTabs`, `NorelExpand`, `NorelFeedbackLayer`, `NorelStableSlot`,
+//! `NorelSurface`, `NorelRoot`) and upstream `gpui-component` (`Input`, `Slider`, `Button`).
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use std::rc::Rc;
+
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::pane::ToastLevel;
-use norel_design::preset::DesignPreset;
+use norel_design::spec::SurfaceLevel;
 
-use super::settings_chrome::{render_category_sidebar, render_dirty_bar, render_header};
-use super::settings_data::{SettingId, SettingKind, SettingsModel, setting_descriptor};
+use super::settings_chrome::{
+    render_category_sidebar, render_dirty_bar, render_header, render_section_heading,
+};
+use super::settings_data::{
+    SettingId, SettingKind, SettingValue, SettingsModel, setting_descriptor,
+};
 use super::settings_rows::render_settings_card;
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::root::NorelRoot;
-use crate::theme_bridge::{active_design_preset, density_control_size, rgba_to_hsla};
+use crate::smooth_scroll::NorelSmoothScroll;
+use crate::theme_bridge::{active_design_preset, active_surface_bg, rgba_to_hsla};
 
 pub use super::settings_data::SettingsCategory;
 
+type SettingChangeHandler = Rc<dyn Fn(SettingId, &SettingValue, &mut Window, &mut App) + 'static>;
+type SettingsApplyHandler = Rc<dyn Fn(&SettingsModel, &mut Window, &mut App) + 'static>;
+
 /// Interactive workspace settings pattern with bilingual cross-category search, dirty tracking,
-/// `NorelExpand` commit bar, and responsive narrow-stage tab collapse.
+/// `NorelExpand` commit bar, and responsive narrow-stage `NorelTabs` collapse.
 pub struct SettingsPattern {
     model: SettingsModel,
     last_nonzero_dirty: usize,
@@ -36,6 +42,8 @@ pub struct SettingsPattern {
     timeout_slider: Entity<SliderState>,
     chord_input: Entity<InputState>,
     proxy_input: Entity<InputState>,
+    on_change: Option<SettingChangeHandler>,
+    on_apply: Option<SettingsApplyHandler>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -43,7 +51,18 @@ impl SettingsPattern {
     /// Creates a new interactive [`SettingsPattern`] backed by workspace default preferences.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = SettingsModel::new();
+        Self::demo(window, cx)
+    }
+
+    /// Creates a demo [`SettingsPattern`] seeded with default workspace preferences.
+    #[must_use]
+    pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_model(SettingsModel::new(), window, cx)
+    }
+
+    /// Creates a caller-driven [`SettingsPattern`] backed by a custom [`SettingsModel`].
+    #[must_use]
+    pub fn with_model(model: SettingsModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Search settings (English / 中文: proxy, 代理, 自动保存, 快捷键)...")
@@ -61,11 +80,11 @@ impl SettingsPattern {
                     cx.notify();
                 }
             }),
-            subscribe_slider(SettingId::UiScale, &ui_scale_slider, cx),
-            subscribe_slider(SettingId::AutosaveDelayMs, &autosave_slider, cx),
-            subscribe_slider(SettingId::TimeoutSecs, &timeout_slider, cx),
-            subscribe_text(SettingId::ChordPrefix, &chord_input, cx),
-            subscribe_text(SettingId::ProxyEndpoint, &proxy_input, cx),
+            subscribe_slider(SettingId::UiScale, &ui_scale_slider, window, cx),
+            subscribe_slider(SettingId::AutosaveDelayMs, &autosave_slider, window, cx),
+            subscribe_slider(SettingId::TimeoutSecs, &timeout_slider, window, cx),
+            subscribe_text(SettingId::ChordPrefix, &chord_input, window, cx),
+            subscribe_text(SettingId::ProxyEndpoint, &proxy_input, window, cx),
         ];
 
         Self {
@@ -78,8 +97,36 @@ impl SettingsPattern {
             timeout_slider,
             chord_input,
             proxy_input,
+            on_change: None,
+            on_apply: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Registers a callback invoked whenever any setting draft value is modified.
+    #[must_use]
+    pub fn on_change(
+        mut self,
+        handler: impl Fn(SettingId, &SettingValue, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    /// Registers a callback invoked when pending changes are committed via Apply.
+    #[must_use]
+    pub fn on_apply(
+        mut self,
+        handler: impl Fn(&SettingsModel, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_apply = Some(Rc::new(handler));
+        self
+    }
+
+    /// Exposes a read-only view of the underlying [`SettingsModel`].
+    #[must_use]
+    pub const fn model(&self) -> &SettingsModel {
+        &self.model
     }
 
     /// Number of settings currently modified relative to their last applied values.
@@ -101,6 +148,11 @@ impl SettingsPattern {
     pub(super) fn is_searching(&self) -> bool {
         !self.model.query().trim().is_empty()
     }
+
+    pub(super) fn query_trimmed(&self) -> &str {
+        self.model.query().trim()
+    }
+
     pub(super) fn dirty_count_in(&self, cat: SettingsCategory) -> usize {
         self.model.dirty_count_in(cat)
     }
@@ -148,16 +200,28 @@ impl SettingsPattern {
         }
     }
 
-    pub(super) fn on_toggle(&mut self, id: SettingId, checked: bool, cx: &mut Context<Self>) {
+    pub(super) fn on_toggle(
+        &mut self,
+        id: SettingId,
+        checked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.model.value(id).clone();
         self.model.set_bool(id, checked);
-        self.sync_dirty_display();
-        cx.notify();
+        self.finish_draft_edit(id, &prev, window, cx);
     }
 
-    pub(super) fn on_choice(&mut self, id: SettingId, choice_ix: usize, cx: &mut Context<Self>) {
+    pub(super) fn on_choice(
+        &mut self,
+        id: SettingId,
+        choice_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.model.value(id).clone();
         self.model.set_choice(id, choice_ix);
-        self.sync_dirty_display();
-        cx.notify();
+        self.finish_draft_edit(id, &prev, window, cx);
     }
 
     pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,6 +263,27 @@ impl SettingsPattern {
                 window,
                 cx,
             );
+            if let Some(cb) = self.on_apply.clone() {
+                let snapshot = self.model.clone();
+                cb(&snapshot, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn finish_draft_edit(
+        &mut self,
+        id: SettingId,
+        prev: &SettingValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_dirty_display();
+        if !self.model.value(id).matches(prev)
+            && let Some(cb) = self.on_change.clone()
+        {
+            let value = self.model.value(id).clone();
+            cb(id, &value, window, cx);
         }
         cx.notify();
     }
@@ -213,67 +298,6 @@ impl SettingsPattern {
         if dirty > 0 {
             self.last_nonzero_dirty = dirty;
         }
-    }
-
-    fn render_section_heading(
-        &self,
-        match_count: usize,
-        preset: &DesignPreset,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let colors = &preset.style.colors;
-        let searching = self.is_searching();
-        let active = self.model.active_category();
-        let (title, caption) = if searching {
-            (
-                "Cross-Category Search Results",
-                format!(
-                    "Showing {match_count} match(es) across all 4 categories for \"{}\".",
-                    self.model.query().trim()
-                ),
-            )
-        } else {
-            (active.label(), active.subtitle().to_string())
-        };
-
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .min_w(px(0.0))
-                    .child(
-                        div()
-                            .text_size(px(preset.style.typography.subheading_px))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba_to_hsla(colors.on_surface))
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(preset.style.typography.caption_px))
-                            .text_color(rgba_to_hsla(colors.on_surface_muted))
-                            .child(caption),
-                    ),
-            )
-            .when(searching, |this| {
-                this.child(
-                    Button::new("settings-clear-query")
-                        .with_size(density_control_size(preset.style.density))
-                        .ghost()
-                        .icon(IconName::Close)
-                        .label("Clear")
-                        .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
-                )
-            })
     }
 }
 
@@ -291,15 +315,13 @@ impl Render for SettingsPattern {
         let header = render_header(self, narrow, items.len(), &preset, cx);
         let dirty_bar =
             render_dirty_bar(self.model.is_dirty(), self.last_nonzero_dirty, &preset, cx);
-        let heading = self.render_section_heading(items.len(), &preset, cx);
+        let heading = render_section_heading(self, items.len(), &preset, cx);
         let card = render_settings_card(self, &items, searching, &preset, cx);
 
-        let content_scroll = div()
-            .id("settings-content-scroll")
+        let content_scroll = NorelSmoothScroll::new("settings-content-scroll")
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .overflow_y_scrollbar()
             .child(
                 div()
                     .w_full()
@@ -320,10 +342,9 @@ impl Render for SettingsPattern {
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            .bg(rgba_to_hsla(preset.style.colors.surfaces.surface))
+            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(stage_width_probe(cx.entity(), tier, Self::on_stage_width))
             .child(header)
-            .child(dirty_bar)
             .child(
                 div()
                     .flex_1()
@@ -335,6 +356,7 @@ impl Render for SettingsPattern {
                     })
                     .child(content_scroll),
             )
+            .child(dirty_bar)
     }
 }
 
@@ -378,15 +400,17 @@ fn build_text_input(
 fn subscribe_slider(
     id: SettingId,
     slider: &Entity<SliderState>,
+    window: &mut Window,
     cx: &mut Context<SettingsPattern>,
 ) -> Subscription {
-    cx.subscribe(
+    cx.subscribe_in(
         slider,
-        move |this, _, event: &SliderEvent, cx| match event {
+        window,
+        move |this, _, event: &SliderEvent, window, cx| match event {
             SliderEvent::Change(val) | SliderEvent::Release(val) => {
+                let prev = this.model.value(id).clone();
                 this.model.set_number(id, val.end());
-                this.sync_dirty_display();
-                cx.notify();
+                this.finish_draft_edit(id, &prev, window, cx);
             }
         },
     )
@@ -395,13 +419,18 @@ fn subscribe_slider(
 fn subscribe_text(
     id: SettingId,
     input: &Entity<InputState>,
+    window: &mut Window,
     cx: &mut Context<SettingsPattern>,
 ) -> Subscription {
-    cx.subscribe(input, move |this, state, event: &InputEvent, cx| {
-        if matches!(event, InputEvent::Change) {
-            this.model.set_text(id, state.read(cx).value().to_string());
-            this.sync_dirty_display();
-            cx.notify();
-        }
-    })
+    cx.subscribe_in(
+        input,
+        window,
+        move |this, state, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                let prev = this.model.value(id).clone();
+                this.model.set_text(id, state.read(cx).value().to_string());
+                this.finish_draft_edit(id, &prev, window, cx);
+            }
+        },
+    )
 }

@@ -1,11 +1,7 @@
-//! Dual-preset interactive switch built directly on headless `gpui_base::{Switch, SwitchTrack,
-//! SwitchThumb}` with an analytic interruptible spring (`SpringConfig::step`).
-//!
-//! - **`Tonal` (`elastic = true`)**: `52×30px` pill track, thumb morphing `16px -> 23px`,
-//!   velocity-coupled mid-flight horizontal stretch (max `+6px`, strictly clamped within track
-//!   insets), and crisp `IconName::Check` inside the checked thumb.
-//! - **`Precision` (`elastic = false`)**: crisp `36×20px` desktop track + `14px` circular thumb,
-//!   critically damped (`150ms, ζ=1.0`) with zero overshoot or stretch.
+//! Six-paradigm interactive toggle switch built directly on headless
+//! `gpui_base::{Switch, SwitchTrack, SwitchThumb}` with analytic interruptible springs
+//! (`MechanicalCompact`, `MaterialElastic`, `EditorialInk`, `FrostedGlass`, `HardwareRocker`,
+//! and `BrutalistToggle`).
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -17,17 +13,18 @@ use gpui_kit::{
     SharedString, SpringState, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
     px,
 };
-use norel_design::spec::{NorelScope, SpringSpec};
+use norel_design::preset::DesignPreset;
+use norel_design::spec::{NorelScope, SpringSpec, SwitchStyle};
 
-use crate::switch_physics::{
-    PRECISION_BORDER, PRECISION_TRACK_H, PRECISION_TRACK_W, SWITCH_POS_EPSILON, TONAL_BORDER,
-    TONAL_TRACK_H, TONAL_TRACK_W,
-};
-use crate::theme_bridge::{active_design_preset, color_with_alpha, rgba_to_hsla};
+use crate::scope::resolve_scoped_preset;
+use crate::switch_physics::switch_spring_spec;
+use crate::switch_visuals::resolve_switch_visuals;
+use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
 pub use crate::switch_physics::{
-    SwitchThumbMetrics, compute_thumb_metrics, resolve_elastic_switch, spring_config_from_spec,
-    step_switch_spring,
+    SwitchGeometry, SwitchThumbMetrics, compute_thumb_metrics, compute_thumb_metrics_for_style,
+    resolve_elastic_switch, resolve_switch_style, spring_config_from_spec, step_switch_spring,
+    switch_geometry,
 };
 
 type SwitchChangeHandler = Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static>;
@@ -39,13 +36,14 @@ struct SwitchSpringState {
     updated_at: Instant,
 }
 
-/// Dual-preset switch built directly on headless `gpui_base::{Switch, SwitchTrack, SwitchThumb}`.
+/// Six-style interactive switch built directly on headless `gpui_base::{Switch, SwitchTrack, SwitchThumb}`.
 #[derive(IntoElement)]
 pub struct NorelSwitch {
     id: ElementId,
     checked: bool,
     label: Option<SharedString>,
     disabled: bool,
+    style_override: Option<SwitchStyle>,
     elastic_override: Option<bool>,
     scope: Option<NorelScope>,
     on_change: Option<SwitchChangeHandler>,
@@ -61,6 +59,7 @@ impl NorelSwitch {
             checked: false,
             label: None,
             disabled: false,
+            style_override: None,
             elastic_override: None,
             scope: None,
             on_change: None,
@@ -89,15 +88,22 @@ impl NorelSwitch {
         self
     }
 
-    /// Instance-level override for M3 elastic thumb morphing and velocity stretch
-    /// (`instance -> NorelScope -> Preset.feedback.elastic_switch_thumb`).
+    /// Instance-level override for [`SwitchStyle`]
+    /// (`instance.switch_style -> instance.elastic -> NorelScope -> Preset.style.switch_style`).
+    #[must_use]
+    pub fn switch_style(mut self, style: SwitchStyle) -> Self {
+        self.style_override = Some(style);
+        self
+    }
+
+    /// Instance-level override for M3 elastic thumb morphing and velocity stretch.
     #[must_use]
     pub fn elastic(mut self, elastic: bool) -> Self {
         self.elastic_override = Some(elastic);
         self
     }
 
-    /// Applies an optional local [`NorelScope`] override (`elastic_switch_thumb`, `accent_override`).
+    /// Applies an optional local [`NorelScope`] override (`switch_style`, `elastic_switch_thumb`, `accent_override`).
     #[must_use]
     pub fn scope(mut self, scope: NorelScope) -> Self {
         self.scope = Some(scope);
@@ -123,19 +129,19 @@ impl Styled for NorelSwitch {
 
 impl RenderOnce for NorelSwitch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
+        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
         let scope = self.scope;
 
-        let elastic =
-            resolve_elastic_switch(self.elastic_override, scope.as_ref(), &preset.feedback);
-        let spring_spec = if elastic {
-            preset.motion.spring_move
-        } else {
-            SpringSpec::new(150, 1.0, SWITCH_POS_EPSILON)
-        };
+        let resolved_style = resolve_switch_style(
+            self.style_override,
+            self.elastic_override,
+            scope.as_ref(),
+            &preset,
+        );
+        let spring_spec = switch_spring_spec(resolved_style);
         let target = if self.checked { 1.0 } else { 0.0 };
         let spring_state = sample_switch_spring(&self.id, target, spring_spec, window, cx);
-        let metrics = compute_thumb_metrics(spring_state, elastic);
+        let metrics = compute_thumb_metrics_for_style(spring_state, resolved_style);
 
         let focus_handle = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
@@ -146,10 +152,11 @@ impl RenderOnce for NorelSwitch {
             &self.id,
             self.checked,
             self.disabled,
-            elastic,
+            resolved_style,
             is_focused,
             metrics,
             scope,
+            &preset,
             cx,
         );
 
@@ -172,6 +179,7 @@ impl RenderOnce for NorelSwitch {
             })
             .flex()
             .items_center()
+            .min_w(px(0.0))
             .gap(px(8.0))
             .when(!self.disabled, |this| this.cursor_pointer())
             .when(self.disabled, |this| this.cursor_not_allowed())
@@ -179,9 +187,10 @@ impl RenderOnce for NorelSwitch {
             .when_some(self.label, |this, text| {
                 this.child(
                     div()
+                        .min_w(px(0.0))
+                        .flex_1()
                         .text_size(px(preset.style.typography.body_px))
                         .text_color(label_fg)
-                        .whitespace_nowrap()
                         .child(text),
                 )
             });
@@ -196,91 +205,127 @@ fn build_switch_track(
     id: &ElementId,
     checked: bool,
     disabled: bool,
-    elastic: bool,
+    style: SwitchStyle,
     is_focused: bool,
     metrics: SwitchThumbMetrics,
     scope: Option<NorelScope>,
+    preset: &DesignPreset,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let preset = active_design_preset(cx);
-    let colors = &preset.style.colors;
     let accent = scope
         .and_then(|s| s.accent_override)
-        .unwrap_or(colors.primary);
+        .unwrap_or(preset.style.colors.primary);
+    let visuals = resolve_switch_visuals(style, checked, accent, preset, cx);
+    let geom = switch_geometry(style);
+    let focus_ring_color = color_with_alpha(accent, 0.55);
 
-    let track_checked_bg = rgba_to_hsla(accent);
-    let track_unchecked_bg = rgba_to_hsla(colors.surfaces.surface_container_highest);
-    let border_unchecked = rgba_to_hsla(colors.outline);
-    let thumb_bg = if checked {
-        rgba_to_hsla(colors.on_primary)
-    } else if elastic {
-        rgba_to_hsla(colors.outline)
-    } else {
-        rgba_to_hsla(colors.on_surface_muted)
-    };
-    let check_fg = rgba_to_hsla(accent);
-    let focus_ring_color = color_with_alpha(accent, 0.45);
-
-    let (track_w, track_h, border_w) = if elastic {
-        (TONAL_TRACK_W, TONAL_TRACK_H, TONAL_BORDER)
-    } else {
-        (PRECISION_TRACK_W, PRECISION_TRACK_H, PRECISION_BORDER)
-    };
-    let inner_w = track_w - border_w * 2.0;
-    let inner_h = track_h - border_w * 2.0;
-    let rtl = LayoutDirection::global(cx).is_rtl();
-    let thumb_x = if rtl {
+    let (inner_w, inner_h) = (
+        geom.track_w - geom.border_w * 2.0,
+        geom.track_h - geom.border_w * 2.0,
+    );
+    let thumb_x = if LayoutDirection::global(cx).is_rtl() {
         (inner_w - metrics.left_px - metrics.width_px).max(0.0)
     } else {
         metrics.left_px
     };
     let thumb_y = ((inner_h - metrics.height_px) * 0.5).max(0.0);
 
-    let thumb = SwitchThumb::new(checked)
-        .disabled(disabled)
-        .absolute()
-        .left(px(thumb_x))
-        .top(px(thumb_y))
-        .w(px(metrics.width_px))
-        .h(px(metrics.height_px))
-        .rounded(px(999.0))
-        .bg(thumb_bg)
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(elastic && metrics.check_opacity > 0.05, |this| {
-            this.child(
-                Icon::new(IconName::Check)
-                    .size(px(13.0))
-                    .text_color(check_fg.alpha(metrics.check_opacity)),
-            )
-        });
+    let thumb = build_switch_thumb(
+        checked, disabled, style, metrics, geom, &visuals, accent, thumb_x, thumb_y,
+    );
 
     SwitchTrack::new((id.clone(), "track"))
         .checked(checked)
         .disabled(disabled)
         .relative()
         .flex_shrink_0()
-        .w(px(track_w))
-        .h(px(track_h))
-        .rounded(px(999.0))
-        .when(elastic, |this| this.border_2())
-        .when(!elastic, |this| this.border_1())
-        .border_color(if checked {
-            track_checked_bg
+        .w(px(geom.track_w))
+        .h(px(geom.track_h))
+        .rounded(px(geom.track_radius))
+        .border(px(geom.border_w))
+        .border_color(if is_focused && preset.style.show_focus_ring {
+            focus_ring_color
         } else {
-            border_unchecked
+            visuals.track_border
         })
-        .bg(if checked {
-            track_checked_bg
-        } else {
-            track_unchecked_bg
+        .bg(visuals.track_bg)
+        .when(!visuals.track_shadows.is_empty(), |this| {
+            this.shadow(visuals.track_shadows)
         })
         .when(disabled, |this| this.opacity(0.5))
-        .when(is_focused && preset.style.show_focus_ring, |this| {
-            this.border_color(focus_ring_color)
+        .when_some(visuals.specular_rim, |this, rim| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(geom.track_radius))
+                    .border_t_1()
+                    .border_color(rim),
+            )
         })
         .child(thumb)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_switch_thumb(
+    checked: bool,
+    disabled: bool,
+    style: SwitchStyle,
+    metrics: SwitchThumbMetrics,
+    geom: SwitchGeometry,
+    visuals: &crate::switch_visuals::SwitchVisuals,
+    accent: norel_design::color::RgbaColor,
+    thumb_x: f32,
+    thumb_y: f32,
+) -> impl IntoElement + use<> {
+    SwitchThumb::new(checked)
+        .disabled(disabled)
+        .absolute()
+        .left(px(thumb_x))
+        .top(px(thumb_y))
+        .w(px(metrics.width_px))
+        .h(px(metrics.height_px))
+        .rounded(px(geom.thumb_radius))
+        .bg(visuals.thumb_bg)
+        .when_some(visuals.thumb_border, |this, border| {
+            this.border_1().border_color(border)
+        })
+        .when(!visuals.thumb_shadows.is_empty(), |this| {
+            this.shadow(visuals.thumb_shadows.clone())
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(visuals.thumb_rim, |this, rim| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px((geom.thumb_radius - 1.0).max(0.0)))
+                    .border_t_1()
+                    .border_color(rim),
+            )
+        })
+        .when_some(visuals.led_dot.clone(), |this, (led_color, led_glow)| {
+            this.child(
+                div()
+                    .w(px(5.0))
+                    .h(px(5.0))
+                    .rounded(px(999.0))
+                    .bg(led_color)
+                    .when_some(led_glow, |d, glow| d.shadow(vec![glow])),
+            )
+        })
+        .when(
+            style == SwitchStyle::MaterialElastic && metrics.check_opacity > 0.05,
+            |this| {
+                this.child(
+                    Icon::new(IconName::Check)
+                        .size(px(13.0))
+                        .text_color(rgba_to_hsla(accent).alpha(metrics.check_opacity)),
+                )
+            },
+        )
 }
 
 fn sample_switch_spring(
@@ -291,55 +336,40 @@ fn sample_switch_spring(
     cx: &mut App,
 ) -> SpringState {
     let now = cx.background_executor().now();
+    let rest = SpringState {
+        position: target,
+        velocity: 0.0,
+    };
     let entity = window.use_keyed_state((id.clone(), "switch-spring"), cx, |_, _| {
         SwitchSpringState {
-            spring: SpringState {
-                position: target,
-                velocity: 0.0,
-            },
+            spring: rest,
             target,
             updated_at: now,
         }
     });
-
     let snap = *entity.read(cx);
-    let instant = cx.reduce_motion() || !window.is_window_active();
-    if instant {
+    let write = |s: &mut SwitchSpringState, spring| {
+        s.spring = spring;
+        s.target = target;
+        s.updated_at = now;
+    };
+    if cx.reduce_motion() || !window.is_window_active() {
         if snap.spring.position != target || snap.spring.velocity != 0.0 {
-            entity.update(cx, |s, _| {
-                s.spring = SpringState {
-                    position: target,
-                    velocity: 0.0,
-                };
-                s.target = target;
-                s.updated_at = now;
-            });
+            entity.update(cx, |s, _| write(s, rest));
         }
-        return SpringState {
-            position: target,
-            velocity: 0.0,
-        };
+        return rest;
     }
-
-    let at_rest = snap.spring.position == target && snap.spring.velocity == 0.0;
-    if at_rest {
+    if snap.spring.position == target && snap.spring.velocity == 0.0 {
         return snap.spring;
     }
-
     let dt = if (snap.target - target).abs() > f32::EPSILON && snap.spring.velocity == 0.0 {
         0.0
     } else {
         now.saturating_duration_since(snap.updated_at).as_secs_f32()
     };
-    let config = spring_config_from_spec(spec);
-    let (next, settled) = step_switch_spring(config, snap.spring, target, dt);
-
-    entity.update(cx, |s, _| {
-        s.spring = next;
-        s.target = target;
-        s.updated_at = now;
-    });
-
+    let (next, settled) =
+        step_switch_spring(spring_config_from_spec(spec), snap.spring, target, dt);
+    entity.update(cx, |s, _| write(s, next));
     if !settled {
         window.request_animation_frame();
     }

@@ -103,7 +103,7 @@ impl FileKind {
     }
 }
 
-/// Precomputed immutable workspace tree entry with O(1) `SharedString` / `&'static str` labels.
+/// Precomputed workspace tree entry with O(1) `SharedString` labels.
 #[derive(Clone, Debug)]
 pub struct FileNode {
     pub id: usize,
@@ -115,11 +115,11 @@ pub struct FileNode {
     pub size_bytes: u64,
     pub size_label: SharedString,
     pub modified_order: u32,
-    pub modified_label: &'static str,
+    pub modified_label: SharedString,
     pub line_count: u32,
     pub child_count: usize,
-    pub snippet: &'static str,
-    pub(super) children: Vec<usize>,
+    pub snippet: SharedString,
+    pub children: Vec<usize>,
 }
 
 /// Flattened visible row rendered inside `uniform_list`.
@@ -187,6 +187,36 @@ impl FileBrowserModel {
             sort_key: FileSortKey::Name,
             sort_dir: SortDirection::Asc,
             selected_id: initial_sel,
+            visible: Vec::new(),
+        };
+        model.recompute_visible();
+        model
+    }
+
+    /// Creates a caller-driven [`FileBrowserModel`] from custom [`FileNode`] entries.
+    ///
+    /// Parent/child links and directory aggregate totals are reconciled automatically. If `nodes`
+    /// is empty or lacks a root directory at index `0`, a synthetic `"workspace"` root is prepended.
+    #[must_use]
+    pub fn from_nodes(nodes: Vec<FileNode>) -> Self {
+        let nodes = super::file_browser_seed::normalize_custom_nodes(nodes);
+        let mut expanded = HashSet::new();
+        expanded.insert(0);
+        for node in &nodes {
+            if node.is_dir && node.parent == Some(0) {
+                expanded.insert(node.id);
+            }
+        }
+        let selected_id = nodes.iter().find(|n| !n.is_dir).map(|n| n.id).or(Some(0));
+
+        let mut model = Self {
+            nodes,
+            current_root: 0,
+            expanded,
+            filter_query: String::new(),
+            sort_key: FileSortKey::Name,
+            sort_dir: SortDirection::Asc,
+            selected_id,
             visible: Vec::new(),
         };
         model.recompute_visible();
@@ -335,10 +365,15 @@ impl FileBrowserModel {
     }
 
     fn collect_tree_rows(&mut self, dir_id: usize, depth: usize) {
-        let mut kids = self.nodes[dir_id].children.clone();
+        let Some(mut kids) = self.nodes.get(dir_id).map(|n| n.children.clone()) else {
+            return;
+        };
         kids.sort_by(|&a, &b| self.compare_nodes(a, b));
         for child_id in kids {
-            let is_dir = self.nodes[child_id].is_dir;
+            let Some(child) = self.nodes.get(child_id) else {
+                continue;
+            };
+            let is_dir = child.is_dir;
             let is_expanded = is_dir && self.expanded.contains(&child_id);
             self.visible.push(VisibleFileRow {
                 node_id: child_id,
@@ -352,8 +387,13 @@ impl FileBrowserModel {
     }
 
     fn collect_filtered_ids(&self, dir_id: usize, needle: &str, out: &mut Vec<usize>) {
-        for &child_id in &self.nodes[dir_id].children {
-            let node = &self.nodes[child_id];
+        let Some(dir) = self.nodes.get(dir_id) else {
+            return;
+        };
+        for &child_id in &dir.children {
+            let Some(node) = self.nodes.get(child_id) else {
+                continue;
+            };
             if node.name.to_lowercase().contains(needle)
                 || node.full_path.to_lowercase().contains(needle)
                 || node.kind.label().to_lowercase().contains(needle)

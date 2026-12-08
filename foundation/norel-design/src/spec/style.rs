@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::RgbaColor;
 use crate::pal::{BackdropCapability, FontStack, PlatformKind};
+pub use crate::spec::backdrop_alpha::BackdropSurfaceAlpha;
+use crate::spec::data_palette::{DataPalette, NamedPalette};
+use crate::spec::differentiation::{
+    BorderStyle, ButtonStyle, CardStyle, InputStyle, ShellLayoutKind, SwitchStyle,
+};
 
 /// Global appearance mode including pure-black OLED support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -224,29 +229,18 @@ pub struct ColorRoles {
     pub tertiary_container: RgbaColor,
     /// High-contrast foreground on `tertiary_container`.
     pub on_tertiary_container: RgbaColor,
-    /// Destructive/error accent color.
+    /// Destructive/error, positive/success, and caution/warning semantic role triplets.
     pub danger: RgbaColor,
-    /// Foreground on `danger`.
     pub on_danger: RgbaColor,
-    /// Soft danger container fill.
     pub danger_container: RgbaColor,
-    /// Foreground on `danger_container`.
     pub on_danger_container: RgbaColor,
-    /// Positive/success accent color.
     pub success: RgbaColor,
-    /// Foreground on `success`.
     pub on_success: RgbaColor,
-    /// Soft success container fill.
     pub success_container: RgbaColor,
-    /// Foreground on `success_container`.
     pub on_success_container: RgbaColor,
-    /// Caution/warning accent color.
     pub warning: RgbaColor,
-    /// Foreground on `warning`.
     pub on_warning: RgbaColor,
-    /// Soft warning container fill.
     pub warning_container: RgbaColor,
-    /// Foreground on `warning_container`.
     pub on_warning_container: RgbaColor,
     /// High-contrast inverted surface (tooltips, snackbars).
     pub inverse_surface: RgbaColor,
@@ -256,6 +250,12 @@ pub struct ColorRoles {
     pub inverse_primary: RgbaColor,
     /// Translucent modal backdrop scrim.
     pub overlay_scrim: RgbaColor,
+    /// 8-series categorical HCT data-visualization palette plus financial & grid tokens.
+    #[serde(default)]
+    pub data: DataPalette,
+    /// Mode-aware 6-hue base + light named palette.
+    #[serde(default)]
+    pub named: NamedPalette,
 }
 
 /// Corner radius scale in logical pixels.
@@ -271,9 +271,9 @@ pub struct RadiusTokens {
     pub lg: f32,
     /// Large hero panels or floating sheets.
     pub xl: f32,
-    /// Default card container corner radius (`8px` Precision / `20px` Tonal).
+    /// Default card container corner radius (`6px` Precision / `20px` Tonal / `2px` Paper / `14px` Atmosphere / `8px` Tactile / `0px` Swiss).
     pub card: f32,
-    /// Default button corner radius (`6px` Precision / `999px` pill Tonal).
+    /// Default button corner radius (`4px` Precision / `999px` pill Tonal / `4px` Paper / `10px` Atmosphere / `6px` Tactile / `0px` Swiss).
     pub button: f32,
     /// Full pill rounding (`999px`).
     pub pill: f32,
@@ -306,6 +306,9 @@ pub struct SpacingTokens {
     pub sidebar_collapse_breakpoint: f32,
     /// Virtual list / menu item row height.
     pub list_row_height: f32,
+    /// Outer inset gap in logical pixels (`8.0` Atmosphere, `4-8` Tactile chassis, `0.0` others).
+    #[serde(default)]
+    pub island_gap_px: f32,
 }
 
 /// Font size and line-height scale in logical pixels.
@@ -329,7 +332,7 @@ pub struct TypographyTokens {
 
 /// Discrete shadow elevation depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum ShadowElevation {
     /// No drop shadow (flat hairline design).
     None,
@@ -339,6 +342,8 @@ pub enum ShadowElevation {
     Medium,
     /// High floating modals, dialogs, and command palettes.
     Floating,
+    /// Zero-blur crisp offset block shadow (`offset(3px, 3px), blur 0px`) for `Swiss` / neo-brutalism.
+    HardOffset,
 }
 
 impl ShadowElevation {
@@ -360,6 +365,8 @@ pub struct StyleSpec {
     pub surface_policy: SurfacePolicy,
     /// Safe resolved window backdrop after capability degradation.
     pub resolved_backdrop: BackdropCapability,
+    /// Surface alpha ladder synced to `resolved_backdrop` (`OPAQUE` whenever `resolved_backdrop == Opaque`).
+    pub backdrop_alpha: BackdropSurfaceAlpha,
     /// Complete semantic color roles + 5-level surface ladder.
     pub colors: ColorRoles,
     /// Corner radius tokens.
@@ -379,4 +386,51 @@ pub struct StyleSpec {
     /// Ordered CJK + Latin platform font fallback stacks.
     #[serde(skip)]
     pub fonts: FontStack,
+    /// Top-level spatial shell topology.
+    pub shell_layout: ShellLayoutKind,
+    /// Default card container visual paradigm.
+    pub card_style: CardStyle,
+    /// Default button geometry and surface paradigm.
+    pub button_style: ButtonStyle,
+    /// Default single-line input frame paradigm.
+    pub input_style: InputStyle,
+    /// Default toggle switch geometry and motion paradigm.
+    pub switch_style: SwitchStyle,
+    /// Structural container border paradigm independent of `PresetId`.
+    #[serde(default)]
+    pub border_style: BorderStyle,
+    /// `true` ONLY for `Paper` (renders page headings, titlebar, and TOC headers in serif).
+    pub use_serif_headings: bool,
+    /// Luminous top/outer rim highlight color (`Atmosphere` glass & `Tactile` aluminum bevel).
+    pub specular_rim_color: RgbaColor,
+    /// Effective 1px luminous top specular rim alpha (`0.0` flat; `Atmosphere` & `Tactile`).
+    pub specular_rim_alpha: f32,
+}
+
+impl StyleSpec {
+    /// Returns the surface color at `level` with `backdrop_alpha` applied when `translucent` is true,
+    /// or fully opaque (`a = 255`) when `translucent` is false.
+    #[must_use]
+    pub fn surface_bg_for_backdrop(&self, level: SurfaceLevel, translucent: bool) -> RgbaColor {
+        let base = self.colors.surfaces.at(level);
+        if !translucent {
+            return base.with_alpha(255);
+        }
+        let alpha = self.backdrop_alpha.alpha_for_level(level).clamp(0.0, 1.0);
+        let alpha_byte = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        base.with_alpha(alpha_byte)
+    }
+
+    /// Returns the surface color for a `FloatingIsland` stage/inspector glass container:
+    /// uses `SurfaceLevel::Low` base with `backdrop_alpha.island` when translucent, or solid `a = 255` when opaque.
+    #[must_use]
+    pub fn island_bg_for_backdrop(&self, translucent: bool) -> RgbaColor {
+        let base = self.colors.surfaces.at(SurfaceLevel::Low);
+        if !translucent {
+            return base.with_alpha(255);
+        }
+        let alpha = self.backdrop_alpha.island.clamp(0.0, 1.0);
+        let alpha_byte = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        base.with_alpha(alpha_byte)
+    }
 }

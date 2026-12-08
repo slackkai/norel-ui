@@ -4,19 +4,39 @@
 [![Rust: Edition 2024](https://img.shields.io/badge/rust-edition%202024-orange.svg)](Cargo.toml)
 [![GPUI Dual Backend](https://img.shields.io/badge/gpui-gpui--fast%20%7C%20gpui--pre-6750A4.svg)](foundation/norel-ui/Cargo.toml)
 
-**A native Rust/GPUI design system, interaction primitive kit, and application infrastructure built for both human engineers and AI agents.**
+**A native Rust/GPUI design system, general-purpose UI component library, and application infrastructure built for both human engineers and AI agents.**
 
-Norel pairs a zero-UI, four-platform design kernel (`norel-design`) with a GPU-accelerated GPUI adapter (`norel-ui`) and an interactive three-pane Design System Studio (`norel-studio`) — delivering commercial-grade visual craft, cohesive design presets, analytical spring motion, and production application patterns at **~22–26 MiB Private Working Set** and **0.00% idle CPU**.
+Norel is a strict, engine-decoupled superset over `gpui-kit 0.12` pairing a zero-UI, four-platform programmable design kernel (`norel-design`) with a GPUI component library (`norel-ui`, isolated behind a single `backend.rs` capability seam with zero `PresetId` widget branching and zero `syntect`) and an interactive three-pane Design System Studio (`norel-studio`) — delivering **6 structurally distinct design languages** (`Precision`, `Tonal`, `Paper`, `Atmosphere`, `Tactile`, `Swiss`) plus order-independent **`DesignPresetBuilder` + `ContrastReport`** custom themes, **140/140 `ThemeColor` synchronization**, HCT **`DataPalette`** & `NamedPalette`, 20-axis composable **`NorelScope` / `NorelScopeBox`** (for mixed-mode subtrees in one window), 6-language heavy wrappers (`NorelDialog`, `NorelSheet`, `NorelPopover`, `NorelTooltip`, `NorelDropdownMenu`, `NorelSelect`, `NorelCombobox`, `NorelTableFrame`, `NorelTreeFrame`, `NorelChartCard`), curated `syntect`-free re-exports (`Chart`, `Calendar`, `Dock`, `Diff`), a zero-boilerplate **`NorelApp`** desktop launcher, and 5 caller-driven application patterns at **~21–35 MiB dGPU Private Working Set** and **0.00% settled idle CPU**.
 
-> **中文简介**：Norel 是面向人类开发者与 AI Agent 的高品质原生 Rust / GPUI 设计系统与开发基础设施，包含零 UI 四端设计内核 `norel-design`、GPUI 渲染适配与差异化交互原语库 `norel-ui`，以及三栏可视化工作台 `norel-studio`。开箱即用 `Precision`（精密效率工具）与 `Tonal`（Material You HCT 动态五级海拔）双设计语言预设，以及 5 套真实可交互的应用级 Patterns；Windows 11 独显实测 `Private Working Set` 约 **22–26 MiB**、静止与后台 CPU **0.00%**、实测拖边缩放 **100+ Hz**。
+> **中文简介**：Norel 是超越裸 `gpui-kit 0.12` 的严格超集设计系统与原生 Rust / GPUI 通用组件库，包含零 UI 四端可编程设计内核 `norel-design`、经 `backend.rs` 单一能力缝解耦且零 `PresetId` 分支 / 零 `syntect` 的组件库 `norel-ui`，以及 14 页三栏可视化工作台 `norel-studio`。开箱提供 **6 大结构级分化设计语言** + 顺序无关 **`DesignPresetBuilder` / `ContrastReport`** 自定义风格引擎、**140/140 `ThemeColor` 全量投影**、HCT **`DataPalette`** 数据色盘、20 轴可组合 **`NorelScopeBox`** 单窗跨模式嵌套、全套 6 语言重型控件封装（`NorelDialog` / `NorelSheet` / `NorelPopover` / `NorelDropdownMenu` / `NorelSelect` / `NorelCombobox` / `NorelTableFrame` / `NorelTreeFrame` / `NorelChartCard`）、安全策展的 `Chart` / `Calendar` / `Dock` / `Diff` 超集重导出、零样板 **`NorelApp`** 桌面启动器与 5 套调用方数据驱动应用 Patterns；独显实测 `Private Working Set` 约 **21–28 MiB**（含表/树/三图同屏 `35.08 MiB`）、稳态空闲 CPU **0.00%**、拖边缩放 **100+ Hz**。
 
 ---
 
 ## Showcase
 
-| Tonal Dark — Settings Pattern (`--preset tonal --seed indigo --theme dark --page settings`) | Precision Dark — File Browser Pattern (`--preset precision --seed cobalt --theme dark --page files`) |
+| Swiss Light — 6-Language `NorelDialog` (`--preset swiss --theme light --page overlays --open-dialog`) | Swiss Light — `NorelChartCard` & HCT Charts (`--preset swiss --theme light --page lists`) |
 | :---: | :---: |
-| ![Norel Studio Settings Pattern (Tonal Dark Indigo)](docs/assets/studio-settings-tonal.png) | ![Norel Studio File Browser Pattern (Precision Dark Cobalt)](docs/assets/studio-files-precision.png) |
+| ![Norel Studio Six-Language Dialog (Swiss Light 2px Ink)](docs/assets/studio-dialog-swiss.png) | ![Norel Studio HCT AreaChart BarChart CandlestickChart (Swiss Light)](docs/assets/studio-charts-swiss.png) |
+
+| Paper Light — Nested `NorelScope` Split & 4+4 HCT Palette (`--preset paper --theme light --page materials`) | Standalone `NorelApp` — Custom 7th Style `"Studio Amber"` (`cargo run -p norel-ui --example custom_brand_theme`) |
+| :---: | :---: |
+| ![Norel Studio Nested NorelScope Split and HCT Palette (Paper Light)](docs/assets/studio-nested-scope-palette.png) | ![Standalone custom_brand_theme Example (Studio Amber + Nested NorelScopeBox)](docs/assets/example-custom-brand-theme.png) |
+
+| Tactile Light — Industrial Hardware Controls (`--preset tactile --theme light --page controls`) | Swiss Light — 2px Ink & Hard-Offset Controls (`--preset swiss --theme light --page controls`) |
+| :---: | :---: |
+| ![Norel Studio Industrial Hardware Controls (Tactile Light Signal)](docs/assets/studio-controls-tactile.png) | ![Norel Studio Swiss Grid Controls (Swiss Light HardOffset)](docs/assets/studio-controls-swiss.png) |
+
+| Swiss Light — Lists & Data Primitives Kit (`--preset swiss --theme light --page lists`) | Atmosphere Dark Mica — Styles & Materials (`--preset atmosphere --theme dark --backdrop mica --page materials`) |
+| :---: | :---: |
+| ![Norel Studio Lists & Data Primitives Kit (Swiss Light)](docs/assets/studio-lists-swiss.png) | ![Norel Studio Styles & Materials (Atmosphere Dark Mica)](docs/assets/studio-materials-atmosphere.png) |
+
+| Paper Light — Editorial Controls (`--preset paper --page controls`) | Atmosphere Dark Mica — Floating Island Controls (`--preset atmosphere --theme dark --backdrop mica --page controls`) |
+| :---: | :---: |
+| ![Norel Studio Editorial Controls (Paper Light Georgia Serif)](docs/assets/studio-controls-paper.png) | ![Norel Studio Floating Island Controls (Atmosphere Dark Mica)](docs/assets/studio-controls-atmosphere.png) |
+
+| Tonal Dark — Command Palette (`--preset tonal --theme dark --page workbench --open-palette`) | Precision Dark — File Browser Pattern (`--preset precision --seed cobalt --theme dark --page files`) |
+| :---: | :---: |
+| ![Norel Studio Command Palette (Tonal Dark Indigo)](docs/assets/studio-palette-tonal.png) | ![Norel Studio File Browser Pattern (Precision Dark Cobalt)](docs/assets/studio-files-precision.png) |
 
 | Tonal Dark — Chat & Agent Pattern (`--preset tonal --seed indigo --theme dark --page chat`) | Tonal Light Sage — Knowledge Workspace (`--preset tonal --seed sage --theme light --page knowledge`) |
 | :---: | :---: |
@@ -30,8 +50,8 @@ Norel is organized around three cohesive pillars (detailed in [docs/SUITE_BLUEPR
 
 | Pillar | Purpose | Location |
 | --- | --- | --- |
-| **Norel UI** | Composable native design system: 8-dimension `DesignPreset`, HCT tonal elevation, analytical springs, micro-feedback primitives, `NorelRoot` overlay lifecycle, and 5 reusable application patterns | [`foundation/`](foundation/README.md) |
-| **Norel Studio** | Three-pane native desktop workbench with Foundations / Components / Patterns navigation, live Inspector (preset, 5 curated seeds, Light/Dark/OLED, density, reduced motion), and JSON / compilable Rust export | [`apps/norel-studio`](apps/README.md) |
+| **Norel UI** | Strict `gpui-kit 0.12` superset & programmable design system: 6 structurally distinct `DesignPreset` languages + `DesignPresetBuilder` / `ContrastReport`, 140/140 `ThemeColor` sync, HCT `DataPalette` & `NamedPalette`, 20-axis `NorelScope` / `NorelScopeBox`, single `backend.rs` capability seam, zero `PresetId` widget branching, core primitives + 6-language heavy wrappers (`NorelDialog`, `NorelSheet`, `NorelPopover`, `NorelTooltip`, `NorelDropdownMenu`, `NorelSelect`, `NorelCombobox`, `NorelTableFrame`, `NorelTreeFrame`, `NorelChartCard`), curated `syntect`-free `Chart`/`Calendar`/`Dock`/`Diff` re-exports, `NorelApp` launcher, and 5 caller-driven patterns | [`foundation/`](foundation/README.md) |
+| **Norel Studio** | Three-pane native desktop workbench with 6 `ShellLayoutKind` topologies, 14 pages (`4` Foundations incl. Live Custom Theme Mixer, Nested `NorelScope` Split & HCT Palette Strip / `5` Components incl. 6-language Overlays, `DataTable`, `Tree` & 3 live HCT Charts / `5` Patterns), global `Ctrl/Cmd+K` command palette (`45` bilingual commands), live Inspector, and JSON / compilable Rust export | [`apps/norel-studio`](apps/README.md) |
 | **Norel Registry** *(Roadmap — Phase 4)* | Structured component & pattern catalog, project-level Design Contracts (`norel.toml` / `DESIGN.md`), compilable examples, and automated verification for humans & AI agents | [`docs/`](docs/SUITE_BLUEPRINT.md) |
 
 ### Workspace Crate Map
@@ -39,39 +59,49 @@ Norel is organized around three cohesive pillars (detailed in [docs/SUITE_BLUEPR
 ```text
 apps/norel-studio          Three-pane native Design System Studio + deterministic CLI anchors
   ↓
-foundation/norel-ui        GPUI adapter on gpui-kit 0.12 (gpui-fast default | gpui-pre alt; zero syntect)
+foundation/norel-ui        Strict gpui-kit 0.12 superset (140/140 sync, NorelApp, single backend.rs seam; 0 syntect)
   ↓
-foundation/norel-design    Zero-UI pure-Rust design kernel (Win / macOS / Linux / Android clean check)
+foundation/norel-design    Zero-UI programmable pure-Rust design kernel (Win / macOS / Linux / Android clean check)
 ```
 
-- **`foundation/norel-design`** — Pure Rust (`#![forbid(unsafe_code)]`, only `material-colors 0.5`, `serde`, `serde_json`; zero GPUI or OS FFI). Provides `StyleSpec` (5-step `SurfaceTokens` + WCAG-verified `ColorRoles`), `MotionSpec`, `FeedbackSpec`, `InteractionPolicy`, `PlatformCapabilities` (including Windows 11 Build `>= 22621` Mica capability with safe `Opaque` fallback), `NorelScope`, `DesignConfig` JSON/Rust export, logical `keymap`, and `pane` workspace intents.
-- **`foundation/norel-ui`** — Bridges `DesignPreset` into `gpui-component::Theme` across 6 synchronized channels (`colors`, `tokens`, `radius`, `shadow`, `focus_ring`, native `.SystemUIFont`, `Theme::motion`, and OS `reduce_motion`). Provides `NorelRoot` (real `gpui_base::Root` + scroll-bleed guard), `NorelSurface`, `NorelStableSlot`, layout-driven `NorelNavRail`, `NorelTitlebar`, `NorelFeedbackLayer` (click-origin ink ripple), `NorelSwitch` (built on `gpui_base::Switch` with M3 elastic thumb), `NorelExpand`, and 5 application patterns.
-- **`apps/norel-studio`** — Hosts all 11 Studio pages (`3` Foundations + `3` Components + `5` Patterns) with strict lazy initialization, collapsible `276px` Inspector, and deterministic CLI flags for reproducible screenshots and benchmarking.
+- **`foundation/norel-design`** — Pure Rust (`#![forbid(unsafe_code)]`, only `material-colors 0.5`, `serde`, `serde_json`; zero GPUI or OS FFI). Provides 6 structurally distinct presets (`Precision`, `Tonal`, `Paper`, `Atmosphere`, `Tactile`, `Swiss`), 6 curated seeds (`Indigo`, `Cobalt`, `Sage`, `Terracotta`, `Rose`, `Signal #E85D04`) + Custom Hex, order-independent `DesignPresetBuilder` (`DesignPreset::custom` / `builder`) + `ContrastReport` (`WCAG AAA/AA/Data`), `BorderStyle` (5 structural paradigms), HCT `DataPalette` (8 categorical series `>= 3.0:1` + `>= 90°` adjacent hue spread + `bullish`/`bearish`/`grid`) & `NamedPalette` (6 base+light pairs), 20-axis composable `NorelScope` (`from_preset`, `merge`, `apply_to_preset`), `MotionSpec`, `FeedbackSpec`, `InteractionPolicy`, `PlatformCapabilities::windows_runtime`, `DesignConfig` JSON/Rust export, logical `keymap`, and `pane` workspace intents.
+- **`foundation/norel-ui`** — Strict `gpui-kit 0.12` superset isolating all `backend-gpui-*` differences behind a single internal `backend.rs` capability seam with **zero `PresetId` widget branching** and **zero `syntect`**. Synchronizes **140/140 `ThemeColor`** fields (`theme_colors.rs` + `NorelDataPalette` / `active_chart_palette`, plus `notification.margins.top` & `list.active_highlight`), provides honest subtree scoping (`NorelScopeBox`, `resolve_scoped_preset`, `scoped_surface_bg`, `scoped_heading_font`), exports the full 6-language core kit + heavy component wrappers (`NorelDialog`, `NorelSheet` with `norel_sheet_leading_edge`, `NorelPopover` with universal `TriggerBox` and zero `paint_path`, `NorelTooltip`, `NorelDropdownMenu`/`NorelMenuItem`, `NorelSelect`/`NorelCombobox`, `NorelTableFrame`, `NorelTreeFrame`, `NorelChartCard`), curated `syntect`-free upstream re-exports (`Chart`, `plot`, `Calendar`/`DatePicker`/`TimeField`, `Dock`, `Diff`, `ColorPicker`, `HoverCard`, `Pagination`, `Rating`, `Carousel`, `Collapsible`, `Clipboard`, `DescriptionList`), zero-boilerplate `NorelApp` desktop launcher (with Win11 MSVC ComCtl32 v6 manifest embedding for examples), 3 standalone examples, and 5 caller-driven patterns.
+- **`apps/norel-studio`** — Hosts all 6 layout topologies across 14 lazily initialized Studio pages (including Live Custom Theme Mixer + `ContrastReport`, Dark Tactile / Light Paper Nested `NorelScope` Split, HCT Data & Named Palette swatch strip, `NorelScope`-backed 6-preset comparison cards, upgraded 6-language Overlays, real `DataTable` + `Tree` + `AreaChart` / `BarChart` / `CandlestickChart`, and 5 Patterns), global `Ctrl/Cmd+K` palette (`45` bilingual commands), collapsible Inspector, and deterministic CLI anchors.
 
 ---
 
-## Design Presets & Production Patterns
+## Design Languages, Core Kit & Production Patterns
 
-### Cohesive Design Presets (`Precision` vs `Tonal`)
+### Six Structurally Distinct Design Languages
 
-| Dimension | `Precision` | `Tonal` |
-| --- | --- | --- |
-| **Target Apps** | IDEs, Git clients, Terminals, CAD, Agent workbenches | Modern productivity, Notes, Settings, AI & Knowledge tools |
-| **Surfaces** | Crisp `1px` `outline_variant` hairlines, high-contrast graphite / paper | Borderless 5-level `material-colors` HCT `Surface Container` ladder (`#000000` in OLED) |
-| **Geometry** | Tight radii (`4–8px`), `Compact` default density, `200px` collapsible sidebar | Soft radii (`12–20px`), `Standard` default density, `80px` spring-pill `TonalNavRail` |
-| **Motion & Feedback** | Critically damped (`ζ >= 1.0`), snappy zero-overshoot controls | Expressive analytical springs, click-origin ink ripple, elastic `52×30px` `NorelSwitch` |
+| Dimension | `Precision` | `Tonal` | `Paper` | `Atmosphere` | **`Tactile`** | **`Swiss`** |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Aesthetic & Defaults** | IDE / pro tools · `Dark` · `Cobalt` · `Compact` | Material You · `Dark` · `Indigo` · `Standard` | Editorial reading · `Light` · `Terracotta` · `Comfortable` | Translucent glass · `Dark` · `Sage` · `Mica` | Anodized hardware · `Light` · **`Signal`** (`#E85D04`) · `Standard` | Swiss grid / neo-brutalist · `Light` · `Rose` · `Standard` |
+| **Shell & Nav** | `DockedGrid` (`0px`) · `ExpandedSidebar` (`2px` tick) | `TonalBlocks` (`20px` cutout) · `80px` `TonalNavRail` | `EditorialCanvas` (`820px`) · zero-box `EditorialNav` | `FloatingIsland` (`8px` gap) · Mica `FloatingGlassRail` | `HardwareChassis` (`6px` seam) · `HardwareRail` (well + `6px` LED) | `SwissGrid` (`2px` ink rules) · `GridIndex` (`01..14` + inverted block) |
+| **Surfaces & Cards** | `HairlineBox` (`6px`, `1px` border) | `BorderlessTonal` (`20px`, 5-level HCT) | `EditorialRule` (top/bottom `1px` rules, `#FAF7F1`) | `SpecularGlass` (`14px`, 6-tier Mica `16–78%` + `1px` rim) | `BeveledChassis` (`8px`, `1px` aluminum top rim + `2px` chamfer) | `HardOffsetCard` (`0px`, `2px` ink border + `3px` zero-blur `HardOffset`) |
+| **Controls & Inputs** | `SharpOutlined` · `CrispBox` · `MechanicalCompact` | `TonalPill` (`999px`) · `FilledPill` · `MaterialElastic` | `InkStamp` · `UnderlineRule` · `EditorialInk` | `FrostedGlass` · `GlassField` · `FrostedGlass` | `RaisedKeycap` (`2px` lip) · `RecessedWell` · `HardwareRocker` (LED) | `HardOffsetBlock` (`3px` shadow) · `BoldGridBox` · `BrutalistToggle` |
+| **Interaction & Type** | `MechanicalCrisp` · sans `12.5px` (`32px` bar) | `ElasticRipple` · sans `13.5px` (`42px` bar) | `InkCrossFade` · **Georgia/New York serif** (`44px` masthead) | `SpecularSpotlight` (18-ring SDF) · sans `13.5px` (`40px` bar) | `PhysicalDetent` (`0%` idle) · sans `13.0px` (`38px` bar) | `HardOffsetPress` (`0%` idle) · bold display `24px` (`40px` `2px`-ruled bar) |
 
-Both presets support **`Light` / `Dark` / `OLED`**, **5 curated HCT seeds** (`Indigo`, `Cobalt`, `Sage`, `Terracotta`, `Rose` + `Custom`), **`Compact` / `Standard` / `Comfortable`** density, and **`System` / `Reduce` / `Allow`** Reduced Motion — with all 30 preset/seed/mode combinations guarded by automated WCAG contrast tests.
+All 6 languages support **`Light` / `Dark` / `OLED`** (OLED strictly enforces `#000000` `Opaque`), **6 curated HCT seeds (`Indigo`, `Cobalt`, `Sage`, `Terracotta`, `Rose`, `Signal`) + live Custom `#RRGGBB` Hex Seed**, **`Compact` / `Standard` / `Comfortable`** density, and **`System` / `Reduce` / `Allow`** Reduced Motion — guarded by **198 automated WCAG/OLED proofs** (`108` built-in `6×6×3` + `90` extreme custom hex `6×5×3`) plus worst-case 6-tier breathing `Atmosphere` DWM compositing proofs.
 
-### Five Production Application Patterns (`norel_ui::patterns`)
+### General-Purpose Core Kit & Superset Heavy Wrappers (`norel_ui`)
 
-Every pattern is a real reusable GPUI `Entity` in `foundation/norel-ui/src/patterns/` with responsive folding down to **`720×520`** (`0px` clipping):
+All primitives and heavy wrappers adapt automatically to all 6 design languages and custom `DesignPresetBuilder` styles via `StyleSpec` tokens (zero `PresetId` checks, zero `paint_path`, zero permanent `FastRoundedClip`, `0.00%` settled idle CPU):
 
-1. **`MiniWorkbench`** — 10,000-row virtualized `uniform_list` diagnostic stream, live IME filter, `TabBar::underline()` filters, resizable inspector (`Detail` sheet `< 680px`), `NorelRoot` Dialog/Sheet/Toast workflows.
-2. **`SettingsPattern`** — 4 categories (`Appearance`, `Behavior`, `Keybindings`, `Network`), 12 editable settings (`NorelSwitch`, `NorelStableSlot` pills, `Slider`, `Input`), bilingual EN/中文 cross-category search, `NorelExpand` unsaved-changes bar (`Reset` / `Apply`), top underline tabs `< 680px`.
-3. **`FileBrowserPattern`** — 204-entry deterministic workspace tree with zero per-row heap churn, clickable wrapping breadcrumbs, live filter, multi-column sorting (`Name` / `Kind` / `Size` / `Modified`), virtualized list in Structural Inset Framing, collapsible source preview (`Preview` sheet `< 680px`).
-4. **`ChatAgentPattern`** — Collapsible thread sidebar (`Threads` sheet `< 680px`), distinct User/Assistant surfaces, per-message `NorelExpand` tool-call/reasoning traces, clipboard code cards (`NorelStableSlot` `Copy`/`Copied`), and Enter-to-send composer with `Fast` / `Balanced` / `Deep` modes.
-5. **`KnowledgePattern`** — Collapsible bilingual notebook tree + search (`Notes` sheet `< 680px`), optimal-measure `680px` reading canvas with Callout & interactive `Checkbox` checklist progress, live `Read` / `Edit` (`Textarea`) toggle syncing Markdown/TOC/stats, and collapsible right TOC (`>= 960px`).
+- **App Launch, Scoping & Chrome**: `NorelApp` (zero-boilerplate desktop launcher), `NorelRoot` (auto-chrome `open_dialog`/`open_sheet`/`push_toast`), `NorelScopeBox` (mixed-mode subtrees in one window), `NorelSurface`, `NorelTitlebar`, `NorelNavRail`, `NorelToolbar`, `NorelStatusBar`, `NorelInsetFrame`, `NorelSplitLayout`, `NorelFeedbackLayer` (6 interaction signatures including 18-ring zero-banding `SpecularSpotlight`), `NorelStableSlot`, `NorelExpand`, `NorelSmoothScroll` (zero-idle inertia scroll), `NorelDrawerReveal` (overshoot-free spring drawer).
+- **Overlays, Menus & Pickers**: `NorelDialog`, `NorelSheet` (with `norel_sheet_leading_edge` 2px Swiss bar), `NorelPopover` (universal `TriggerBox`, zero `paint_path`), `NorelTooltip`, `NorelDropdownMenu` / `NorelMenuItem`, `NorelSelect<D>`, `NorelCombobox<D>`, `NorelCommandPalette` (`0.00%` scroll bleed).
+- **Actions, Navigation & Forms**: `NorelButton`, `NorelSegmentedControl`, `NorelTabs` (`Auto` / `Underline` / `Pill` / `Segmented` / `Editorial`), `NorelBreadcrumb`, `NorelSwitch`, `NorelField`, `NorelCheckbox` (checked / indeterminate), `NorelRadioGroup`, `NorelInputFrame`, `NorelTextareaFrame` (IME-preserving), `NorelStepper` (`NorelStableSlot`-stabilized).
+- **Data Views, Charts & Feedback**: `NorelTableFrame` (`DataTable::bordered(false)`), `NorelTreeFrame`, `NorelChartCard` / `NorelChartLegendItem` (`active_chart_palette`), `NorelBadge` (6 semantic variants + dots/icons), `NorelChip` (multi-select + removable), `NorelProgress` (Linear + GPU-SDF Circular ring + gated indeterminate), `NorelDivider` (Horizontal/Vertical, Solid + GPU-quad Dashed + Labeled), `NorelCallout` (5 tones + action/close), `NorelAvatar`, `NorelListRow`, `NorelKbd`, `NorelSkeleton` (static-default), `NorelEmptyState`, plus curated `syntect`-free `gpui-component 0.12` superset re-exports (`Chart` 7 types, `plot`, `Calendar`/`DatePicker`/`TimeField`, `Dock`, `Diff`, `ColorPicker`, `HoverCard`, `Pagination`, `Rating`, `Carousel`, `Collapsible`, `Clipboard`, `DescriptionList`).
+
+### Five Caller-Driven Production Patterns (`foundation/norel-ui/src/patterns/`)
+
+All 5 patterns export typed public data models, keep `::new` backward-compatible (`::demo`), provide domain-neutral data (zero engine-quirk copy), support caller data injection & callbacks, and fold cleanly down to **`720×520`** (`0px` clipping):
+
+1. **`MiniWorkbench`** — `::demo` / `::with_entries(Vec<DiagnosticEntry>)`, `.on_select` / `.on_change`; 10k-row virtualized `uniform_list`, live IME filter, `NorelTabs` filters, resizable inspector (`Detail` sheet `< 680px`), `NorelRoot` Dialog/Sheet/Toast workflows.
+2. **`SettingsPattern`** — `SettingsModel::with_values`, `::demo` / `::with_model`, `.on_change` / `.on_apply`; 4 categories, 12 editable settings, bilingual search, bottom `NorelExpand` commit bar + zero-shift `NorelStableSlot` dirty pills, narrow `NorelTabs` `< 680px`.
+3. **`FileBrowserPattern`** — `FileBrowserModel::from_nodes`, `::demo` / `::with_model`, `.on_select`; 204-entry deterministic tree, wrapping breadcrumbs, multi-column sorting, virtualized inset list, collapsible source preview (`Preview` sheet `< 680px`).
+4. **`ChatAgentPattern`** — `ChatAgentModel::from_threads`, `::demo` / `::with_model`, `.assistant_name` / `.on_send` / `.on_select_thread`; collapsible threads (`Threads` sheet `< 680px`), 6-`CardStyle` user/assistant surfaces, `NorelExpand` tool traces, clipboard code cards, Enter-to-send composer.
+5. **`KnowledgePattern`** — `KnowledgeModel::from_docs`, `::demo` / `::with_model`, `.on_select` / `.on_change`; bilingual notebook tree (`Notes` sheet `< 680px`), `680px` reading canvas with Callout & interactive checklists, live `Read`/`Edit` Markdown sync, collapsible TOC (`>= 960px`).
 
 ---
 
@@ -80,7 +110,20 @@ Every pattern is a real reusable GPUI `Entity` in `foundation/norel-ui/src/patte
 ### Prerequisites
 
 - **Rust** stable toolchain supporting **Edition 2024** (Rust 1.85+; verified on `rustc 1.100.1`)
-- **Windows 10/11 (MSVC)** for full native desktop execution of `norel-studio` (macOS & Linux CI verify `norel-design` pure-Rust portability)
+- **Windows 10/11 (MSVC)** for full native desktop execution of `norel-studio` (macOS, Linux & Android targets verify `norel-design` pure-Rust portability)
+
+### Run Standalone `norel-ui` Examples (`NorelApp`)
+
+```bash
+# Minimal 6-language desktop app + Ctrl/Cmd+K command palette
+cargo run -p norel-ui --example hello_norel
+
+# Custom 7th style ("Studio Amber") via DesignPresetBuilder + ContrastReport + nested NorelScopeBox split
+cargo run -p norel-ui --example custom_brand_theme
+
+# Full 6-language Dialog, Sheet, Popover, Menu, Select, DataTable, Tree & HCT Charts
+cargo run -p norel-ui --example data_and_overlays
+```
 
 ### Run Norel Studio
 
@@ -88,12 +131,16 @@ Every pattern is a real reusable GPUI `Entity` in `foundation/norel-ui/src/patte
 # Default backend (gpui-fast) — Release build recommended
 cargo run --release -p norel-studio
 
-# Launch directly into a specific preset, seed, theme, or pattern
-cargo run --release -p norel-studio -- --preset tonal --seed indigo --theme dark --page settings
-cargo run --release -p norel-studio -- --preset precision --seed cobalt --theme dark --page files
-cargo run --release -p norel-studio -- --preset tonal --seed indigo --theme dark --page chat
-cargo run --release -p norel-studio -- --preset tonal --seed sage --theme light --page knowledge
-cargo run --release -p norel-studio -- --preset precision --theme dark --page workbench --inspector closed
+# Explore the 6 design languages, Signal seed, core component kits, backdrops, and command palette
+cargo run --release -p norel-studio -- --preset tactile --seed signal --page controls
+cargo run --release -p norel-studio -- --preset swiss --theme light --page controls
+cargo run --release -p norel-studio -- --preset swiss --theme light --page lists
+cargo run --release -p norel-studio -- --preset tactile --theme dark --page materials
+cargo run --release -p norel-studio -- --preset atmosphere --theme dark --backdrop mica --page controls
+cargo run --release -p norel-studio -- --preset paper --page overlays
+cargo run --release -p norel-studio -- --preset tonal --theme dark --page workbench --open-palette
+cargo run --release -p norel-studio -- --preset tonal --theme dark --seed #0D9488 --page colors
+cargo run --release -p norel-studio -- --preset precision --seed cobalt --theme dark --page files --inspector closed
 
 # Alternative GPUI backend (gpui-pre) — mutually exclusive feature flag
 cargo run --release -p norel-studio --no-default-features --features backend-gpui-pre
@@ -110,10 +157,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # Dual-backend verification (backend-gpui-pre)
-cargo check -p norel-studio --no-default-features --features backend-gpui-pre
-cargo test -p norel-ui --no-default-features --features backend-gpui-pre
+cargo clippy -p norel-ui -p norel-studio --no-default-features --features backend-gpui-pre --all-targets -- -D warnings
+cargo test -p norel-ui -p norel-studio --no-default-features --features backend-gpui-pre
 
-# Windows full 14-gate workspace audit (includes zero syntect, SPDX license check, 4-target core check)
+# Windows full 17-gate workspace audit (includes dual-backend --examples, zero syntect, SPDX license check, 4-target core check)
 pwsh -NoLogo -NoProfile -File tools/check_workspace.ps1 -RequireDualBackend
 ```
 
@@ -121,26 +168,27 @@ pwsh -NoLogo -NoProfile -File tools/check_workspace.ps1 -RequireDualBackend
 
 ## Verified Engineering Metrics
 
-Measured on **Windows 11** (`1518×959` @ 125% DPI, discrete RTX 4060 display, Release LTO build) using [`tools/bench_windows.ps1`](tools/README.md), [`tools/bench_resize.ps1`](tools/README.md), and [`tools/stress_phase2.ps1`](tools/README.md) (full tables in [docs/modules/04-phase3-patterns.md](docs/modules/04-phase3-patterns.md)):
+Verified on **Windows 11** Release LTO builds using [`tools/bench_windows.ps1`](tools/README.md), [`tools/bench_resize.ps1`](tools/README.md), and [`tools/stress_phase2.ps1`](tools/README.md) (full tables in [docs/modules/07-slice3-superset-ui-library.md](docs/modules/07-slice3-superset-ui-library.md), [docs/modules/06-slice2-general-ui-library.md](docs/modules/06-slice2-general-ui-library.md) & [docs/modules/05-slice1-ui-completeness.md](docs/modules/05-slice1-ui-completeness.md)):
 
 | Metric | `gpui-fast` (Default) | `gpui-pre` (Alt) | Gate |
 | --- | --- | --- | --- |
-| **Private Working Set** (all 5 patterns, idle) | **22.89 – 26.02 MiB** | **20.80 – 23.82 MiB** | `<= 30 MiB` |
-| **Settled Idle / Minimized Background CPU** | **0.00% / 0.00%** (`0 ms`) | **0.033% / 0.268%** | `< 1.0%` |
+| **Private Working Set** (RTX 4060 dGPU) | **22.89 – 27.71 MiB** *(core)* · **35.08 MiB** *(DataTable + Tree + 3 Charts)* | **20.80 – 23.82 MiB** *(Phase 3)* | Flat, 0 leak |
+| **Settled Idle / Charts / Spotlight CPU** | **0.00%** (`0.00 ms / 5.00 s` w/ DataTable + Tree + 3 Charts; **0.0000%** post-motion) · **0.00%** stress | **0.033% / 0.268%** *(Phase 3)* | `< 1.0%` |
 | **Modal Drag-Resize Cadence** (120 Hz display) | **100 – 105 Hz** sync paint | Baseline (~64 Hz) | Smooth, 0 flash |
-| **Overlay Scroll & Click Bleed-Through** (10k list) | **0.0%** (`Sheet` & `Dialog`) | **0.0%** | `< 0.5%` |
-| **Stress Memory Drift** (rapid click / nav retarget) | **-0.92 / -0.11 MiB** | **-1.35 / -0.35 MiB** | `<= +3.0 MiB` |
-| **Process Exit Hygiene** | **0 orphans** (`CleanExit`) | **0 orphans** | `0` |
-| **Safety & Dependency Hygiene** | `0` `unsafe`, `0` `unwrap`/`expect`, `0` `syntect`, `0` AGPL/GPL | Same | Enforced |
+| **Overlay & Palette Scroll Bleed-Through** (10k list) | **0.000%** (`Sheet`, `Dialog`, `NorelCommandPalette`) | **0.0%** (`Sheet` & `Dialog`) | `< 0.5%` |
+| **Stress Memory Drift** (`stress_phase2.ps1`, Slice 3.5) | **-1.22 / +1.20 MiB** *(Motion / Nav)* · **0** orphans | **-1.35 / -0.35 MiB** *(Phase 3)* | `<= +3.0 MiB` |
+| **Theme Synchronization & Standalone Examples** | **140/140** `ThemeColor` tokens (exhaustive sentinel) · **3/3** examples (`0` `0xC0000139`) | **140/140** tokens · **3/3** examples check | Enforced |
+| **Dual-Backend Gates & Workspace Tests** | **17/17** gates · **169/169** tests (`34` design / `109` ui / `26` studio) | **109 + 26** UI+Studio tests · `0` warnings | Enforced |
+| **Decoupling & Safety Hygiene** (`191` `.rs` files, all `<= 450` L) | **0 orphans**, single `backend.rs` seam, `0` `PresetId` in `norel-ui`, `0` `unsafe`/`unwrap`/`paint_path`/`syntect`/AGPL | Same | Enforced |
 
-> **Display Adapter Note**: On integrated UMA displays (e.g., Intel UHD), D3D11 triple-buffered swapchain and driver pools are accounted inside process `Private WS` (`+38–41 MiB`); see [docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md) for measurement methodology.
+> **Display Adapter Note**: On integrated UMA displays (e.g., `Intel(R) UHD Graphics`, Slice 2 Release `37.17 MB`), D3D11 triple-buffered swapchains and Intel UMD driver pools are accounted inside process `Private WS` (**`52.87 – 55.55 MiB`**, flat `min = avg = peak` with zero leak, vs `21–28 MiB` on discrete RTX 4060 VRAM); see [docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md) 附注 §2 for measurement methodology.
 
 ### Transparent Upstream Patch & Quirk Tracking
 
 This workspace currently carries **one strictly isolated temporary upstream patch** (`patches/gpui-fast-windows`, `Apache-2.0`, `4 files, +159/-13`, wired solely via root `[patch.crates-io]` and excluded from `[workspace.members]`) fixing two `gpui-fast-windows 0.1.20` bugs: a D3D11 depth-range restore bug after `FastRoundedClip` and Win32 modal drag-resize `ResizeBuffers` throttling.
 
 - Full patch rationale, unified diff ([`patches/gpui-fast-windows.patch`](patches/gpui-fast-windows.patch)), and 3-step upstream removal checklist: **[docs/PATCHES.md](docs/PATCHES.md)**
-- Versioned upstream backend quirks & isolation boundaries: **[docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md)**
+- Versioned upstream backend quirks & `backend.rs` isolation boundaries: **[docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md)**
 
 ---
 
@@ -151,6 +199,10 @@ This workspace currently carries **one strictly isolated temporary upstream patc
 - **Upstream Source Audit**: [docs/UPSTREAM_EVAL.md](docs/UPSTREAM_EVAL.md)
 - **Backend Quirks Ledger**: [docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md)
 - **Temporary Upstream Patches**: [docs/PATCHES.md](docs/PATCHES.md)
+- **Latest Acceptance Report (Slice 3 + 3.5 UX & Motion)**: [docs/modules/07-slice3-superset-ui-library.md](docs/modules/07-slice3-superset-ui-library.md)
+- **Slice 3 Superset UI Contracts**: [docs/modules/slice3-superset-contracts.md](docs/modules/slice3-superset-contracts.md)
+- **Slice 2 Acceptance Report**: [docs/modules/06-slice2-general-ui-library.md](docs/modules/06-slice2-general-ui-library.md)
+- **Slice 1 + 1B Acceptance Report**: [docs/modules/05-slice1-ui-completeness.md](docs/modules/05-slice1-ui-completeness.md)
 - **Milestone Reports & Frozen Contracts**: [docs/modules/README.md](docs/modules/README.md)
 - **Windows Benchmarks & Gate Scripts**: [tools/README.md](tools/README.md)
 
