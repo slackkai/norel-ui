@@ -29,7 +29,7 @@ use crate::nav_rail_items::{
 use crate::nav_rail_motion::{NavBoundsBook, NavRailMotion, RelativeSlot, precision_bar_height};
 use crate::nav_rail_styles::{build_editorial_stack, build_glass_stack, editorial_bookmark_height};
 use crate::scope::{control_scope, resolve_scoped_preset, scoped_surface_bg};
-use crate::smooth_scroll::NorelSmoothScroll;
+use crate::smooth_scroll::{NorelSmoothScroll, ScrollbarVisibility};
 use crate::theme_bridge::rgba_to_hsla;
 
 /// Navigation item rendered by [`NorelNavRail`].
@@ -258,7 +258,7 @@ impl RenderOnce for NorelNavRail {
             self.id,
             (self.header, self.footer),
             self.style,
-            (width, animating_w),
+            (width, animating_w, target_width),
             chrome,
             pad,
             body,
@@ -280,7 +280,7 @@ fn wrap_rail_shell(
     id: ElementId,
     (header, footer): (Option<AnyElement>, Option<AnyElement>),
     style_ref: StyleRefinement,
-    (width, animating_w): (f32, bool),
+    (width, animating_w, target_w): (f32, bool, f32),
     chrome: RailChrome,
     pad: RailPadding,
     body: AnyElement,
@@ -301,12 +301,13 @@ fn wrap_rail_shell(
         .child(hdr_expand)
         .child(
             NorelSmoothScroll::new(scroll_id)
+                .scrollbar_visibility(ScrollbarVisibility::for_rail_width(target_w))
                 .flex_1()
                 .min_h_0()
                 .pl(px(pad.left))
                 .pr(px(pad.right))
                 .pt(px(pad.top))
-                .pb(px(pad.bottom))
+                .pb(px(pad.bottom.max(10.0) + 6.0))
                 .child(body),
         )
         .when_some(footer, |d, ftr| {

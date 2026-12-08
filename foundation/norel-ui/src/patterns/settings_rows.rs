@@ -13,7 +13,7 @@ use norel_design::spec::SurfaceLevel;
 
 use super::settings::SettingsPattern;
 use super::settings_data::{SettingDescriptor, SettingId, SettingKind};
-use crate::feedback::NorelFeedbackLayer;
+use crate::segmented::{NorelSegmentItem, NorelSegmentedControl};
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::switch::NorelSwitch;
@@ -199,8 +199,7 @@ fn render_setting_control(
                 .into_any_element()
         }
         SettingKind::Choice { options } => {
-            render_choice_group(id, options, pattern.choice_value(id), preset, cx)
-                .into_any_element()
+            render_choice_group(id, options, pattern.choice_value(id), cx).into_any_element()
         }
         SettingKind::Slider {
             unit, max_sample, ..
@@ -226,57 +225,22 @@ fn render_choice_group(
     id: SettingId,
     options: &'static [&'static str],
     active_ix: usize,
-    preset: &DesignPreset,
     cx: &mut Context<SettingsPattern>,
 ) -> impl IntoElement + use<> {
-    let c = &preset.style.colors;
-    let radius = preset.style.radius.button.min(preset.style.radius.pill);
-    let mut group = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .max_w_full();
+    let items: Vec<NorelSegmentItem> = options
+        .iter()
+        .enumerate()
+        .map(|(ix, &label)| NorelSegmentItem::new(ix.to_string(), label))
+        .collect();
+    let selected = active_ix.min(options.len().saturating_sub(1)).to_string();
 
-    for (opt_ix, &label) in options.iter().enumerate() {
-        let sel = opt_ix == active_ix;
-        let bg = rgba_to_hsla(if sel {
-            c.primary_container
-        } else {
-            c.surfaces.surface_container_low
-        });
-        let fg = rgba_to_hsla(if sel {
-            c.on_primary_container
-        } else {
-            c.on_surface
-        });
-        let border = rgba_to_hsla(if sel { c.primary } else { c.outline_variant });
-
-        group = group.child(
-            div()
-                .rounded(px(radius))
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .child(
-                    NorelFeedbackLayer::new(("settings-choice", id.index() * 16 + opt_ix))
-                        .corner_radius(px(radius))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.on_choice(id, opt_ix, window, cx)
-                        }))
-                        .child(
-                            NorelStableSlot::label(label, [label])
-                                .center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(fg),
-                        ),
-                ),
-        );
-    }
-    group
+    NorelSegmentedControl::new(("settings-choice-seg", id.index()), items, selected)
+        .full_width(false)
+        .on_change(cx.listener(move |this, value: &SharedString, window, cx| {
+            if let Ok(opt_ix) = value.as_ref().parse::<usize>() {
+                this.on_choice(id, opt_ix, window, cx);
+            }
+        }))
 }
 
 fn render_slider_control(

@@ -2,31 +2,36 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
 use super::mini_workbench::MiniWorkbench;
 use super::mini_workbench_data::DiagnosticEntry;
 use super::mini_workbench_inspector::severity_colors;
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
+    apply_corner_radii, pattern_chrome_bg,
+};
+use crate::smooth_scroll::{ScrollbarVisibility, norel_slim_scrollbar};
 use crate::theme_bridge::{
-    active_backdrop_status, active_surface_bg, color_with_alpha, norel_mono_font, rgba_to_hsla,
+    active_backdrop_status, color_with_alpha, norel_mono_font, rgba_to_hsla,
 };
 
 pub(super) fn render_list_pane(
     wb: &MiniWorkbench,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<MiniWorkbench>,
 ) -> impl IntoElement + use<> {
     let colors = &preset.style.colors;
     let mono_font = norel_mono_font(cx);
     let row_h = preset.style.spacing.list_row_height;
     let preset_snapshot = preset.clone();
+    let chrome_snapshot = *chrome;
 
     let list = uniform_list(
         "wb-virtual-events",
@@ -46,6 +51,7 @@ pub(super) fn render_list_pane(
                     selected,
                     row_h,
                     &preset_snapshot,
+                    &chrome_snapshot,
                     &mono_font,
                     cx,
                 ));
@@ -56,16 +62,14 @@ pub(super) fn render_list_pane(
     .size_full()
     .track_scroll(wb.list_scroll_handle());
 
-    let (effective_backdrop, _) = active_backdrop_status(cx);
-    let is_translucent = effective_backdrop.is_translucent();
-    let border_alpha = if is_translucent {
-        preset.style.backdrop_alpha.border_alpha
-    } else {
-        1.0
-    };
-    let border = color_with_alpha(colors.outline_variant, border_alpha);
     let muted = rgba_to_hsla(colors.on_surface_muted);
-    let header_bg = rgba_to_hsla(active_surface_bg(SurfaceLevel::Low, cx));
+    let header_bg = pattern_chrome_bg(PatternSurface::Chrome, chrome, &preset.style, cx);
+    let list_bg = pattern_chrome_bg(PatternSurface::Content, chrome, &preset.style, cx);
+    let slim_sb = norel_slim_scrollbar(
+        wb.list_scroll_handle(),
+        ScrollbarVisibility::Auto,
+        &preset.style,
+    );
 
     div()
         .relative()
@@ -74,13 +78,11 @@ pub(super) fn render_list_pane(
         .min_h(px(0.0))
         .flex()
         .flex_col()
-        .when(!is_translucent, |this| {
-            this.bg(rgba_to_hsla(colors.surfaces.surface))
-        })
+        .bg(list_bg)
         .on_scroll(cx.listener(|this, _, _, cx| {
             this.record_background_scroll(cx);
         }))
-        .child(render_list_header(header_bg, border, muted))
+        .child(render_list_header(header_bg, muted, preset, chrome))
         .child(
             div()
                 .relative()
@@ -89,23 +91,32 @@ pub(super) fn render_list_pane(
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .child(list)
-                .child(Scrollbar::vertical(wb.list_scroll_handle())),
+                .when_some(slim_sb, |this, sb| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(sb.id("wb-list-scrollbar").viewport_from_layout()),
+                    )
+                }),
         )
 }
 
 fn render_list_header(
     bg: gpui_kit::Hsla,
-    border: gpui_kit::Hsla,
     muted: gpui_kit::Hsla,
+    preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
 ) -> impl IntoElement {
-    div()
+    let hdr = apply_corner_radii(
+        div().bg(bg),
+        PatternCorners::ALL.when(chrome.panel_gap > 0.0),
+        chrome.corner_radius.min(preset.style.radius.md),
+    );
+    apply_chrome_divider(hdr, PatternEdge::Bottom, chrome, &preset.style)
         .h(px(28.0))
         .flex_shrink_0()
         .px(px(10.0))
-        .overflow_hidden()
-        .border_b_1()
-        .border_color(border)
-        .bg(bg)
         .flex()
         .items_center()
         .gap(px(8.0))
@@ -138,8 +149,9 @@ fn render_list_header(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .overflow_hidden()
+                .overflow_x_hidden()
                 .whitespace_nowrap()
+                .text_ellipsis()
                 .child("DIAGNOSTIC STREAM"),
         )
         .child(
@@ -160,12 +172,13 @@ fn render_virtual_row(
     selected: bool,
     row_height: f32,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     mono_font: &SharedString,
     cx: &mut Context<MiniWorkbench>,
 ) -> AnyElement {
     let colors = &preset.style.colors;
-    let is_translucent = active_backdrop_status(cx).0.is_translucent();
-    let base_bg = virtual_row_base_bg(visible_ix, selected, is_translucent, preset);
+    let soft_surface = chrome.transparent_root || active_backdrop_status(cx).0.is_translucent();
+    let base_bg = virtual_row_base_bg(visible_ix, selected, soft_surface, preset);
     let hover_bg = color_with_alpha(colors.on_surface, preset.feedback.hover_opacity);
     let fg = if selected {
         rgba_to_hsla(colors.on_secondary_container)
@@ -173,7 +186,12 @@ fn render_virtual_row(
         rgba_to_hsla(colors.on_surface)
     };
     let muted = rgba_to_hsla(colors.on_surface_muted);
-    let border = color_with_alpha(colors.outline_variant, 0.45);
+    let border_alpha = if chrome.show_chrome_dividers {
+        0.45
+    } else {
+        0.30
+    };
+    let border = color_with_alpha(colors.outline_variant, border_alpha);
     let (sev_bg, sev_fg) = severity_colors(entry.severity, preset);
 
     div()
@@ -268,23 +286,21 @@ fn render_mono_cell(
         .text_color(color);
     let cell = match style {
         MonoCellStyle::Plain => cell,
-        MonoCellStyle::Clipped => cell.overflow_hidden(),
+        MonoCellStyle::Clipped => cell.overflow_x_hidden().text_ellipsis(),
         MonoCellStyle::RightAligned => cell.text_right(),
     };
     cell.whitespace_nowrap().child(text)
 }
 
 fn render_message_cell(message: &'static str, fg: gpui_kit::Hsla) -> impl IntoElement {
-    // Static bilingual message + hardware clip (no per-row `.text_ellipsis()`): avoids
-    // 20-26 DirectWrite CJK+Latin truncation re-shaping calls on every 1px resize frame
-    // while column 1 (`SEQ`) already displays the unique `#00001` identifier.
     div()
         .flex_1()
         .min_w(px(0.0))
         .text_size(px(12.0))
         .text_color(fg)
-        .overflow_hidden()
+        .overflow_x_hidden()
         .whitespace_nowrap()
+        .text_ellipsis()
         .child(message)
 }
 

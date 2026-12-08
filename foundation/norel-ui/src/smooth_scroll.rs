@@ -3,18 +3,23 @@
 //! `ScrollDelta::Lines` glides via a critically-damped spring (`ζ = 1.0`, `epsilon = 0.5px`) and
 //! stops propagation only when movable; `ScrollDelta::Pixels` and external offset mutations
 //! (scrollbar drag, `set_offset`, `scroll_to_bottom`) cancel/sync immediately.
+//!
+//! Scrollbars are slim overlays ([`norel_slim_scrollbar`]): transparent `8px` track,
+//! `3.5px` resting thumb widening to `5.5px` on hover/drag, revealed only while scrolling
+//! by default ([`ScrollbarVisibility::Auto`]) so they never sit as a static grey column.
 
 use std::mem::take;
 use std::time::Instant;
 
-use gpui_kit::component::{scroll::Scrollbar, v_flex};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use gpui_kit::component::v_flex;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement,
     Refineable as _, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, SpringState,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
-use norel_design::spec::SpringSpec;
+use norel_design::spec::{BorderStyle, SpringSpec, StyleSpec};
 
 use crate::expand::step_expand_spring;
 use crate::theme_bridge::active_design_preset;
@@ -96,6 +101,117 @@ impl SmoothScrollState {
     }
 }
 
+/// Overlay scrollbar reveal policy for [`NorelSmoothScroll`] and [`norel_slim_scrollbar`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollbarVisibility {
+    /// Slim overlay that gently reveals while scrolling, then fades away (recommended).
+    #[default]
+    Auto,
+    /// Reveal only while scrolling.
+    Scrolling,
+    /// Reveal while the pointer hovers the scroll area.
+    Hover,
+    /// Always painted (still slim).
+    Always,
+    /// Never painted; wheel / trackpad scrolling keeps working (narrow icon rails).
+    Hidden,
+}
+
+impl ScrollbarVisibility {
+    /// Upstream [`ScrollbarMode`] for this policy (`None` = do not mount a scrollbar).
+    #[must_use]
+    pub const fn mode(self) -> Option<ScrollbarMode> {
+        match self {
+            Self::Auto | Self::Scrolling => Some(ScrollbarMode::Scrolling),
+            Self::Hover => Some(ScrollbarMode::Hover),
+            Self::Always => Some(ScrollbarMode::Always),
+            Self::Hidden => None,
+        }
+    }
+
+    /// Rail / sidebar policy: narrow icon rails (`<= 110px`: 80px Tonal, 52–56px collapsed)
+    /// never paint a scrollbar over their pills; wider rails use slim scroll-only reveal.
+    #[must_use]
+    pub fn for_rail_width(target_width_px: f32) -> Self {
+        if target_width_px <= 110.0 {
+            Self::Hidden
+        } else {
+            Self::Scrolling
+        }
+    }
+}
+
+/// Slim overlay scrollbar geometry in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlimScrollbarMetrics {
+    /// Transparent hit-track width.
+    pub track_width: f32,
+    /// Resting thumb width.
+    pub thumb_width: f32,
+    /// Hovered / dragged thumb width.
+    pub thumb_hover_width: f32,
+    /// Thumb inset from the track's outer edge.
+    pub inset: f32,
+    /// Thumb corner radius (`999` capsule, `0` for Swiss `BoldInk` coherence).
+    pub radius: f32,
+}
+
+/// Resolves slim scrollbar geometry for the active preset.
+#[must_use]
+pub fn slim_scrollbar_metrics(style: &StyleSpec) -> SlimScrollbarMetrics {
+    SlimScrollbarMetrics {
+        track_width: 8.0,
+        thumb_width: 3.5,
+        thumb_hover_width: 5.5,
+        inset: 2.0,
+        radius: if style.border_style == BorderStyle::BoldInk {
+            0.0
+        } else {
+            999.0
+        },
+    }
+}
+
+/// Builds a slim, quiet overlay vertical [`Scrollbar`] for any scroll handle (plain
+/// [`ScrollHandle`], `UniformListScrollHandle`, virtual lists). Returns `None` for
+/// [`ScrollbarVisibility::Hidden`]. Thumb colors follow the theme's `scrollbar_thumb` tokens.
+///
+/// `#[track_caller]`: the default scrollbar id is the caller's location (chain `.id(..)` for
+/// loop-rendered lists).
+#[must_use]
+#[track_caller]
+pub fn norel_slim_scrollbar<H: ScrollbarHandle + Clone>(
+    handle: &H,
+    visibility: ScrollbarVisibility,
+    style: &StyleSpec,
+) -> Option<Scrollbar> {
+    let mode = visibility.mode()?;
+    let m = slim_scrollbar_metrics(style);
+    let clear = transparent_black();
+    let sb = Scrollbar::vertical(handle).mode(mode).styles(|s| {
+        s.track(|t| t.width(px(m.track_width)).bg(clear).border_color(clear))
+            .track_hover(|t| t.bg(clear).border_color(clear))
+            .track_active(|t| t.bg(clear).border_color(clear))
+            .thumb(|t| {
+                t.width(px(m.thumb_width))
+                    .inset(px(m.inset))
+                    .radius(px(m.radius))
+                    .min_length(px(32.0))
+            })
+            .thumb_hover(|t| {
+                t.width(px(m.thumb_hover_width))
+                    .inset(px(m.inset))
+                    .radius(px(m.radius))
+            })
+            .thumb_active(|t| {
+                t.width(px(m.thumb_hover_width))
+                    .inset(px(m.inset))
+                    .radius(px(m.radius))
+            })
+    });
+    Some(sb)
+}
+
 fn resolve_response_ms(override_ms: Option<f32>, preset_ms: u32) -> u32 {
     let base = (preset_ms as f32).clamp(140.0, 220.0);
     override_ms
@@ -109,20 +225,21 @@ fn resolve_response_ms(override_ms: Option<f32>, preset_ms: u32) -> u32 {
 pub struct NorelSmoothScroll {
     id: ElementId,
     external_handle: Option<ScrollHandle>,
-    show_scrollbar: bool,
+    visibility: ScrollbarVisibility,
     response_ms_override: Option<f32>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
 
 impl NorelSmoothScroll {
-    /// Creates a smooth vertical scroll container keyed by `id` (overlay scrollbar on by default).
+    /// Creates a smooth vertical scroll container keyed by `id` (slim auto-revealing overlay
+    /// scrollbar by default).
     #[must_use]
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
             external_handle: None,
-            show_scrollbar: true,
+            visibility: ScrollbarVisibility::Auto,
             response_ms_override: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
@@ -136,10 +253,22 @@ impl NorelSmoothScroll {
         self
     }
 
-    /// Enables or hides the overlay vertical [`Scrollbar`] (default `true`).
+    /// Enables ([`ScrollbarVisibility::Auto`]) or hides the overlay vertical [`Scrollbar`]
+    /// (default `true`).
     #[must_use]
     pub fn scrollbar(mut self, show: bool) -> Self {
-        self.show_scrollbar = show;
+        self.visibility = if show {
+            ScrollbarVisibility::Auto
+        } else {
+            ScrollbarVisibility::Hidden
+        };
+        self
+    }
+
+    /// Sets the overlay scrollbar reveal policy (default [`ScrollbarVisibility::Auto`]).
+    #[must_use]
+    pub fn scrollbar_visibility(mut self, visibility: ScrollbarVisibility) -> Self {
+        self.visibility = visibility;
         self
     }
 
@@ -212,7 +341,8 @@ fn tick_canvas(h: ScrollHandle, st: Entity<SmoothScrollState>, ms: Option<u32>) 
 
 impl RenderOnce for NorelSmoothScroll {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p_ms = active_design_preset(cx).motion.spring_control.response_ms;
+        let preset = active_design_preset(cx);
+        let p_ms = preset.motion.spring_control.response_ms;
         let ms = resolve_response_ms(self.response_ms_override, p_ms);
         let h = self.external_handle.unwrap_or_else(|| {
             let k = (self.id.clone(), "smooth-scroll-handle");
@@ -263,57 +393,18 @@ impl RenderOnce for NorelSmoothScroll {
         // Plain non-rounded clip container: ZERO `FastRoundedClip` overhead.
         let mut outer = v_flex().relative().min_w_0().min_h_0().overflow_hidden();
         outer.style().refine(&outer_style);
+        let scrollbar = norel_slim_scrollbar(&h, self.visibility, &preset.style);
         outer
             .child(tick_canvas(h.clone(), st.clone(), Some(ms)))
             .child(vp)
             .child(tick_canvas(h.clone(), st, None))
-            .when(self.show_scrollbar, |d| {
-                let sb = Scrollbar::vertical(&h)
-                    .id((self.id.clone(), "scrollbar"))
-                    .viewport_from_layout();
+            .when_some(scrollbar, |d, sb| {
+                let sb = sb.id((self.id.clone(), "scrollbar")).viewport_from_layout();
                 d.child(div().absolute().inset_0().child(sb))
             })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    #[test]
-    fn wheel_spring_converges_clamps_bounds_and_syncs_external_offsets() {
-        let t0 = Instant::now();
-        let at = |ms| t0 + Duration::from_millis(ms);
-        let mut s = SmoothScrollState::at(0.0, t0);
-        assert!(!s.accumulate_wheel(0.0, 500.0, 60.0, t0));
-        assert!(s.accumulate_wheel(0.0, 500.0, -180.0, t0));
-        assert!(s.accumulate_wheel(0.0, 500.0, -450.0, t0) && s.target_depth == 500.0);
-        assert!(!s.accumulate_wheel(0.0, 500.0, -60.0, t0));
-
-        let mut y = 0.0_f32;
-        let mut min_y = 0.0_f32;
-        assert!((1..=120).any(|i| {
-            let Some((ny, anim)) = s.step(y, 500.0, 180, true, at(i * 16)) else {
-                return false;
-            };
-            (y, min_y) = (ny, min_y.min(ny));
-            !anim
-        }));
-        assert!((y + 500.0).abs() < 1e-4 && min_y >= -500.0 - 1e-4);
-        assert!(s.step(y, 500.0, 180, true, at(3000)).is_none());
-        assert!(s.accumulate_wheel(0.0, 800.0, -240.0, at(4000)));
-        assert!(s.step(0.0, 800.0, 180, true, at(4032)).is_some_and(|x| x.1));
-        assert!(s.step(-600.0, 800.0, 180, true, at(4048)).is_none());
-        assert!(!s.active && s.depth.position == 600.0 && s.target_depth == 600.0);
-        assert!(s.accumulate_wheel(-600.0, 800.0, 120.0, at(4064)));
-        assert_eq!(
-            s.step(-600.0, 800.0, 180, false, at(4080)),
-            Some((-480.0, false))
-        );
-        assert_eq!(resolve_response_ms(None, 90), 140);
-        assert_eq!(resolve_response_ms(None, 320), 220);
-        assert_eq!(resolve_response_ms(Some(160.0), 320), 160);
-    }
-}
+#[path = "smooth_scroll_tests.rs"]
+mod tests;

@@ -2,15 +2,15 @@
 //! with row right-click [`ContextMenuExt`] and fixed-width [`NorelStableSlot`] sort arrows.
 
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    UniformListScrollHandle, ViewElement, Window, div, px, uniform_list,
+    UniformListScrollHandle, ViewElement, Window, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use norel_design::{DesignPreset, SurfaceLevel};
-use norel_ui::NorelInsetFrame;
+use norel_ui::{NorelInsetFrame, ScrollbarVisibility, norel_slim_scrollbar};
 
 use super::lists_cards::{render_table_empty_body, render_table_footer, render_table_header};
 use super::lists_data::{
@@ -146,6 +146,8 @@ fn render_virtualized_rows(
     .h(px(248.0))
     .track_scroll(&scroll);
 
+    let slim_sb = norel_slim_scrollbar(&scroll, ScrollbarVisibility::Auto, &preset.style);
+
     // Plain rectangular overflow_hidden inside NorelInsetFrame (zero rounded+overflow_hidden).
     div()
         .relative()
@@ -154,7 +156,14 @@ fn render_virtualized_rows(
         .min_w(px(0.0))
         .overflow_hidden()
         .child(list)
-        .vertical_scrollbar(&scroll)
+        .when_some(slim_sb, |this, sb| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(sb.id("lists-structured-scrollbar").viewport_from_layout()),
+            )
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

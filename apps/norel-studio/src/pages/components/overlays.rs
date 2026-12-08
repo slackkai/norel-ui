@@ -2,17 +2,17 @@
 //! `NorelPopover`, `NorelDropdownMenu`, `NorelTooltip`, toast notifications, and `NorelCallout`.
 
 use gpui_kit::component::notification::NotificationType;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{IconName, Placement, h_flex, v_flex};
 use gpui_kit::{
     Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px, uniform_list,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use norel_design::{DesignPreset, SurfaceLevel, ToastLevel};
 use norel_ui::{
     NorelBadge, NorelBadgeVariant, NorelButton, NorelButtonVariant, NorelDropdownMenu,
     NorelMenuItem, NorelPopover, NorelRoot, NorelStableSlot, NorelSurface, NorelTooltip,
-    OpenCommandPalette,
+    OpenCommandPalette, ScrollbarVisibility, norel_slim_scrollbar,
 };
 
 use super::overlays_kit::{render_callouts_card, render_dividers_card};
@@ -283,14 +283,12 @@ fn render_notifications_card(preset: &DesignPreset, on_action: DemoActionHandler
 
 const OVERLAY_STAGE_ROW_COUNT: usize = 48;
 
-fn render_scroll_bleed_stage(
+fn render_scroll_bleed_rows(
     preset: &DesignPreset,
     state: &StudioDemoState,
     mono_font: &SharedString,
-) -> Div {
+) -> impl IntoElement {
     let colors = &preset.style.colors;
-    let inner_r = (preset.style.radius.card - 8.0).clamp(4.0, 12.0);
-    let well_pad_y = if inner_r >= 10.0 { 8.0 } else { 4.0 };
     let row_h = px(preset.style.spacing.list_row_height);
     let mono_px = px(preset.style.typography.mono_px);
     let body_px = px(preset.style.typography.body_px);
@@ -301,7 +299,7 @@ fn render_scroll_bleed_stage(
     let divider = color_with_alpha(colors.outline_variant, 0.4);
     let row_mono = mono_font.clone();
 
-    let rows = uniform_list(
+    uniform_list(
         "overlay-scroll-bleed-list",
         OVERLAY_STAGE_ROW_COUNT,
         move |range, _, _| {
@@ -343,8 +341,23 @@ fn render_scroll_bleed_stage(
     )
     .w_full()
     .h(px(210.0))
-    .track_scroll(&state.overlay_scroll);
+    .track_scroll(&state.overlay_scroll)
+}
 
+fn render_scroll_bleed_stage(
+    preset: &DesignPreset,
+    state: &StudioDemoState,
+    mono_font: &SharedString,
+) -> Div {
+    let colors = &preset.style.colors;
+    let inner_r = (preset.style.radius.card - 8.0).clamp(4.0, 12.0);
+    let well_pad_y = if inner_r >= 10.0 { 8.0 } else { 4.0 };
+    let rows = render_scroll_bleed_rows(preset, state, mono_font);
+    let slim_sb = norel_slim_scrollbar(
+        &state.overlay_scroll,
+        ScrollbarVisibility::Auto,
+        &preset.style,
+    );
     let scroll_clip = div().w_full().min_w(px(0.0)).overflow_hidden().child(
         div()
             .relative()
@@ -352,7 +365,14 @@ fn render_scroll_bleed_stage(
             .h(px(210.0))
             .min_w(px(0.0))
             .child(rows)
-            .vertical_scrollbar(&state.overlay_scroll),
+            .when_some(slim_sb, |this, sb| {
+                this.child(
+                    div().absolute().inset_0().child(
+                        sb.id("overlay-scroll-bleed-scrollbar")
+                            .viewport_from_layout(),
+                    ),
+                )
+            }),
     );
     let scroll_well = div()
         .w_full()

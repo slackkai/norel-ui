@@ -14,6 +14,10 @@ Norel is a strict, engine-decoupled superset over `gpui-kit 0.12` pairing a zero
 
 ## Showcase
 
+| Tonal Dark — Chat & Agent Pattern (`--preset tonal --theme dark --page chat`) | Tonal Dark — File Browser Pattern (`--preset tonal --theme dark --page files`) |
+| :---: | :---: |
+| ![Norel Studio Chat & Agent Pattern (Tonal Dark Concentric Blocks)](docs/assets/studio-chat-tonal.png) | ![Norel Studio File Browser Pattern (Tonal Dark Concentric Blocks)](docs/assets/studio-files-tonal.png) |
+
 | Swiss Light — 6-Language `NorelDialog` (`--preset swiss --theme light --page overlays --open-dialog`) | Swiss Light — `NorelChartCard` & HCT Charts (`--preset swiss --theme light --page lists`) |
 | :---: | :---: |
 | ![Norel Studio Six-Language Dialog (Swiss Light 2px Ink)](docs/assets/studio-dialog-swiss.png) | ![Norel Studio HCT AreaChart BarChart CandlestickChart (Swiss Light)](docs/assets/studio-charts-swiss.png) |
@@ -34,13 +38,9 @@ Norel is a strict, engine-decoupled superset over `gpui-kit 0.12` pairing a zero
 | :---: | :---: |
 | ![Norel Studio Editorial Controls (Paper Light Georgia Serif)](docs/assets/studio-controls-paper.png) | ![Norel Studio Floating Island Controls (Atmosphere Dark Mica)](docs/assets/studio-controls-atmosphere.png) |
 
-| Tonal Dark — Command Palette (`--preset tonal --theme dark --page workbench --open-palette`) | Precision Dark — File Browser Pattern (`--preset precision --seed cobalt --theme dark --page files`) |
+| Tonal Dark — Command Palette (`--preset tonal --theme dark --page workbench --open-palette`) | Tonal Light Sage — Knowledge Workspace (`--preset tonal --seed sage --theme light --page knowledge`) |
 | :---: | :---: |
-| ![Norel Studio Command Palette (Tonal Dark Indigo)](docs/assets/studio-palette-tonal.png) | ![Norel Studio File Browser Pattern (Precision Dark Cobalt)](docs/assets/studio-files-precision.png) |
-
-| Tonal Dark — Chat & Agent Pattern (`--preset tonal --seed indigo --theme dark --page chat`) | Tonal Light Sage — Knowledge Workspace (`--preset tonal --seed sage --theme light --page knowledge`) |
-| :---: | :---: |
-| ![Norel Studio Chat & Agent Pattern (Tonal Dark Indigo)](docs/assets/studio-chat-tonal.png) | ![Norel Studio Knowledge Workspace Pattern (Tonal Light Sage)](docs/assets/studio-knowledge-light.png) |
+| ![Norel Studio Command Palette (Tonal Dark Indigo)](docs/assets/studio-palette-tonal.png) | ![Norel Studio Knowledge Workspace Pattern (Tonal Light Sage)](docs/assets/studio-knowledge-light.png) |
 
 ---
 
@@ -86,12 +86,12 @@ All 6 languages support **`Light` / `Dark` / `OLED`** (OLED strictly enforces `#
 
 ### General-Purpose Core Kit & Superset Heavy Wrappers (`norel_ui`)
 
-All primitives and heavy wrappers adapt automatically to all 6 design languages and custom `DesignPresetBuilder` styles via `StyleSpec` tokens (zero `PresetId` checks, zero `paint_path`, zero permanent `FastRoundedClip`, `0.00%` settled idle CPU):
+All primitives and heavy wrappers adapt automatically to all 6 design languages and custom `DesignPresetBuilder` styles via `StyleSpec` tokens (zero `PresetId` checks, zero permanent `FastRoundedClip`, `0.00%` settled idle CPU):
 
 - **App Launch, Scoping & Chrome**: `NorelApp` (zero-boilerplate desktop launcher), `NorelRoot` (auto-chrome `open_dialog`/`open_sheet`/`push_toast`), `NorelScopeBox` (mixed-mode subtrees in one window), `NorelSurface`, `NorelTitlebar`, `NorelNavRail`, `NorelToolbar`, `NorelStatusBar`, `NorelInsetFrame`, `NorelSplitLayout`, `NorelFeedbackLayer` (6 interaction signatures including 18-ring zero-banding `SpecularSpotlight`), `NorelStableSlot`, `NorelExpand`, `NorelSmoothScroll` (zero-idle inertia scroll), `NorelDrawerReveal` (overshoot-free spring drawer).
 - **Overlays, Menus & Pickers**: `NorelDialog`, `NorelSheet` (with `norel_sheet_leading_edge` 2px Swiss bar), `NorelPopover` (universal `TriggerBox`, zero `paint_path`), `NorelTooltip`, `NorelDropdownMenu` / `NorelMenuItem`, `NorelSelect<D>`, `NorelCombobox<D>`, `NorelCommandPalette` (`0.00%` scroll bleed).
 - **Actions, Navigation & Forms**: `NorelButton`, `NorelSegmentedControl`, `NorelTabs` (`Auto` / `Underline` / `Pill` / `Segmented` / `Editorial`), `NorelBreadcrumb`, `NorelSwitch`, `NorelField`, `NorelCheckbox` (checked / indeterminate), `NorelRadioGroup`, `NorelInputFrame`, `NorelTextareaFrame` (IME-preserving), `NorelStepper` (`NorelStableSlot`-stabilized).
-- **Data Views, Charts & Feedback**: `NorelTableFrame` (`DataTable::bordered(false)`), `NorelTreeFrame`, `NorelChartCard` / `NorelChartLegendItem` (`active_chart_palette`), `NorelBadge` (6 semantic variants + dots/icons), `NorelChip` (multi-select + removable), `NorelProgress` (Linear + GPU-SDF Circular ring + gated indeterminate), `NorelDivider` (Horizontal/Vertical, Solid + GPU-quad Dashed + Labeled), `NorelCallout` (5 tones + action/close), `NorelAvatar`, `NorelListRow`, `NorelKbd`, `NorelSkeleton` (static-default), `NorelEmptyState`, plus curated `syntect`-free `gpui-component 0.12` superset re-exports (`Chart` 7 types, `plot`, `Calendar`/`DatePicker`/`TimeField`, `Dock`, `Diff`, `ColorPicker`, `HoverCard`, `Pagination`, `Rating`, `Carousel`, `Collapsible`, `Clipboard`, `DescriptionList`).
+- **Data Views, Charts & Feedback**: `NorelTableFrame` (`DataTable::bordered(false)`), `NorelTreeFrame`, `NorelChartCard` / `NorelChartLegendItem` (`active_chart_palette`), `NorelBadge` (6 semantic variants + dots/icons), `NorelChip` (multi-select + removable), `NorelProgress` (Linear + hybrid SDF/Slug GPU Bézier Circular ring + permille spring transitions), `NorelDivider` (Horizontal/Vertical, Solid + GPU-quad Dashed + Labeled), `NorelCallout` (5 tones + action/close), `NorelAvatar`, `NorelListRow`, `NorelKbd`, `NorelSkeleton` (static-default), `NorelEmptyState`, plus curated `syntect`-free `gpui-component 0.12` superset re-exports (`Chart` 7 types, `plot`, `Calendar`/`DatePicker`/`TimeField`, `Dock`, `Diff`, `ColorPicker`, `HoverCard`, `Pagination`, `Rating`, `Carousel`, `Collapsible`, `Clipboard`, `DescriptionList`).
 
 ### Five Caller-Driven Production Patterns (`foundation/norel-ui/src/patterns/`)
 
@@ -176,10 +176,10 @@ Verified on **Windows 11** Release LTO builds using [`tools/bench_windows.ps1`](
 | **Settled Idle / Charts / Spotlight CPU** | **0.00%** (`0.00 ms / 5.00 s` w/ DataTable + Tree + 3 Charts; **0.0000%** post-motion) · **0.00%** stress | **0.033% / 0.268%** *(Phase 3)* | `< 1.0%` |
 | **Modal Drag-Resize Cadence** (120 Hz display) | **100 – 105 Hz** sync paint | Baseline (~64 Hz) | Smooth, 0 flash |
 | **Overlay & Palette Scroll Bleed-Through** (10k list) | **0.000%** (`Sheet`, `Dialog`, `NorelCommandPalette`) | **0.0%** (`Sheet` & `Dialog`) | `< 0.5%` |
-| **Stress Memory Drift** (`stress_phase2.ps1`, Slice 3.5) | **-1.22 / +1.20 MiB** *(Motion / Nav)* · **0** orphans | **-1.35 / -0.35 MiB** *(Phase 3)* | `<= +3.0 MiB` |
+| **Stress Memory Drift** (`stress_phase2.ps1`, Slice 3.6) | **+0.26 / +0.01 MiB** *(Motion / Nav)* · **0** orphans | **-1.35 / -0.35 MiB** *(Phase 3)* | `<= +3.0 MiB` |
 | **Theme Synchronization & Standalone Examples** | **140/140** `ThemeColor` tokens (exhaustive sentinel) · **3/3** examples (`0` `0xC0000139`) | **140/140** tokens · **3/3** examples check | Enforced |
-| **Dual-Backend Gates & Workspace Tests** | **17/17** gates · **169/169** tests (`34` design / `109` ui / `26` studio) | **109 + 26** UI+Studio tests · `0` warnings | Enforced |
-| **Decoupling & Safety Hygiene** (`191` `.rs` files, all `<= 450` L) | **0 orphans**, single `backend.rs` seam, `0` `PresetId` in `norel-ui`, `0` `unsafe`/`unwrap`/`paint_path`/`syntect`/AGPL | Same | Enforced |
+| **Dual-Backend Gates & Workspace Tests** | **17/17** gates · **178/178** tests (`34` design / `117` ui / `27` studio) | **117 + 27** UI+Studio tests · `0` warnings | Enforced |
+| **Decoupling & Safety Hygiene** (`195` `.rs` files, all `<= 450` L) | **0 orphans**, single `backend.rs` seam, `0` `PresetId` in `norel-ui`, `0` `unsafe`/`unwrap`/`syntect`/AGPL, slim scrollbars | Same | Enforced |
 
 > **Display Adapter Note**: On integrated UMA displays (e.g., `Intel(R) UHD Graphics`, Slice 2 Release `37.17 MB`), D3D11 triple-buffered swapchains and Intel UMD driver pools are accounted inside process `Private WS` (**`52.87 – 55.55 MiB`**, flat `min = avg = peak` with zero leak, vs `21–28 MiB` on discrete RTX 4060 VRAM); see [docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md) 附注 §2 for measurement methodology.
 
@@ -199,7 +199,7 @@ This workspace currently carries **one strictly isolated temporary upstream patc
 - **Upstream Source Audit**: [docs/UPSTREAM_EVAL.md](docs/UPSTREAM_EVAL.md)
 - **Backend Quirks Ledger**: [docs/BACKEND_QUIRKS.md](docs/BACKEND_QUIRKS.md)
 - **Temporary Upstream Patches**: [docs/PATCHES.md](docs/PATCHES.md)
-- **Latest Acceptance Report (Slice 3 + 3.5 UX & Motion)**: [docs/modules/07-slice3-superset-ui-library.md](docs/modules/07-slice3-superset-ui-library.md)
+- **Latest Acceptance Report (Slice 3 + 3.5 / 3.6 Craftsmanship & Motion)**: [docs/modules/07-slice3-superset-ui-library.md](docs/modules/07-slice3-superset-ui-library.md)
 - **Slice 3 Superset UI Contracts**: [docs/modules/slice3-superset-contracts.md](docs/modules/slice3-superset-contracts.md)
 - **Slice 2 Acceptance Report**: [docs/modules/06-slice2-general-ui-library.md](docs/modules/06-slice2-general-ui-library.md)
 - **Slice 1 + 1B Acceptance Report**: [docs/modules/05-slice1-ui-completeness.md](docs/modules/05-slice1-ui-completeness.md)

@@ -149,13 +149,21 @@ pub use patterns::{
     SettingsCategory, SettingsModel, SettingsPattern, SortDirection, TocHeading, ToolStepStatus,
     ToolTraceStep, WIDE_AUX_BREAKPOINT_PX, WorkbenchChannel, is_narrow_stage, is_wide_aux_stage,
 };
+pub use patterns::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternInset, PatternSurface,
+    apply_chrome_divider, apply_corner_radii, pattern_chrome_bg, pattern_root_style,
+    resolve_pattern_chrome, wrap_content_fade,
+};
 pub use picker::{NorelCombobox, NorelSelect};
 pub use progress::{NorelProgress, NorelProgressKind, NorelProgressTone};
 pub use root::NorelRoot;
 pub use scope::{NorelScopeBox, resolve_scoped_preset, scoped_heading_font, scoped_surface_bg};
 pub use segmented::{NorelSegmentItem, NorelSegmentSize, NorelSegmentedControl};
 pub use skeleton::NorelSkeleton;
-pub use smooth_scroll::NorelSmoothScroll;
+pub use smooth_scroll::{
+    NorelSmoothScroll, ScrollbarVisibility, SlimScrollbarMetrics, norel_slim_scrollbar,
+    slim_scrollbar_metrics,
+};
 pub use stable_slot::{NorelStableSlot, StableAlign};
 pub use surface::NorelSurface;
 pub use switch::{

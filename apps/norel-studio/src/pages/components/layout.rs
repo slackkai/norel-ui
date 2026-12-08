@@ -2,16 +2,17 @@
 //! translucent-safe `NorelInsetFrame`, nested 5-level `NorelSurface` + `NorelScope` pyramid,
 //! and borderless `Accordion::bordered(false)` + `Alert` + solid `Separator`.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::separator::Separator;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px, uniform_list,
+    Div, FontWeight, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use norel_design::{DesignPreset, SurfaceLevel};
 use norel_ui::{
     NARROW_PATTERN_BREAKPOINT_PX, NorelInsetFrame, NorelSplitLayout, NorelStableSlot, NorelSurface,
+    ScrollbarVisibility, norel_slim_scrollbar,
 };
 
 use super::layout_sections::{render_accordion_and_alerts_section, render_surface_pyramid_section};
@@ -382,6 +383,12 @@ fn build_inset_scrollport(
     .h(px(172.0))
     .track_scroll(&state.layout_inset_scroll);
 
+    let slim_sb = norel_slim_scrollbar(
+        &state.layout_inset_scroll,
+        ScrollbarVisibility::Auto,
+        &preset.style,
+    );
+
     div()
         .relative()
         .w_full()
@@ -389,5 +396,12 @@ fn build_inset_scrollport(
         .min_w(px(0.0))
         .overflow_hidden()
         .child(rows)
-        .vertical_scrollbar(&state.layout_inset_scroll)
+        .when_some(slim_sb, |this, sb| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(sb.id("layout-inset-scrollbar").viewport_from_layout()),
+            )
+        })
 }

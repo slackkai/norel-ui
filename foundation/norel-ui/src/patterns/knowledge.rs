@@ -1,30 +1,23 @@
 //! Interactive Knowledge / Notes workspace pattern built on `norel-ui` primitives and
-//! upstream `gpui-component` (`Input`, `Textarea`, `Checkbox`, `Button`, `Scrollbar`, `Sheet`).
+//! upstream `gpui-component` (`Input`, `Textarea`, `Checkbox`, `Button`, `Sheet`).
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
-    ScrollHandle, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollHandle,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
 use super::knowledge_data::{KnowledgeDoc, KnowledgeModel};
-use super::knowledge_view::{
-    open_notes_sheet, render_document_stage, render_notebook_sidebar, render_toc_panel,
-};
+use super::knowledge_toc::render_knowledge_toolbar;
+use super::knowledge_view::{render_document_stage, render_notebook_sidebar, render_toc_panel};
+use super::pattern_chrome::{pattern_root_style, resolve_pattern_chrome};
 use super::{
     StageTier, effective_stage_width, is_narrow_stage, is_wide_aux_stage, stage_width_probe,
 };
-use crate::stable_slot::NorelStableSlot;
-use crate::surface::NorelSurface;
-use crate::theme_bridge::{
-    active_design_preset, active_surface_bg, density_control_size, rgba_to_hsla,
-};
+use crate::drawer_reveal::NorelDrawerReveal;
+use crate::theme_bridge::active_design_preset;
 
 pub use super::knowledge_data::KnowledgeMode;
 
@@ -39,6 +32,7 @@ pub struct KnowledgePattern {
     mode: KnowledgeMode,
     sidebar_open: bool,
     toc_open: bool,
+    doc_fade_gen: u64,
     stage_width: Option<f32>,
     search_input: Entity<InputState>,
     editor_state: Entity<TextareaState>,
@@ -107,6 +101,7 @@ impl KnowledgePattern {
             mode: KnowledgeMode::Read,
             sidebar_open: true,
             toc_open: true,
+            doc_fade_gen: 0,
             stage_width: None,
             search_input,
             editor_state,
@@ -173,8 +168,24 @@ impl KnowledgePattern {
         &self.toc_scroll
     }
 
+    pub(super) const fn sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
+    pub(super) const fn toc_open(&self) -> bool {
+        self.toc_open
+    }
+
+    pub(super) const fn doc_fade_gen(&self) -> u64 {
+        self.doc_fade_gen
+    }
+
     pub(super) fn select_doc(&mut self, doc_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let switched = self.model.active_doc_id() != doc_id;
         if self.model.select_doc(doc_id) {
+            if switched {
+                self.doc_fade_gen = self.doc_fade_gen.saturating_add(1);
+            }
             if let Some(doc) = self.model.active_doc() {
                 let md = doc.markdown.clone();
                 self.editor_state
@@ -210,8 +221,15 @@ impl KnowledgePattern {
         }
     }
 
-    fn toggle_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = self.mode.toggle();
+    pub(super) fn set_mode(
+        &mut self,
+        next: KnowledgeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode == next {
+            return;
+        }
         match next {
             KnowledgeMode::Read => {
                 let latest = self.editor_state.read(cx).value().to_string();
@@ -230,15 +248,16 @@ impl KnowledgePattern {
             }
         }
         self.mode = next;
+        self.doc_fade_gen = self.doc_fade_gen.saturating_add(1);
         cx.notify();
     }
 
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
         cx.notify();
     }
 
-    fn toggle_toc(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_toc(&mut self, cx: &mut Context<Self>) {
         self.toc_open = !self.toc_open;
         cx.notify();
     }
@@ -246,147 +265,6 @@ impl KnowledgePattern {
     fn set_stage_width(&mut self, width: f32, cx: &mut Context<Self>) {
         self.stage_width = Some(width);
         cx.notify();
-    }
-
-    fn render_toolbar(
-        &self,
-        preset: &DesignPreset,
-        narrow: bool,
-        wide_aux: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let colors = &preset.style.colors;
-        let ctrl_size = density_control_size(preset.style.density);
-        let (notebook, title) = self
-            .model
-            .active_doc()
-            .map_or(("Notes".to_string(), "Untitled".to_string()), |d| {
-                (d.notebook.clone(), d.title.clone())
-            });
-
-        let left_btn = if narrow {
-            Button::new("know-open-notes-sheet")
-                .with_size(ctrl_size)
-                .outline()
-                .icon(IconName::BookOpen)
-                .label("Notes")
-                .on_click(cx.listener(|_, _, window, cx| {
-                    let entity = cx.entity();
-                    open_notes_sheet(entity, window, cx);
-                }))
-        } else {
-            let icon = if self.sidebar_open {
-                IconName::PanelLeftClose
-            } else {
-                IconName::PanelLeftOpen
-            };
-            Button::new("know-toggle-sidebar")
-                .with_size(ctrl_size)
-                .ghost()
-                .icon(icon)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-        };
-
-        NorelSurface::new(SurfaceLevel::Low)
-            .rounded_none()
-            .w_full()
-            .px(px(12.0))
-            .py(px(8.0))
-            .border_b_1()
-            .border_color(rgba_to_hsla(colors.outline_variant))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .min_w(px(0.0))
-                    .child(left_btn)
-                    .when(!narrow, |this| {
-                        this.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(rgba_to_hsla(colors.on_surface_muted))
-                                .whitespace_nowrap()
-                                .child(notebook),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronRight)
-                                .xsmall()
-                                .text_color(rgba_to_hsla(colors.on_surface_muted)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .text_size(px(preset.style.typography.body_px))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba_to_hsla(colors.on_surface))
-                            .child(title),
-                    ),
-            )
-            .child(self.render_toolbar_actions(preset, wide_aux, cx))
-    }
-
-    fn render_toolbar_actions(
-        &self,
-        preset: &DesignPreset,
-        wide_aux: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let colors = &preset.style.colors;
-        let ctrl_size = density_control_size(preset.style.density);
-        let is_edit = self.mode == KnowledgeMode::Edit;
-        let mode_btn = Button::new("know-mode-toggle")
-            .with_size(ctrl_size)
-            .when(is_edit, |b| b.primary())
-            .when(!is_edit, |b| b.outline())
-            .icon(if is_edit {
-                IconName::Eye
-            } else {
-                IconName::Replace
-            })
-            .child(NorelStableSlot::label(
-                if is_edit { "Read" } else { "Edit" },
-                KnowledgeMode::ALL_LABELS,
-            ))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_mode(window, cx)));
-
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                NorelStableSlot::label(self.mode.label(), KnowledgeMode::ALL_LABELS)
-                    .center()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(preset.style.radius.sm))
-                    .bg(rgba_to_hsla(colors.secondary_container))
-                    .text_color(rgba_to_hsla(colors.on_secondary_container))
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM),
-            )
-            .child(mode_btn)
-            .when(wide_aux, |this| {
-                let toc_icon = if self.toc_open {
-                    IconName::PanelRightClose
-                } else {
-                    IconName::PanelRightOpen
-                };
-                this.child(
-                    Button::new("know-toggle-toc")
-                        .with_size(ctrl_size)
-                        .ghost()
-                        .icon(toc_icon)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_toc(cx))),
-                )
-            })
     }
 }
 
@@ -397,28 +275,34 @@ fn this_markdown_changed(model: &KnowledgeModel, next: &str) -> bool {
 impl Render for KnowledgePattern {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preset = active_design_preset(cx);
+        let chrome = resolve_pattern_chrome(&preset.style);
         let stage_w = effective_stage_width(self.stage_width, window);
         let tier = StageTier::from_width(stage_w);
         let narrow = is_narrow_stage(stage_w);
         let wide_aux = is_wide_aux_stage(stage_w);
         let probe = stage_width_probe(cx.entity(), tier, Self::set_stage_width);
 
-        let sidebar =
-            (!narrow && self.sidebar_open).then(|| render_notebook_sidebar(self, &preset, cx));
-        let toolbar = self.render_toolbar(&preset, narrow, wide_aux, cx);
-        let stage = render_document_stage(self, &preset, narrow, cx);
-        let toc = (wide_aux && self.toc_open).then(|| render_toc_panel(self, &preset, cx));
+        let sidebar_drawer = NorelDrawerReveal::new(
+            "kn-notebooks-drawer",
+            !narrow && self.sidebar_open,
+            px(236.0),
+        )
+        .trailing_gap(px(chrome.panel_gap))
+        .child(render_notebook_sidebar(self, &preset, &chrome, cx));
 
-        div()
+        let toolbar = render_knowledge_toolbar(self, &preset, &chrome, narrow, wide_aux, cx);
+        let stage = render_document_stage(self, &preset, narrow, cx);
+        let toc_drawer =
+            NorelDrawerReveal::new("kn-toc-drawer", wide_aux && self.toc_open, px(228.0))
+                .leading_gap(px(chrome.panel_gap))
+                .child(render_toc_panel(self, &preset, &chrome, cx));
+
+        pattern_root_style(div(), &chrome, &preset.style, cx)
             .relative()
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(probe)
-            .when_some(sidebar, |this, pane| this.child(pane))
+            .child(sidebar_drawer)
             .child(
                 div()
                     .flex_1()
@@ -426,6 +310,7 @@ impl Render for KnowledgePattern {
                     .min_h(px(0.0))
                     .flex()
                     .flex_col()
+                    .when(chrome.panel_gap > 0.0, |d| d.gap(px(chrome.panel_gap)))
                     .child(toolbar)
                     .child(
                         div()
@@ -434,7 +319,7 @@ impl Render for KnowledgePattern {
                             .min_h(px(0.0))
                             .flex()
                             .child(stage)
-                            .when_some(toc, |this, pane| this.child(pane)),
+                            .child(toc_drawer),
                     ),
             )
     }

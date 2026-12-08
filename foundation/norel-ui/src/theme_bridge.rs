@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use gpui_kit::base::{Easing, ReduceMotionPreference, Spring, set_reduce_motion_preference};
-use gpui_kit::component::{MotionTokens, Size, Theme, ThemeMode as ComponentThemeMode};
+use gpui_kit::component::{
+    MotionTokens, Size, Theme, ThemeMode as ComponentThemeMode, scroll::ScrollbarMode,
+};
 use gpui_kit::{App, BoxShadow, Global, Hsla, SharedString, Window, point, px, rems, rgba};
 use norel_design::color::RgbaColor;
 use norel_design::pal::{BackdropCapability, BackdropFallbackReason, PlatformCapabilities};
@@ -199,7 +201,7 @@ pub fn apply_design_preset(preset: DesignPreset, window: Option<&mut Window>, cx
     let style = preset.style;
 
     Theme::update(cx, |theme| {
-        project_theme_colors(&mut theme.colors, &style.colors, style.mode.is_dark());
+        project_theme_colors(&mut theme.colors, &style);
 
         theme.radius = px(style.radius.md);
         theme.radius_lg = px(style.radius.lg);
@@ -208,6 +210,7 @@ pub fn apply_design_preset(preset: DesignPreset, window: Option<&mut Window>, cx
         theme.sheet.margin_top = px(style.spacing.titlebar_height);
         theme.notification.margins.top = px(style.spacing.titlebar_height + 16.0);
         theme.list.active_highlight = true;
+        theme.scrollbar_mode = ScrollbarMode::Scrolling;
 
         theme.font_family = ui_font;
         theme.mono_font_family = mono_font;

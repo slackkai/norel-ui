@@ -6,7 +6,7 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _, px, relative,
+    Styled as _, div, px, relative,
 };
 use norel_design::preset::DesignPreset;
 use norel_design::spec::SurfaceLevel;
@@ -15,12 +15,14 @@ use super::knowledge::KnowledgePattern;
 use super::knowledge_data::{
     CalloutTone, KnowledgeDoc, KnowledgeMode, MarkdownBlock, parse_markdown_blocks,
 };
+use super::pattern_chrome::wrap_content_fade;
+use crate::progress::NorelProgress;
 use crate::smooth_scroll::NorelSmoothScroll;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::theme_bridge::{color_with_alpha, density_control_size, norel_mono_font, rgba_to_hsla};
 
-pub(super) use super::knowledge_panels::{open_notes_sheet, render_notebook_sidebar};
+pub(super) use super::knowledge_panels::render_notebook_sidebar;
 pub(super) use super::knowledge_toc::render_toc_panel;
 
 /// Centered optimal-measure (`max_w(px(680.0))`) Read / Edit document canvas.
@@ -50,6 +52,18 @@ pub(super) fn render_document_stage(
     let checklist_card =
         render_checklist_card(doc, pattern.model().checklist_progress(), preset, cx);
 
+    let body = div()
+        .w_full()
+        .max_w(px(680.0))
+        .mx_auto()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(render_doc_header(doc, preset, &mono))
+        .child(render_callout(doc, preset))
+        .child(div().flex().flex_col().gap(px(10.0)).children(body_blocks))
+        .child(checklist_card);
+
     NorelSmoothScroll::new("know-read-scroll")
         .track_scroll(pattern.content_scroll())
         .flex_1()
@@ -57,19 +71,12 @@ pub(super) fn render_document_stage(
         .min_h(px(0.0))
         .px(pad_x)
         .py(px(18.0))
-        .child(
-            div()
-                .w_full()
-                .max_w(px(680.0))
-                .mx_auto()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(render_doc_header(doc, preset, &mono))
-                .child(render_callout(doc, preset))
-                .child(div().flex().flex_col().gap(px(10.0)).children(body_blocks))
-                .child(checklist_card),
-        )
+        .child(wrap_content_fade(
+            "kn-doc",
+            pattern.doc_fade_gen(),
+            cx.reduce_motion(),
+            body,
+        ))
         .into_any_element()
 }
 
@@ -85,20 +92,32 @@ fn render_edit_canvas(
     let mono = norel_mono_font(cx);
     let (words, minutes) = pattern.model().reading_stats();
 
-    div().flex_1().min_w(px(0.0)).min_h(px(0.0)).px(pad_x).py(px(14.0)).flex().flex_col()
+    let editor = div().w_full().max_w(px(680.0)).mx_auto().flex_1().min_h(px(0.0)).flex().flex_col().gap(px(10.0))
         .child(
-            div().w_full().max_w(px(680.0)).mx_auto().flex_1().min_h(px(0.0)).flex().flex_col().gap(px(10.0))
+            div().flex().flex_wrap().items_center().justify_between().gap(px(8.0))
+                .child(div().text_size(px(preset.style.typography.subheading_px)).font_weight(FontWeight::SEMIBOLD).text_color(rgba_to_hsla(colors.on_surface)).child(doc.title.clone()))
                 .child(
-                    div().flex().flex_wrap().items_center().justify_between().gap(px(8.0))
-                        .child(div().text_size(px(preset.style.typography.subheading_px)).font_weight(FontWeight::SEMIBOLD).text_color(rgba_to_hsla(colors.on_surface)).child(doc.title.clone()))
-                        .child(
-                            NorelStableSlot::label(format!("{words} words · ~{minutes} min"), ["99999 words · ~99 min"])
-                                .end().font_family(mono).text_size(px(11.0)).text_color(rgba_to_hsla(colors.on_surface_muted)),
-                        ),
-                )
-                .child(div().flex_1().min_h(px(180.0)).w_full().child(Textarea::new(pattern.editor_state()).with_size(ctrl_size).h(relative(1.0))))
-                .child(div().text_size(px(11.5)).text_color(rgba_to_hsla(colors.on_surface_muted)).child("Live Markdown editor: switch back to Read to inspect updated headings, stats, and TOC.")),
+                    NorelStableSlot::label(format!("{words} words · ~{minutes} min"), ["99999 words · ~99 min"])
+                        .end().font_family(mono).text_size(px(11.0)).text_color(rgba_to_hsla(colors.on_surface_muted)),
+                ),
         )
+        .child(div().flex_1().min_h(px(180.0)).w_full().child(Textarea::new(pattern.editor_state()).with_size(ctrl_size).h(relative(1.0))))
+        .child(div().text_size(px(11.5)).text_color(rgba_to_hsla(colors.on_surface_muted)).child("Live Markdown editor: switch back to Read to inspect updated headings, stats, and TOC."));
+
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .px(pad_x)
+        .py(px(14.0))
+        .flex()
+        .flex_col()
+        .child(wrap_content_fade(
+            "kn-doc",
+            pattern.doc_fade_gen(),
+            cx.reduce_motion(),
+            editor,
+        ))
         .into_any_element()
 }
 
@@ -345,20 +364,10 @@ fn render_checklist_card(
                 ),
         )
         .child(
-            div()
-                .w_full()
-                .h(px(6.0))
-                .rounded(px(3.0))
-                .bg(rgba_to_hsla(colors.surfaces.surface_container_highest))
-                .when(done > 0, |this| {
-                    this.child(
-                        div()
-                            .h_full()
-                            .w(relative(ratio.clamp(0.0, 1.0)))
-                            .rounded(px(3.0))
-                            .bg(rgba_to_hsla(colors.primary)),
-                    )
-                }),
+            NorelProgress::linear(ratio)
+                .id(("kn-check", doc.id))
+                .thickness(6.0)
+                .w_full(),
         )
         .child(div().flex().flex_col().gap(px(8.0)).children(items))
         .into_any_element()

@@ -4,7 +4,7 @@
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{App, Hsla};
 use norel_design::color::RgbaColor;
-use norel_design::spec::{ColorRoles, DataPalette, NorelScope};
+use norel_design::spec::{CardStyle, ColorRoles, DataPalette, NorelScope, StyleSpec};
 
 use crate::theme_bridge::{active_design_preset, color_with_alpha, rgba_to_hsla};
 
@@ -69,14 +69,15 @@ pub fn active_data_palette_for_scope(scope: Option<&NorelScope>, cx: &App) -> No
     NorelDataPalette::from_data_palette(&preset.style.colors.data)
 }
 
-pub(crate) fn project_theme_colors(out: &mut ThemeColor, roles: &ColorRoles, is_dark: bool) {
+pub(crate) fn project_theme_colors(out: &mut ThemeColor, style: &StyleSpec) {
+    let (roles, is_dark) = (&style.colors, style.mode.is_dark());
     let tint = if is_dark {
         RgbaColor::from_hex(0xFF_FF_FF)
     } else {
         RgbaColor::from_hex(0x00_00_00)
     };
     project_surface_and_accent(out, roles, is_dark, tint);
-    project_chrome_and_lists(out, roles, is_dark, tint);
+    project_chrome_and_lists(out, roles, style.card_style, is_dark, tint);
     project_status_triplets(out, roles, tint);
     project_data_and_named_palettes(out, roles);
 }
@@ -153,6 +154,7 @@ fn project_surface_and_accent(
 fn project_chrome_and_lists(
     out: &mut ThemeColor,
     roles: &ColorRoles,
+    card_style: CardStyle,
     is_dark: bool,
     tint: RgbaColor,
 ) {
@@ -186,7 +188,11 @@ fn project_chrome_and_lists(
     out.table_hover = out.list_hover;
     out.table_active = out.list_active;
     out.table_active_border = out.list_active_border;
-    out.table_row_border = rgba_to_hsla(roles.outline_variant);
+    out.table_row_border = if card_style == CardStyle::BorderlessTonal {
+        color_with_alpha(roles.outline_variant, 0.50)
+    } else {
+        rgba_to_hsla(roles.outline_variant)
+    };
 
     out.tab = rgba_to_hsla(s.surface_container_low);
     out.tab_foreground = rgba_to_hsla(roles.on_surface_muted);
@@ -211,8 +217,9 @@ fn project_chrome_and_lists(
     out.progress_bar = rgba_to_hsla(roles.primary);
 
     out.scrollbar = color_with_alpha(s.surface_container_low, 0.0);
-    out.scrollbar_thumb = color_with_alpha(roles.on_surface_muted, 0.34);
-    out.scrollbar_thumb_hover = color_with_alpha(roles.on_surface_muted, 0.56);
+    // Quiet at rest (slim overlay only reveals while scrolling), clearly legible when dragged.
+    out.scrollbar_thumb = color_with_alpha(roles.on_surface_muted, 0.22);
+    out.scrollbar_thumb_hover = color_with_alpha(roles.on_surface_muted, 0.45);
     out.skeleton = rgba_to_hsla(s.surface_container_high);
     out.drag_border = rgba_to_hsla(roles.primary);
     out.drop_target = color_with_alpha(roles.primary, 0.16);
@@ -288,7 +295,7 @@ mod tests {
     macro_rules! check_all_140_fields {
         ($colors:expr, $sentinel:expr, $preset:expr, $mode:expr; $($field:ident),+ $(,)?) => {{
             $($colors.$field = $sentinel;)+
-            project_theme_colors($colors, &$preset.style.colors, $mode.is_dark());
+            project_theme_colors($colors, &$preset.style);
             let mut count = 0usize;
             $(
                 assert_ne!(
@@ -342,6 +349,11 @@ mod tests {
                     magenta_light, cyan, cyan_light,
                 );
                 assert_eq!(checked, 140);
+                if preset.style.card_style == CardStyle::BorderlessTonal {
+                    assert!((colors.table_row_border.a - 0.50).abs() < 0.02);
+                } else {
+                    assert!(colors.table_row_border.a > 0.95);
+                }
                 let pal = NorelDataPalette::from_data_palette(&preset.style.colors.data);
                 assert_eq!(colors.chart_1, pal.series(0));
                 assert_eq!(pal.series(0), pal.series(8));
@@ -361,7 +373,7 @@ mod tests {
             for preset in &six_presets(mode) {
                 let roles = &preset.style.colors;
                 let mut colors = ThemeColor::default();
-                project_theme_colors(&mut colors, roles, mode.is_dark());
+                project_theme_colors(&mut colors, &preset.style);
                 assert_ne!(colors.switch, colors.switch_thumb);
                 let track = switch_track_rgba(roles, mode.is_dark());
                 assert!(track.contrast_ratio(roles.on_primary) >= 1.8);

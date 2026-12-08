@@ -9,15 +9,17 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
+    apply_corner_radii, pattern_chrome_bg,
+};
 use super::settings::SettingsPattern;
 use super::settings_data::{SETTING_COUNT, SettingsCategory};
 use crate::button::NorelButtonSize;
 use crate::expand::NorelExpand;
 use crate::feedback::NorelFeedbackLayer;
 use crate::stable_slot::NorelStableSlot;
-use crate::surface::NorelSurface;
 use crate::tabs::{NorelTabItem, NorelTabs, TabStyle};
 use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
 
@@ -27,27 +29,43 @@ pub(super) fn render_header(
     narrow: bool,
     match_count: usize,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<SettingsPattern>,
 ) -> impl IntoElement + use<> {
     let colors = &preset.style.colors;
     let ctrl_size = density_control_size(preset.style.density);
-    let fg = rgba_to_hsla(colors.on_surface);
-    let muted = rgba_to_hsla(colors.on_surface_muted);
+    let (fg, muted) = (
+        rgba_to_hsla(colors.on_surface),
+        rgba_to_hsla(colors.on_surface_muted),
+    );
     let mono_font = norel_mono_font(cx);
     let status = if pattern.is_searching() {
         format!("{match_count} / {SETTING_COUNT} matched")
     } else {
         format!("{SETTING_COUNT} settings · 4 groups")
     };
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::TOP
+    };
+    let hdr = apply_corner_radii(
+        div().bg(pattern_chrome_bg(
+            PatternSurface::Chrome,
+            chrome,
+            &preset.style,
+            cx,
+        )),
+        corners,
+        chrome.corner_radius,
+    );
 
-    NorelSurface::new(SurfaceLevel::Low)
-        .rounded_none()
+    apply_chrome_divider(hdr, PatternEdge::Bottom, chrome, &preset.style)
         .w_full()
+        .when(chrome.panel_gap > 0.0, |d| d.mb(px(chrome.panel_gap)))
         .px(px(14.0))
         .pt(px(10.0))
         .pb(px(if narrow { 4.0 } else { 10.0 }))
-        .border_b_1()
-        .border_color(rgba_to_hsla(colors.outline_variant))
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -112,19 +130,32 @@ pub(super) fn render_dirty_bar(
     is_dirty: bool,
     display_count: usize,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<SettingsPattern>,
 ) -> impl IntoElement + use<> {
     let c = &preset.style.colors;
     let ctrl_size = density_control_size(preset.style.density);
     let mono = norel_mono_font(cx);
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::BOTTOM
+    };
+    let bar_shell = apply_corner_radii(
+        div().bg(pattern_chrome_bg(
+            PatternSurface::Raised,
+            chrome,
+            &preset.style,
+            cx,
+        )),
+        corners,
+        chrome.corner_radius,
+    );
 
-    let bar = NorelSurface::new(SurfaceLevel::High)
-        .rounded_none()
+    let bar = apply_chrome_divider(bar_shell, PatternEdge::Top, chrome, &preset.style)
         .w_full()
         .px(px(14.0))
         .py(px(8.0))
-        .border_t_1()
-        .border_color(rgba_to_hsla(c.outline_variant))
         .flex()
         .flex_wrap()
         .items_center()
@@ -161,43 +192,51 @@ pub(super) fn render_dirty_bar(
                         .child("Pending edits ready to commit."),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    Button::new("settings-reset-btn")
-                        .with_size(ctrl_size)
-                        .outline()
-                        .icon(IconName::Undo2)
-                        .label("Reset")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.reset_changes(window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("settings-apply-btn")
-                        .with_size(ctrl_size)
-                        .primary()
-                        .icon(IconName::Check)
-                        .label("Apply")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.apply_changes(window, cx)),
-                        ),
-                ),
-        );
+        .child(render_dirty_actions(ctrl_size, cx));
 
     NorelExpand::new("settings-dirty-expand", is_dirty)
         .flex_shrink_0()
-        .child(bar)
+        .child(
+            div()
+                .w_full()
+                .when(chrome.panel_gap > 0.0, |d| d.pt(px(chrome.panel_gap)))
+                .child(bar),
+        )
+}
+
+fn render_dirty_actions(
+    ctrl_size: gpui_kit::component::Size,
+    cx: &mut Context<SettingsPattern>,
+) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            Button::new("settings-reset-btn")
+                .with_size(ctrl_size)
+                .outline()
+                .icon(IconName::Undo2)
+                .label("Reset")
+                .on_click(cx.listener(|this, _, window, cx| this.reset_changes(window, cx))),
+        )
+        .child(
+            Button::new("settings-apply-btn")
+                .with_size(ctrl_size)
+                .primary()
+                .icon(IconName::Check)
+                .label("Apply")
+                .on_click(cx.listener(|this, _, window, cx| this.apply_changes(window, cx))),
+        )
 }
 
 /// Renders the left category navigation sidebar used on medium/wide stages (`>= 680px`).
 pub(super) fn render_category_sidebar(
     pattern: &SettingsPattern,
+    is_dirty: bool,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<SettingsPattern>,
 ) -> impl IntoElement + use<> {
     let mono = norel_mono_font(cx);
@@ -205,15 +244,27 @@ pub(super) fn render_category_sidebar(
     for cat in SettingsCategory::ALL {
         stack = stack.child(render_sidebar_row(pattern, cat, preset, &mono, cx));
     }
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::BOTTOM_LEFT.when(!is_dirty)
+    };
+    let panel = apply_corner_radii(
+        div().bg(pattern_chrome_bg(
+            PatternSurface::Chrome,
+            chrome,
+            &preset.style,
+            cx,
+        )),
+        corners,
+        chrome.corner_radius,
+    );
 
-    NorelSurface::new(SurfaceLevel::Low)
-        .rounded_none()
+    apply_chrome_divider(panel, PatternEdge::Right, chrome, &preset.style)
         .w(px(212.0))
         .flex_shrink_0()
         .h_full()
         .min_h(px(0.0))
-        .border_r_1()
-        .border_color(rgba_to_hsla(preset.style.colors.outline_variant))
         .p(px(10.0))
         .child(stack)
 }

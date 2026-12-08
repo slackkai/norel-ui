@@ -1,31 +1,26 @@
 //! Interactive AI Chat / Agent conversation pattern built on `norel-ui` primitives and
-//! upstream `gpui-component` (`Input`, `Button`, `Scrollbar`, `Sheet`, `NotificationList`).
+//! upstream `gpui-component` (`Input`, `Button`, `Sheet`, `NotificationList`).
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use norel_design::pane::ToastLevel;
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
-use super::chat_agent_composer::render_composer;
+use super::chat_agent_composer::{render_chat_header, render_composer};
 use super::chat_agent_data::ChatAgentModel;
-use super::chat_agent_view::{open_threads_sheet, render_message_card, render_thread_sidebar};
+use super::chat_agent_view::{render_message_card, render_thread_sidebar};
+use super::pattern_chrome::{pattern_root_style, resolve_pattern_chrome, wrap_content_fade};
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
+use crate::drawer_reveal::NorelDrawerReveal;
 use crate::root::NorelRoot;
 use crate::smooth_scroll::NorelSmoothScroll;
-use crate::stable_slot::NorelStableSlot;
-use crate::surface::NorelSurface;
-use crate::theme_bridge::{
-    active_design_preset, active_surface_bg, density_control_size, norel_mono_font, rgba_to_hsla,
-};
+use crate::theme_bridge::active_design_preset;
 
 pub use super::chat_agent_data::AgentMode;
 
@@ -40,6 +35,7 @@ pub struct ChatAgentPattern {
     mode: AgentMode,
     sidebar_open: bool,
     copied_message_id: Option<u64>,
+    stream_fade_gen: u64,
     stage_width: Option<f32>,
     composer_input: Entity<InputState>,
     messages_scroll: ScrollHandle,
@@ -81,6 +77,7 @@ impl ChatAgentPattern {
             mode: AgentMode::Balanced,
             sidebar_open: true,
             copied_message_id: None,
+            stream_fade_gen: 0,
             stage_width: None,
             composer_input,
             messages_scroll: ScrollHandle::new(),
@@ -156,6 +153,7 @@ impl ChatAgentPattern {
     pub(super) fn create_thread(&mut self, cx: &mut Context<Self>) {
         self.model.create_thread();
         self.copied_message_id = None;
+        self.stream_fade_gen = self.stream_fade_gen.saturating_add(1);
         self.messages_scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -166,8 +164,12 @@ impl ChatAgentPattern {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let changed = self.model.active_thread_id() != thread_id;
         if self.model.select_thread(thread_id) {
             self.copied_message_id = None;
+            if changed {
+                self.stream_fade_gen = self.stream_fade_gen.saturating_add(1);
+            }
             if let Some(cb) = self.on_select_thread.clone() {
                 cb(thread_id, window, cx);
             }
@@ -215,7 +217,11 @@ impl ChatAgentPattern {
         cx.notify();
     }
 
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+    pub(super) const fn sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
+    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
         cx.notify();
     }
@@ -243,103 +249,6 @@ impl ChatAgentPattern {
         }
     }
 
-    fn render_header(
-        &self,
-        preset: &DesignPreset,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let colors = &preset.style.colors;
-        let ctrl_size = density_control_size(preset.style.density);
-        let mono_font = norel_mono_font(cx);
-        let title = self
-            .model
-            .active_thread()
-            .map_or("Conversation", |t| t.title.as_str())
-            .to_string();
-        let count_label = format!("{} msgs", self.model.active_message_count());
-        let left_btn = if narrow {
-            Button::new("chat-open-threads-sheet")
-                .with_size(ctrl_size)
-                .outline()
-                .icon(IconName::PanelLeftOpen)
-                .label("Threads")
-                .on_click(cx.listener(|_, _, window, cx| {
-                    let entity = cx.entity();
-                    open_threads_sheet(entity, window, cx);
-                }))
-        } else {
-            let icon = if self.sidebar_open {
-                IconName::PanelLeftClose
-            } else {
-                IconName::PanelLeftOpen
-            };
-            Button::new("chat-toggle-sidebar")
-                .with_size(ctrl_size)
-                .ghost()
-                .icon(icon)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-        };
-
-        NorelSurface::new(SurfaceLevel::Low)
-            .rounded_none()
-            .w_full()
-            .px(px(12.0))
-            .py(px(8.0))
-            .border_b_1()
-            .border_color(rgba_to_hsla(colors.outline_variant))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .min_w(px(0.0))
-                    .child(left_btn)
-                    .child(
-                        Icon::new(IconName::Bot)
-                            .small()
-                            .text_color(rgba_to_hsla(colors.primary)),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .text_size(px(preset.style.typography.body_px))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba_to_hsla(colors.on_surface))
-                            .child(title),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        NorelStableSlot::label(count_label, ["999 msgs"])
-                            .end()
-                            .font_family(mono_font)
-                            .text_size(px(preset.style.typography.caption_px))
-                            .text_color(rgba_to_hsla(colors.on_surface_muted)),
-                    )
-                    .when(narrow, |this| {
-                        this.child(
-                            Button::new("chat-header-new")
-                                .with_size(ctrl_size)
-                                .outline()
-                                .icon(IconName::Plus)
-                                .label("New")
-                                .on_click(cx.listener(|this, _, _, cx| this.create_thread(cx))),
-                        )
-                    }),
-            )
-    }
-
     fn render_stream(
         &self,
         preset: &DesignPreset,
@@ -360,6 +269,20 @@ impl ChatAgentPattern {
             }
         }
         let pad_x = if narrow { px(10.0) } else { px(18.0) };
+        let stream_stack = div()
+            .w_full()
+            .max_w(px(760.0))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .children(cards);
+        let faded_stream = wrap_content_fade(
+            "chat-stream",
+            self.stream_fade_gen,
+            cx.reduce_motion(),
+            stream_stack,
+        );
 
         NorelSmoothScroll::new("chat-message-stream")
             .track_scroll(&self.messages_scroll)
@@ -368,43 +291,33 @@ impl ChatAgentPattern {
             .min_h(px(0.0))
             .px(pad_x)
             .py(px(14.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(760.0))
-                    .mx_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .children(cards),
-            )
+            .child(faded_stream)
     }
 }
 
 impl Render for ChatAgentPattern {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preset = active_design_preset(cx);
+        let chrome = resolve_pattern_chrome(&preset.style);
         let stage_w = effective_stage_width(self.stage_width, window);
         let tier = StageTier::from_width(stage_w);
         let narrow = is_narrow_stage(stage_w);
+        let show_sidebar = !narrow && self.sidebar_open;
         let probe = stage_width_probe(cx.entity(), tier, Self::set_stage_width);
 
-        let sidebar =
-            (!narrow && self.sidebar_open).then(|| render_thread_sidebar(self, &preset, cx));
-        let header = self.render_header(&preset, narrow, cx);
+        let sidebar_drawer = NorelDrawerReveal::new("chat-sidebar-drawer", show_sidebar, px(236.0))
+            .trailing_gap(px(chrome.panel_gap))
+            .child(render_thread_sidebar(self, &preset, &chrome, cx));
+        let header = render_chat_header(self, &preset, &chrome, narrow, show_sidebar, cx);
         let stream = self.render_stream(&preset, narrow, cx);
-        let composer = render_composer(self, &preset, narrow, cx);
+        let composer = render_composer(self, &preset, &chrome, narrow, show_sidebar, cx);
 
-        div()
+        pattern_root_style(div(), &chrome, &preset.style, cx)
             .relative()
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
             .flex()
             .overflow_hidden()
-            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(probe)
-            .when_some(sidebar, |this, pane| this.child(pane))
+            .child(sidebar_drawer)
             .child(
                 div()
                     .flex_1()
@@ -412,6 +325,7 @@ impl Render for ChatAgentPattern {
                     .min_h(px(0.0))
                     .flex()
                     .flex_col()
+                    .when(chrome.panel_gap > 0.0, |d| d.gap(px(chrome.panel_gap)))
                     .child(header)
                     .child(stream)
                     .child(composer),

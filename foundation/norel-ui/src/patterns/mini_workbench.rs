@@ -8,10 +8,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{IconName, h_resizable, resizable_panel};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, UniformListScrollHandle, Window, div, px,
+    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use norel_design::pane::{IntentQueue, ToastLevel, WorkspaceIntent};
-use norel_design::spec::SurfaceLevel;
 
 use super::mini_workbench_data::{
     DiagnosticEntry, FilterTab, ScopeDemoMode, WORKBENCH_ROW_COUNT, WorkbenchChannel,
@@ -21,10 +21,14 @@ use super::mini_workbench_inspector::render_inspector_pane;
 use super::mini_workbench_list::render_list_pane;
 use super::mini_workbench_overlays::{open_workbench_dialog, open_workbench_sheet};
 use super::mini_workbench_toolbar::render_toolbar;
+use super::pattern_chrome::{
+    PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider, apply_corner_radii,
+    pattern_chrome_bg, pattern_root_style, resolve_pattern_chrome,
+};
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::nav_rail::{NorelNavItem, NorelNavRail};
 use crate::root::NorelRoot;
-use crate::theme_bridge::{active_design_preset, active_surface_bg, rgba_to_hsla};
+use crate::theme_bridge::active_design_preset;
 
 type EntryCallback = Rc<dyn Fn(DiagnosticEntry, &mut Window, &mut App) + 'static>;
 
@@ -36,6 +40,7 @@ pub struct MiniWorkbench {
     tab: FilterTab,
     query: String,
     selected_entry_ix: Option<usize>,
+    selection_gen: u64,
     scope_mode: ScopeDemoMode,
     search_input: Entity<InputState>,
     list_scroll: UniformListScrollHandle,
@@ -94,6 +99,7 @@ impl MiniWorkbench {
             tab: FilterTab::All,
             query: String::new(),
             selected_entry_ix,
+            selection_gen: 0,
             scope_mode: ScopeDemoMode::InheritGlobal,
             search_input,
             list_scroll: UniformListScrollHandle::new(),
@@ -209,6 +215,9 @@ impl MiniWorkbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.selected_entry_ix != Some(entry_ix) {
+            self.selection_gen = self.selection_gen.saturating_add(1);
+        }
         self.selected_entry_ix = Some(entry_ix);
         if let (Some(entry), Some(cb)) =
             (self.entries.get(entry_ix).copied(), self.on_select.clone())
@@ -285,44 +294,80 @@ impl MiniWorkbench {
             }
         }
     }
-}
-
-impl Render for MiniWorkbench {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let stage_w = effective_stage_width(self.stage_width, window);
-        let tier = StageTier::from_width(stage_w);
-        let narrow = is_narrow_stage(stage_w);
-        let probe = stage_width_probe(cx.entity(), tier, Self::set_stage_width);
-
+    fn render_nav_rail(
+        &self,
+        preset: &norel_design::preset::DesignPreset,
+        chrome: &super::pattern_chrome::PatternChromeMetrics,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let nav_items = vec![
             NorelNavItem::new("all", "All", IconName::LayoutDashboard).section("Streams"),
             NorelNavItem::new("runtime", "Runtime", IconName::Cpu).section("Streams"),
             NorelNavItem::new("network", "Network", IconName::Network).section("Streams"),
             NorelNavItem::new("security", "Security", IconName::TriangleAlert).section("Streams"),
         ];
+        let nav_corners = if chrome.panel_gap > 0.0 {
+            PatternCorners::ALL
+        } else {
+            PatternCorners::LEFT
+        };
+        apply_chrome_divider(
+            apply_corner_radii(
+                NorelNavRail::new("wb-nav-rail", nav_items, self.channel.id())
+                    .collapsed(narrow)
+                    .bg(pattern_chrome_bg(
+                        PatternSurface::Chrome,
+                        chrome,
+                        &preset.style,
+                        cx,
+                    ))
+                    .on_select(cx.listener(|this, id: &SharedString, _, cx| {
+                        this.channel = WorkbenchChannel::from_id(id.as_ref());
+                        this.recompute_filter();
+                        cx.notify();
+                    })),
+                nav_corners,
+                chrome.corner_radius,
+            ),
+            PatternEdge::Right,
+            chrome,
+            &preset.style,
+        )
+    }
+}
 
-        let nav = NorelNavRail::new("wb-nav-rail", nav_items, self.channel.id())
-            .collapsed(narrow)
-            .on_select(cx.listener(|this, id: &SharedString, _, cx| {
-                this.channel = WorkbenchChannel::from_id(id.as_ref());
-                this.recompute_filter();
-                cx.notify();
-            }));
+impl Render for MiniWorkbench {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preset = active_design_preset(cx);
+        let chrome = resolve_pattern_chrome(&preset.style);
+        let stage_w = effective_stage_width(self.stage_width, window);
+        let tier = StageTier::from_width(stage_w);
+        let narrow = is_narrow_stage(stage_w);
+        let probe = stage_width_probe(cx.entity(), tier, Self::set_stage_width);
 
-        let toolbar = render_toolbar(self, &preset, narrow, cx);
-        let list_pane = render_list_pane(self, &preset, cx);
+        let nav = self.render_nav_rail(&preset, &chrome, narrow, cx);
+        let toolbar = render_toolbar(self, &preset, &chrome, narrow, cx);
+        let list_pane = render_list_pane(self, &preset, &chrome, cx);
 
         let body = if narrow {
             list_pane.into_any_element()
         } else {
             let inspector = render_inspector_pane(
                 self.selected_entry(),
+                self.selection_gen,
                 self.scope_mode,
                 self.bg_scroll_events,
                 &preset,
+                &chrome,
                 cx,
             );
+            let inspector_slot = div()
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .when(chrome.panel_gap > 0.0, |d| d.pl(px(chrome.panel_gap)))
+                .child(inspector);
             h_resizable("wb-main-split")
                 .child(
                     resizable_panel()
@@ -334,19 +379,16 @@ impl Render for MiniWorkbench {
                         .size(px(320.0))
                         .fixed()
                         .size_range(px(240.0)..px(520.0))
-                        .child(inspector),
+                        .child(inspector_slot),
                 )
                 .into_any_element()
         };
 
-        div()
+        pattern_root_style(div(), &chrome, &preset.style, cx)
             .relative()
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
             .flex()
+            .when(chrome.panel_gap > 0.0, |d| d.gap(px(chrome.panel_gap)))
             .overflow_hidden()
-            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(probe)
             .child(nav)
             .child(
@@ -356,6 +398,7 @@ impl Render for MiniWorkbench {
                     .min_h(px(0.0))
                     .flex()
                     .flex_col()
+                    .when(chrome.panel_gap > 0.0, |d| d.gap(px(chrome.panel_gap)))
                     .child(toolbar)
                     .child(div().flex_1().min_h(px(0.0)).min_w(px(0.0)).child(body)),
             )

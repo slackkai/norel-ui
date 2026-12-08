@@ -10,7 +10,12 @@ use norel_design::spec::SurfaceLevel;
 
 use super::mini_workbench::MiniWorkbench;
 use super::mini_workbench_data::{DiagnosticEntry, EventSeverity, ScopeDemoMode};
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
+    apply_corner_radii, pattern_chrome_bg, wrap_content_fade,
+};
 use crate::feedback::NorelFeedbackLayer;
+use crate::smooth_scroll::NorelSmoothScroll;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::surface_style::{BorderKind, SurfaceRequest, resolve_surface_visual};
@@ -20,9 +25,11 @@ use crate::theme_bridge::{
 
 pub(super) fn render_inspector_pane(
     entry: Option<DiagnosticEntry>,
+    selection_gen: u64,
     scope_mode: ScopeDemoMode,
     bg_scrolls: usize,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<MiniWorkbench>,
 ) -> impl IntoElement + use<> {
     let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
@@ -41,24 +48,49 @@ pub(super) fn render_inspector_pane(
             )
             .into_any_element(),
     };
+    let faded_detail = wrap_content_fade(
+        "wb-insp",
+        selection_gen,
+        cx.reduce_motion(),
+        div().w_full().min_w(px(0.0)).child(detail_card),
+    );
     let scope_demo = render_scope_demo_card(scope_mode, bg_scrolls, preset, cx);
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::BOTTOM_RIGHT
+    };
+    let panel = apply_corner_radii(
+        div().bg(pattern_chrome_bg(
+            PatternSurface::Chrome,
+            chrome,
+            &preset.style,
+            cx,
+        )),
+        corners,
+        chrome.corner_radius,
+    );
 
-    NorelSurface::new(SurfaceLevel::Low)
-        .rounded_none()
+    apply_chrome_divider(panel, PatternEdge::Left, chrome, &preset.style)
         .h_full()
         .w_full()
         .min_w(px(0.0))
-        .p(px(12.0))
         .child(
-            div()
+            NorelSmoothScroll::new("wb-inspector-scroll")
                 .size_full()
                 .min_w(px(0.0))
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(detail_card)
-                .child(scope_demo),
+                .min_h(px(0.0))
+                .p(px(12.0))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(faded_detail)
+                        .child(scope_demo),
+                ),
         )
 }
 

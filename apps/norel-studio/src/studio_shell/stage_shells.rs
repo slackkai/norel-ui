@@ -8,13 +8,23 @@ use gpui_kit::component::h_flex;
 use gpui_kit::{AnyElement, App, Div, ParentElement as _, Pixels, Styled as _, div, px};
 use norel_design::{DesignPreset, RgbaColor, ShadowElevation, ShellLayoutKind, SurfaceLevel};
 use norel_ui::{
-    NorelDrawerReveal, NorelNavRail, active_backdrop_status, active_island_bg, active_surface_bg,
-    shadow_box_shadows,
+    NorelDrawerReveal, NorelNavRail, PatternInset, active_backdrop_status, active_island_bg,
+    active_surface_bg, resolve_pattern_chrome, shadow_box_shadows,
 };
 
 use crate::theme_ext::{color_with_alpha, resolve_specular_rim, rgba_hsla, specular_rim_overlay};
 
 const COMPACT_ISLAND_VIEWPORT_PX: f32 = 800.0;
+
+/// Pads a pattern stage by the shared concentric [`PatternInset`] so pattern corner radii
+/// (`resolve_pattern_chrome(..).corner_radius`) sit exactly concentric with the shell curve.
+fn pattern_stage_inset(stage: Div, inset: PatternInset) -> Div {
+    stage
+        .pt(px(inset.top))
+        .pr(px(inset.right))
+        .pb(px(inset.bottom))
+        .pl(px(inset.left))
+}
 
 pub(super) fn floating_island_gap_px(preset: &DesignPreset, viewport_w: Pixels) -> f32 {
     if viewport_w < px(COMPACT_ISLAND_VIEWPORT_PX) {
@@ -76,7 +86,7 @@ pub(super) fn render_shell_body(
             )
             .child(inspector_drawer),
         ShellLayoutKind::TonalBlocks => {
-            render_tonal_blocks_body(is_pattern, nav_rail, stage, inspector_drawer, cx)
+            render_tonal_blocks_body(preset, is_pattern, nav_rail, stage, inspector_drawer, cx)
         }
         ShellLayoutKind::FloatingIsland => render_floating_island_body(
             preset,
@@ -100,12 +110,14 @@ pub(super) fn render_shell_body(
 }
 
 fn render_tonal_blocks_body(
+    preset: &DesignPreset,
     is_pattern: bool,
     nav_rail: NorelNavRail,
     stage: AnyElement,
     inspector_drawer: NorelDrawerReveal,
     cx: &App,
 ) -> Div {
+    let chrome = resolve_pattern_chrome(&preset.style);
     let canvas_bg = rgba_hsla(active_surface_bg(SurfaceLevel::Canvas, cx));
     let mut inner_stage = div()
         .flex_1()
@@ -114,12 +126,13 @@ fn render_tonal_blocks_body(
         .w_full()
         .overflow_hidden();
     if is_pattern {
-        inner_stage = inner_stage.pt(px(6.0)).px(px(6.0));
+        inner_stage = pattern_stage_inset(inner_stage, chrome.stage_inset);
     }
 
-    // Structural Inset Framing: symmetric `.rounded_tl(20px).rounded_tr(20px)` sits on the outer
-    // canvas container WITHOUT `.overflow_hidden()`, keeping clipping on the square inner viewport
-    // (zero FastRoundedClip).
+    // Structural Inset Framing: symmetric top-rounded canvas (`chrome.shell_radius`) sits on the
+    // outer container WITHOUT `.overflow_hidden()`, keeping clipping on the square inner viewport
+    // (zero FastRoundedClip); patterns round their blocks concentrically inside it.
+    let shell_r = px(chrome.shell_radius);
     h_flex()
         .flex_1()
         .min_w(px(0.0))
@@ -135,8 +148,8 @@ fn render_tonal_blocks_body(
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .h_full()
-                .rounded_tl(px(20.0))
-                .rounded_tr(px(20.0))
+                .rounded_tl(shell_r)
+                .rounded_tr(shell_r)
                 .bg(canvas_bg)
                 .child(inner_stage.child(stage)),
         )
@@ -164,6 +177,7 @@ fn render_floating_island_body(
     let island_border = color_with_alpha(style.colors.outline_variant, border_alpha);
     let rim_color = resolve_specular_rim(style);
     let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    let chrome = resolve_pattern_chrome(style);
 
     let mut inner_stage = div()
         .flex_1()
@@ -172,12 +186,12 @@ fn render_floating_island_body(
         .w_full()
         .overflow_hidden();
     if is_pattern {
-        inner_stage = inner_stage.p(px(6.0));
+        inner_stage = pattern_stage_inset(inner_stage, chrome.stage_inset);
     } else {
         inner_stage = inner_stage.py(px(4.0));
     }
 
-    // Structural Inset Framing: outer 14px rounded glass island never chains `.overflow_hidden()`.
+    // Structural Inset Framing: outer rounded glass island never chains `.overflow_hidden()`.
     let stage_island = div()
         .relative()
         .flex()
@@ -186,13 +200,16 @@ fn render_floating_island_body(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .h_full()
-        .rounded(px(14.0))
+        .rounded(px(chrome.shell_radius))
         .bg(island_bg)
         .border_1()
         .border_color(island_border)
         .shadow(shadows)
         .child(inner_stage.child(stage))
-        .child(specular_rim_overlay(13.0, rim_color));
+        .child(specular_rim_overlay(
+            chrome.shell_radius - chrome.shell_border,
+            rim_color,
+        ));
 
     // Gap between stage and Inspector is animated by `NorelDrawerReveal::leading_gap(...)` so
     // closing the Inspector leaves `0px` dead trailing space.
@@ -233,6 +250,8 @@ fn render_hardware_chassis_body(
     let lip_alpha = if style.mode.is_dark() { 0.42 } else { 0.22 };
     let bottom_lip = color_with_alpha(RgbaColor::from_hex(0x0A_0B_0E), lip_alpha);
     let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    let chrome = resolve_pattern_chrome(style);
+    let inner_r = chrome.shell_radius - chrome.shell_border;
 
     let mut inner_stage = div()
         .flex_1()
@@ -241,12 +260,12 @@ fn render_hardware_chassis_body(
         .w_full()
         .overflow_hidden();
     if is_pattern {
-        inner_stage = inner_stage.p(px(4.0));
+        inner_stage = pattern_stage_inset(inner_stage, chrome.stage_inset);
     } else {
         inner_stage = inner_stage.py(px(2.0));
     }
 
-    // Structural Inset Framing: outer 8px beveled chassis panel never chains `.overflow_hidden()`.
+    // Structural Inset Framing: outer beveled chassis panel never chains `.overflow_hidden()`.
     let stage_panel = div()
         .relative()
         .flex()
@@ -255,18 +274,18 @@ fn render_hardware_chassis_body(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .h_full()
-        .rounded(px(8.0))
+        .rounded(px(chrome.shell_radius))
         .bg(panel_bg)
         .border_1()
         .border_color(panel_border)
         .shadow(shadows)
         .child(inner_stage.child(stage))
-        .child(specular_rim_overlay(7.0, rim_color))
+        .child(specular_rim_overlay(inner_r, rim_color))
         .child(
             div()
                 .absolute()
                 .inset_0()
-                .rounded(px(7.0))
+                .rounded(px(inner_r))
                 .border_b_2()
                 .border_color(bottom_lip),
         );
@@ -324,5 +343,25 @@ mod tests {
         let tactile = DesignPreset::resolve(DesignConfig::for_preset(PresetId::Tactile), caps);
         assert!(f32::from(inspector_leading_gap(&tactile, wide)) >= 6.0);
         assert_eq!(inspector_leading_gap(&tactile, narrow), px(4.0));
+    }
+
+    #[test]
+    fn pattern_stage_inset_is_concentric_with_every_shell_curve() {
+        let caps = PlatformCapabilities::default();
+        for (id, outer, expected_inner) in [
+            (PresetId::Precision, 0.0, 0.0),
+            (PresetId::Tonal, 20.0, 12.0),
+            (PresetId::Paper, 0.0, 0.0),
+            (PresetId::Atmosphere, 14.0, 8.0),
+            (PresetId::Tactile, 8.0, 4.0),
+            (PresetId::Swiss, 0.0, 0.0),
+        ] {
+            let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
+            let m = resolve_pattern_chrome(&preset.style);
+            assert_eq!(m.shell_radius, outer, "{id:?} shell radius");
+            assert_eq!(m.corner_radius, expected_inner, "{id:?} inner radius");
+            let inner = m.shell_radius - m.shell_border - m.stage_inset.top;
+            assert!((inner.max(0.0) - m.corner_radius).abs() < 1e-6);
+        }
     }
 }

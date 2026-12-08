@@ -3,47 +3,65 @@
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Icon, IconName, Placement, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
 use super::knowledge::KnowledgePattern;
 use super::knowledge_data::KnowledgeDoc;
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
+    apply_corner_radii, pattern_chrome_bg,
+};
+use crate::expand::NorelExpand;
 use crate::feedback::NorelFeedbackLayer;
 use crate::root::NorelRoot;
-use crate::surface::NorelSurface;
+use crate::smooth_scroll::NorelSmoothScroll;
 use crate::theme_bridge::{active_design_preset, density_control_size, rgba_to_hsla};
 
 /// Desktop left notebook/outline sidebar (`>= 680px`) with live bilingual search input.
 pub(super) fn render_notebook_sidebar(
     pattern: &KnowledgePattern,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<KnowledgePattern>,
 ) -> impl IntoElement + use<> {
     let colors = &preset.style.colors;
     let ctrl_size = density_control_size(preset.style.density);
     let tree = render_notebook_tree("know-tree", pattern, preset, cx.entity(), false);
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::LEFT
+    };
+    let panel = apply_corner_radii(
+        div().bg(pattern_chrome_bg(
+            PatternSurface::Chrome,
+            chrome,
+            &preset.style,
+            cx,
+        )),
+        corners,
+        chrome.corner_radius,
+    );
+    let header = apply_chrome_divider(
+        div().w_full().p(px(10.0)),
+        PatternEdge::Bottom,
+        chrome,
+        &preset.style,
+    );
 
-    NorelSurface::new(SurfaceLevel::Low)
-        .rounded_none()
-        .w(px(236.0))
+    apply_chrome_divider(panel, PatternEdge::Right, chrome, &preset.style)
+        .w_full()
         .h_full()
         .flex_shrink_0()
-        .border_r_1()
-        .border_color(rgba_to_hsla(colors.outline_variant))
         .flex()
         .flex_col()
         .child(
-            div()
-                .w_full()
-                .p(px(10.0))
-                .border_b_1()
-                .border_color(rgba_to_hsla(colors.outline_variant))
+            header
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
@@ -77,27 +95,13 @@ pub(super) fn render_notebook_sidebar(
                 ),
         )
         .child(
-            div()
-                .relative()
+            NorelSmoothScroll::new("know-sidebar-scroll")
+                .track_scroll(pattern.sidebar_scroll())
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("know-sidebar-scroll")
-                        .size_full()
-                        .min_w(px(0.0))
-                        .min_h(px(0.0))
-                        .overflow_y_scroll()
-                        .track_scroll(pattern.sidebar_scroll())
-                        .p(px(8.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .children(tree),
-                )
-                .child(Scrollbar::vertical(pattern.sidebar_scroll())),
+                .p(px(8.0))
+                .child(div().w_full().flex().flex_col().gap(px(6.0)).children(tree)),
         )
 }
 
@@ -175,70 +179,114 @@ fn render_notebook_tree(
         ];
     }
 
-    let mut out = Vec::new();
-    for (nb_ix, (notebook, docs)) in groups.into_iter().enumerate() {
-        let collapsed = model.is_notebook_collapsed(notebook);
-        let toggle_entity = entity.clone();
-        let nb_label = notebook.to_string();
-        let nb_for_click = nb_label.clone();
-        let chevron = if collapsed {
-            IconName::ChevronRight
-        } else {
-            IconName::ChevronDown
-        };
-        out.push(
-            NorelFeedbackLayer::new((prefix, nb_ix + 10_000))
-                .corner_radius(px(preset.style.radius.sm))
-                .w_full()
-                .px(px(6.0))
-                .py(px(5.0))
-                .on_click(move |_, _, cx| {
-                    let name = nb_for_click.clone();
-                    toggle_entity.update(cx, |this, cx| this.toggle_notebook(&name, cx))
-                })
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(nb_ix, (notebook, docs))| {
+            let collapsed = model.is_notebook_collapsed(notebook);
+            render_notebook_group(
+                prefix,
+                nb_ix,
+                notebook,
+                docs,
+                collapsed,
+                active_id,
+                preset,
+                entity.clone(),
+                close_sheet,
+            )
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_notebook_group(
+    prefix: &'static str,
+    nb_ix: usize,
+    notebook: &str,
+    docs: Vec<&KnowledgeDoc>,
+    collapsed: bool,
+    active_id: u64,
+    preset: &DesignPreset,
+    entity: Entity<KnowledgePattern>,
+    close_sheet: bool,
+) -> AnyElement {
+    let colors = &preset.style.colors;
+    let toggle_entity = entity.clone();
+    let nb_label = notebook.to_string();
+    let nb_for_click = nb_label.clone();
+    let chevron = if collapsed {
+        IconName::ChevronRight
+    } else {
+        IconName::ChevronDown
+    };
+    let header = NorelFeedbackLayer::new((prefix, nb_ix + 10_000))
+        .corner_radius(px(preset.style.radius.sm))
+        .w_full()
+        .px(px(6.0))
+        .py(px(5.0))
+        .on_click(move |_, _, cx| {
+            let name = nb_for_click.clone();
+            toggle_entity.update(cx, |this, cx| this.toggle_notebook(&name, cx))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .min_w(px(0.0))
+                .child(
+                    Icon::new(chevron)
+                        .xsmall()
+                        .text_color(rgba_to_hsla(colors.on_surface_muted)),
+                )
+                .child(
+                    Icon::new(IconName::Folder)
+                        .xsmall()
+                        .text_color(rgba_to_hsla(colors.primary)),
+                )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
+                        .flex_1()
                         .min_w(px(0.0))
-                        .child(
-                            Icon::new(chevron)
-                                .xsmall()
-                                .text_color(rgba_to_hsla(colors.on_surface_muted)),
-                        )
-                        .child(
-                            Icon::new(IconName::Folder)
-                                .xsmall()
-                                .text_color(rgba_to_hsla(colors.primary)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgba_to_hsla(colors.on_surface_muted))
-                                .truncate()
-                                .child(nb_label),
-                        ),
-                )
-                .into_any_element(),
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba_to_hsla(colors.on_surface_muted))
+                        .truncate()
+                        .child(nb_label),
+                ),
         );
-        if !collapsed {
-            for doc in docs {
-                out.push(render_doc_tree_row(
-                    prefix,
-                    doc,
-                    doc.id == active_id,
-                    preset,
-                    entity.clone(),
-                    close_sheet,
-                ));
-            }
-        }
-    }
-    out
+
+    let doc_rows: Vec<AnyElement> = docs
+        .into_iter()
+        .map(|doc| {
+            render_doc_tree_row(
+                prefix,
+                doc,
+                doc.id == active_id,
+                preset,
+                entity.clone(),
+                close_sheet,
+            )
+        })
+        .collect();
+    let expand_id = SharedString::from(format!("{prefix}-nb-{notebook}"));
+    let group_docs = NorelExpand::new(expand_id, !collapsed).child(
+        div()
+            .pt(px(4.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .children(doc_rows),
+    );
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(group_docs)
+        .into_any_element()
 }
 
 fn render_doc_tree_row(

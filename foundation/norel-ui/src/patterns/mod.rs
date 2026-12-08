@@ -26,6 +26,7 @@ mod mini_workbench_inspector;
 mod mini_workbench_list;
 mod mini_workbench_overlays;
 mod mini_workbench_toolbar;
+mod pattern_chrome;
 mod settings;
 mod settings_catalog;
 mod settings_chrome;
@@ -48,6 +49,11 @@ pub use knowledge_data::{
 };
 pub use mini_workbench::MiniWorkbench;
 pub use mini_workbench_data::{DiagnosticEntry, EventSeverity, FilterTab, WorkbenchChannel};
+pub use pattern_chrome::{
+    CONTENT_FADE_MS, CONTENT_SETTLE_PX, PatternChromeMetrics, PatternCorners, PatternEdge,
+    PatternInset, PatternSurface, apply_chrome_divider, apply_corner_radii, pattern_chrome_bg,
+    pattern_root_style, resolve_pattern_chrome, wrap_content_fade,
+};
 pub use settings::SettingsPattern;
 pub use settings_data::{
     SettingDescriptor, SettingId, SettingKind, SettingValue, SettingsCategory, SettingsModel,

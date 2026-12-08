@@ -4,15 +4,18 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, IconName, Placement, Sizable as _};
 use gpui_kit::{
-    App, ClipboardItem, Context, FontWeight, IntoElement, ParentElement as _, SharedString,
+    App, ClipboardItem, Context, FontWeight, Hsla, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::pane::ToastLevel;
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
+use norel_design::spec::{CardStyle, SurfaceLevel};
 
 use super::file_browser::FileBrowserPattern;
 use super::file_browser_data::{FileKind, FileNode};
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, apply_corner_radii, wrap_content_fade,
+};
 use crate::root::NorelRoot;
 use crate::smooth_scroll::NorelSmoothScroll;
 use crate::surface::NorelSurface;
@@ -37,6 +40,8 @@ pub(super) fn file_icon(kind: FileKind, expanded: bool) -> IconName {
 pub(super) fn render_preview_pane(
     selected: Option<&FileNode>,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
+    preview_fade_gen: u64,
     cx: &mut Context<FileBrowserPattern>,
 ) -> impl IntoElement + use<> {
     let mono = norel_mono_font(cx);
@@ -44,14 +49,24 @@ pub(super) fn render_preview_pane(
         Some(node) => render_node_preview(node, true, preset, &mono, Some(cx)).into_any_element(),
         None => render_empty_preview(preset).into_any_element(),
     };
+    let faded_body = wrap_content_fade(
+        "fb-preview",
+        preview_fade_gen,
+        cx.reduce_motion(),
+        div().w_full().min_w(px(0.0)).child(body),
+    );
 
-    let pad_y = if preset.style.radius.card >= 12.0 {
-        10.0
+    let card_r = if chrome.panel_gap > 0.0 {
+        chrome.corner_radius
     } else {
-        6.0
+        preset.style.radius.card
     };
+    let pad_y = if card_r >= 12.0 { 8.0 } else { 6.0 };
     NorelSurface::new(SurfaceLevel::Default)
         .card()
+        .when(chrome.panel_gap > 0.0, |s| {
+            apply_corner_radii(s.rounded_none(), PatternCorners::ALL, chrome.corner_radius)
+        })
         .w(px(300.0))
         .flex_shrink_0()
         .h_full()
@@ -66,7 +81,7 @@ pub(super) fn render_preview_pane(
                 .min_h(px(0.0))
                 .px(px(14.0))
                 .py(px(6.0))
-                .child(body),
+                .child(faded_body),
         )
 }
 
@@ -250,6 +265,7 @@ fn render_preview_header(node: &FileNode, preset: &DesignPreset) -> impl IntoEle
                         .text_color(rgba_to_hsla(c.on_surface))
                         .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(node.name.clone()),
                 ),
         )
@@ -267,6 +283,37 @@ fn render_preview_header(node: &FileNode, preset: &DesignPreset) -> impl IntoEle
         )
 }
 
+fn split_path_segments(full_path: &str) -> Vec<String> {
+    let parts: Vec<&str> = full_path.split('/').collect();
+    let last = parts.len().saturating_sub(1);
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| if i < last { format!("{p}/") } else { p.into() })
+        .collect()
+}
+
+fn render_path_value(full_path: &str, mono: &SharedString, fg: Hsla) -> impl IntoElement + use<> {
+    let segments = split_path_segments(full_path);
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .font_family(mono.clone())
+        .text_size(px(11.5))
+        .text_color(fg)
+        .children(segments.into_iter().map(|seg| {
+            div()
+                .max_w_full()
+                .overflow_x_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(seg)
+        }))
+}
+
 fn render_metadata_block(
     node: &FileNode,
     detail_metric: &str,
@@ -274,9 +321,15 @@ fn render_metadata_block(
     mono: &SharedString,
 ) -> impl IntoElement + use<> {
     let c = &preset.style.colors;
-    let divider = color_with_alpha(c.outline_variant, 0.45);
-    let rows: [(&str, SharedString, bool); 5] = [
-        ("Path", node.full_path.clone(), true),
+    let div_alpha = if preset.style.card_style == CardStyle::BorderlessTonal {
+        0.26
+    } else {
+        0.45
+    };
+    let divider = color_with_alpha(c.outline_variant, div_alpha);
+    let fg = rgba_to_hsla(c.on_surface);
+    let muted = rgba_to_hsla(c.on_surface_muted);
+    let rows: [(&str, SharedString, bool); 4] = [
         ("Kind", SharedString::from(node.kind.label()), false),
         ("Size", node.size_label.clone(), true),
         ("Modified", node.modified_label.clone(), true),
@@ -287,15 +340,20 @@ fn render_metadata_block(
         ),
     ];
 
-    let mut stack = div().flex().flex_col().gap(px(6.0));
-    for (ix, (label, value, use_mono)) in rows.into_iter().enumerate() {
-        if ix > 0 {
-            stack = stack.child(div().h(px(1.0)).w_full().bg(divider));
-        }
-        stack = stack.child(
+    let mut stack = div().flex().flex_col().gap(px(6.0)).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .min_w(px(0.0))
+            .child(div().text_size(px(11.0)).text_color(muted).child("Path"))
+            .child(render_path_value(node.full_path.as_ref(), mono, fg)),
+    );
+    for (label, value, use_mono) in rows {
+        stack = stack.child(div().h(px(1.0)).w_full().bg(divider)).child(
             div()
                 .flex()
-                .items_start()
+                .items_center()
                 .justify_between()
                 .gap(px(8.0))
                 .min_w(px(0.0))
@@ -303,7 +361,7 @@ fn render_metadata_block(
                     div()
                         .flex_shrink_0()
                         .text_size(px(11.0))
-                        .text_color(rgba_to_hsla(c.on_surface_muted))
+                        .text_color(muted)
                         .child(label),
                 )
                 .child(
@@ -312,7 +370,7 @@ fn render_metadata_block(
                         .min_w(px(0.0))
                         .text_right()
                         .text_size(px(11.5))
-                        .text_color(rgba_to_hsla(c.on_surface))
+                        .text_color(fg)
                         .when(use_mono, |this| this.font_family(mono.clone()))
                         .child(value),
                 ),
@@ -339,7 +397,7 @@ fn render_snippet_block(
         lines = lines.child(
             div()
                 .flex()
-                .items_start()
+                .items_center()
                 .gap(px(8.0))
                 .min_w(px(0.0))
                 .child(
@@ -355,6 +413,9 @@ fn render_snippet_block(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
+                        .overflow_x_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .font_family(mono.clone())
                         .text_size(px(preset.style.typography.mono_px))
                         .text_color(fg)
@@ -366,8 +427,9 @@ fn render_snippet_block(
     NorelSurface::new(SurfaceLevel::Lowest)
         .w_full()
         .p(px(10.0))
-        .border_1()
-        .border_color(rgba_to_hsla(c.outline_variant))
+        .when(preset.style.card_style != CardStyle::BorderlessTonal, |s| {
+            s.border_1().border_color(rgba_to_hsla(c.outline_variant))
+        })
         .child(lines)
 }
 
@@ -376,40 +438,12 @@ fn copy_node_path(path: &SharedString, window: &mut Window, cx: &mut App) {
     NorelRoot::push_toast(ToastLevel::Info, "Path Copied", path.clone(), window, cx);
 }
 
-/// Renders the empty-filter state inside the file table card.
-pub(super) fn render_empty_filter(
-    query: &str,
-    preset: &DesignPreset,
-    cx: &mut Context<FileBrowserPattern>,
-) -> impl IntoElement + use<> {
-    let c = &preset.style.colors;
-    div()
-        .flex_1()
-        .w_full()
-        .p(px(24.0))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(20.0))
-                .text_color(rgba_to_hsla(c.on_surface_muted)),
-        )
-        .child(
-            div()
-                .text_size(px(preset.style.typography.body_px))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgba_to_hsla(c.on_surface))
-                .child(format!("No files matching \"{}\"", query.trim())),
-        )
-        .child(
-            Button::new("fb-clear-filter")
-                .with_size(density_control_size(preset.style.density))
-                .outline()
-                .icon(IconName::Close)
-                .label("Clear Filter")
-                .on_click(cx.listener(|this, _, window, cx| this.clear_filter(window, cx))),
-        )
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn path_segments_preserve_slash_boundaries_for_clean_left_wrap() {
+        let got = super::split_path_segments("foundation/norel-ui/src/settings.rs");
+        assert_eq!(got, ["foundation/", "norel-ui/", "src/", "settings.rs"]);
+        assert_eq!(super::split_path_segments("Cargo.toml"), ["Cargo.toml"]);
+    }
 }

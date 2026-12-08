@@ -11,8 +11,8 @@ use gpui_kit::{
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::pane::ToastLevel;
-use norel_design::spec::SurfaceLevel;
 
+use super::pattern_chrome::{pattern_root_style, resolve_pattern_chrome, wrap_content_fade};
 use super::settings_chrome::{
     render_category_sidebar, render_dirty_bar, render_header, render_section_heading,
 };
@@ -23,7 +23,7 @@ use super::settings_rows::render_settings_card;
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::root::NorelRoot;
 use crate::smooth_scroll::NorelSmoothScroll;
-use crate::theme_bridge::{active_design_preset, active_surface_bg, rgba_to_hsla};
+use crate::theme_bridge::active_design_preset;
 
 pub use super::settings_data::SettingsCategory;
 
@@ -35,6 +35,7 @@ type SettingsApplyHandler = Rc<dyn Fn(&SettingsModel, &mut Window, &mut App) + '
 pub struct SettingsPattern {
     model: SettingsModel,
     last_nonzero_dirty: usize,
+    category_fade_gen: u64,
     stage_width_px: Option<f32>,
     search_input: Entity<InputState>,
     ui_scale_slider: Entity<SliderState>,
@@ -90,6 +91,7 @@ impl SettingsPattern {
         Self {
             model,
             last_nonzero_dirty: 1,
+            category_fade_gen: 0,
             stage_width_px: None,
             search_input,
             ui_scale_slider,
@@ -144,15 +146,12 @@ impl SettingsPattern {
     pub(super) fn search_input_entity(&self) -> &Entity<InputState> {
         &self.search_input
     }
-
     pub(super) fn is_searching(&self) -> bool {
         !self.model.query().trim().is_empty()
     }
-
     pub(super) fn query_trimmed(&self) -> &str {
         self.model.query().trim()
     }
-
     pub(super) fn dirty_count_in(&self, cat: SettingsCategory) -> usize {
         self.model.dirty_count_in(cat)
     }
@@ -192,7 +191,11 @@ impl SettingsPattern {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let changed = self.model.active_category() != category || self.is_searching();
         self.model.set_category(category);
+        if changed {
+            self.category_fade_gen = self.category_fade_gen.saturating_add(1);
+        }
         if self.is_searching() {
             self.clear_search(window, cx);
         } else {
@@ -304,45 +307,46 @@ impl SettingsPattern {
 impl Render for SettingsPattern {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preset = active_design_preset(cx);
+        let chrome = resolve_pattern_chrome(&preset.style);
         let stage_width = effective_stage_width(self.stage_width_px, window);
         let tier = StageTier::from_width(stage_width);
         let narrow = is_narrow_stage(stage_width);
         let searching = self.is_searching();
+        let is_dirty = self.model.is_dirty();
         let items = self
             .model
             .filtered_items(self.model.active_category(), self.model.query());
 
-        let header = render_header(self, narrow, items.len(), &preset, cx);
-        let dirty_bar =
-            render_dirty_bar(self.model.is_dirty(), self.last_nonzero_dirty, &preset, cx);
+        let header = render_header(self, narrow, items.len(), &preset, &chrome, cx);
+        let dirty_bar = render_dirty_bar(is_dirty, self.last_nonzero_dirty, &preset, &chrome, cx);
         let heading = render_section_heading(self, items.len(), &preset, cx);
         let card = render_settings_card(self, &items, searching, &preset, cx);
 
+        let body = div()
+            .w_full()
+            .min_w(px(0.0))
+            .max_w(px(760.0))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(heading)
+            .child(card);
         let content_scroll = NorelSmoothScroll::new("settings-content-scroll")
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .max_w(px(760.0))
-                    .p(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(heading)
-                    .child(card),
-            );
+            .child(wrap_content_fade(
+                "set-body",
+                self.category_fade_gen,
+                cx.reduce_motion(),
+                body,
+            ));
 
-        div()
+        pattern_root_style(div(), &chrome, &preset.style, cx)
             .relative()
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
             .child(stage_width_probe(cx.entity(), tier, Self::on_stage_width))
             .child(header)
             .child(
@@ -351,8 +355,13 @@ impl Render for SettingsPattern {
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .flex()
+                    .when(!narrow && chrome.panel_gap > 0.0, |d| {
+                        d.gap(px(chrome.panel_gap))
+                    })
                     .when(!narrow, |this| {
-                        this.child(render_category_sidebar(self, &preset, cx))
+                        this.child(render_category_sidebar(
+                            self, is_dirty, &preset, &chrome, cx,
+                        ))
                     })
                     .child(content_scroll),
             )

@@ -1,21 +1,104 @@
-//! Linear and zero-path GPU-SDF circular ring rendering helpers for [`crate::progress::NorelProgress`].
+//! Linear bar and hybrid circular ring rendering helpers for [`crate::progress::NorelProgress`].
+//!
+//! Circular rings paint the full track (and any `100%` ring) as ONE analytical GPU SDF ring
+//! quad, and partial arcs as ONE quantized Slug GPU Bézier stroke (`paint_path`), all snapped to
+//! the same device-pixel grid so the arc sits exactly on the track with zero AA fringe bloat.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::PI;
 
 use gpui_kit::{
-    AnyElement, BorderStyle, Bounds, Corners, Edges, FontWeight, Hsla, IntoElement as _,
-    ParentElement as _, Refineable as _, SharedString, StyleRefinement, Styled as _, canvas, div,
-    fill, point, prelude::FluentBuilder as _, px, quad, relative, size, transparent_black,
+    AnyElement, BorderStyle, Bounds, Corners, Edges, FontWeight, Hsla, IntoElement as _, LineCap,
+    LineJoin, ParentElement as _, Path, PathBuilder, PathStyle, Pixels, Point, Refineable as _,
+    SharedString, StrokeOptions, StyleRefinement, Styled as _, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, quad, relative, size, transparent_black,
 };
 use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfacePolicy};
 
 use crate::progress::{
-    NorelProgressTone, RingArcPoint, compute_indeterminate_linear_span, compute_ring_arc_points,
+    NorelProgressTone, RingArc, compute_indeterminate_linear_span, plan_ring_arc,
 };
 use crate::stable_slot::NorelStableSlot;
 use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
-const CIRCULAR_INDETERMINATE_PERIOD_SECS: f32 = 1.15;
+/// Device-pixel-aligned ring geometry shared by the SDF track quad and the Bézier arc.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RingGeometry {
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub diameter: f32,
+    pub thickness: f32,
+}
+
+impl RingGeometry {
+    /// Snaps origin and diameter onto the device-pixel grid (`scale_factor`) so GPUI's quad
+    /// `snap_bounds` leaves the SDF ring untouched and the arc midline matches it exactly.
+    #[must_use]
+    pub fn snapped(origin: Point<Pixels>, diameter: f32, thickness: f32, scale: f32) -> Self {
+        let sf = if scale.is_finite() && scale > 0.25 {
+            scale
+        } else {
+            1.0
+        };
+        let snap = |v: f32| (v * sf).round() / sf;
+        let d = snap(diameter).max(4.0);
+        Self {
+            origin_x: snap(f32::from(origin.x)),
+            origin_y: snap(f32::from(origin.y)),
+            diameter: d,
+            thickness: thickness.clamp(1.0, d * 0.45),
+        }
+    }
+
+    fn bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(
+            point(px(self.origin_x), px(self.origin_y)),
+            size(px(self.diameter), px(self.diameter)),
+        )
+    }
+
+    /// Point on the stroke midline (`R = (d - t) / 2`) at `angle_rad` (clockwise, y-down).
+    #[must_use]
+    pub fn midline_point(&self, angle_rad: f32) -> (f32, f32) {
+        let r = (self.diameter - self.thickness) * 0.5;
+        let c = self.diameter * 0.5;
+        (
+            self.origin_x + c + r * angle_rad.cos(),
+            self.origin_y + c + r * angle_rad.sin(),
+        )
+    }
+}
+
+/// Builds the analytical stroke for a partial arc. Sweeps `>= PI` are split into two SVG arcs so
+/// every `arc_to` has distinct endpoints and an unambiguous `large_arc = false` flag.
+pub(crate) fn build_ring_arc_path(
+    geom: RingGeometry,
+    start_rad: f32,
+    sweep_rad: f32,
+    cap: LineCap,
+) -> Option<Path> {
+    let r = (geom.diameter - geom.thickness) * 0.5;
+    if !(start_rad.is_finite() && sweep_rad.is_finite()) || r <= 0.5 || sweep_rad <= 1e-4 {
+        return None;
+    }
+    let at = |angle: f32| {
+        let (x, y) = geom.midline_point(angle);
+        point(px(x), px(y))
+    };
+    let radii = point(px(r), px(r));
+    let mut builder =
+        PathBuilder::stroke(px(geom.thickness)).with_style(PathStyle::Stroke(StrokeOptions {
+            line_width: geom.thickness,
+            line_cap: cap,
+            line_join: LineJoin::Round,
+            miter_limit: 4.0,
+        }));
+    builder.move_to(at(start_rad));
+    if sweep_rad >= PI {
+        builder.arc_to(radii, px(0.0), false, true, at(start_rad + sweep_rad * 0.5));
+    }
+    builder.arc_to(radii, px(0.0), false, true, at(start_rad + sweep_rad));
+    builder.build().ok()
+}
 
 pub(crate) struct ProgressRenderArgs {
     pub value: f32,
@@ -191,35 +274,43 @@ pub(crate) fn render_linear_progress(args: ProgressRenderArgs, style: &StyleSpec
     root.into_any_element()
 }
 
+fn paint_sdf_ring(window: &mut Window, geom: RingGeometry, color: Hsla) {
+    window.paint_quad(quad(
+        geom.bounds(),
+        Corners::all(px(geom.diameter * 0.5)),
+        transparent_black(),
+        Edges::all(px(geom.thickness)),
+        color,
+        BorderStyle::Solid,
+    ));
+}
+
 fn render_ring_canvas(
     diameter: f32,
     thickness: f32,
-    dot_radius: f32,
+    cap: LineCap,
     track_color: Hsla,
     fill_color: Hsla,
-    points: Vec<RingArcPoint>,
+    arc: RingArc,
 ) -> AnyElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            window.paint_quad(quad(
-                Bounds::new(bounds.origin, size(px(diameter), px(diameter))),
-                Corners::all(px(diameter * 0.5)),
-                transparent_black(),
-                Edges::all(px(thickness)),
-                track_color,
-                BorderStyle::Solid,
-            ));
-            for pt in &points {
-                let mut dot = fill(
-                    Bounds::new(
-                        point(bounds.origin.x + px(pt.x), bounds.origin.y + px(pt.y)),
-                        size(px(thickness), px(thickness)),
-                    ),
-                    fill_color,
-                );
-                dot.corner_radii = Corners::all(px(dot_radius));
-                window.paint_quad(dot);
+            let geom =
+                RingGeometry::snapped(bounds.origin, diameter, thickness, window.scale_factor());
+            match arc {
+                // Closed ring: a single fill-colored SDF quad (no track fringe underneath).
+                RingArc::Full => paint_sdf_ring(window, geom, fill_color),
+                RingArc::Empty => paint_sdf_ring(window, geom, track_color),
+                RingArc::Partial {
+                    start_rad,
+                    sweep_rad,
+                } => {
+                    paint_sdf_ring(window, geom, track_color);
+                    if let Some(path) = build_ring_arc_path(geom, start_rad, sweep_rad, cap) {
+                        window.paint_path(path, fill_color);
+                    }
+                }
             }
         },
     )
@@ -277,20 +368,13 @@ pub(crate) fn render_circular_progress(args: ProgressRenderArgs, style: &StyleSp
     } else {
         rgba_to_hsla(c.surfaces.surface_container_highest)
     };
-    let (start_rad, sweep_rad) = if args.indeterminate {
-        match args.elapsed_secs {
-            Some(secs) => {
-                let phase = secs.rem_euclid(CIRCULAR_INDETERMINATE_PERIOD_SECS)
-                    / CIRCULAR_INDETERMINATE_PERIOD_SECS;
-                (-FRAC_PI_2 + phase * TAU, 0.30 * TAU)
-            }
-            None => (-FRAC_PI_2, 0.28 * TAU),
-        }
+    let arc = plan_ring_arc(args.value, args.indeterminate, args.elapsed_secs);
+    // Swiss / zero-radius presets get crisp butt ends; every other preset gets soft round caps.
+    let cap = if is_swiss || style.radius.sm <= 0.5 {
+        LineCap::Butt
     } else {
-        (-FRAC_PI_2, args.value * TAU)
+        LineCap::Round
     };
-    let points = compute_ring_arc_points(d, t, start_rad, sweep_rad);
-    let dot_radius = if is_swiss { 0.0 } else { t * 0.5 };
     let inline_val = args.show_value && d >= 40.0 && args.label.is_none();
     let show_side_val = args.show_value && !inline_val;
 
@@ -299,14 +383,7 @@ pub(crate) fn render_circular_progress(args: ProgressRenderArgs, style: &StyleSp
         .flex_shrink_0()
         .w(px(d))
         .h(px(d))
-        .child(render_ring_canvas(
-            d,
-            t,
-            dot_radius,
-            track_color,
-            fill_color,
-            points,
-        ))
+        .child(render_ring_canvas(d, t, cap, track_color, fill_color, arc))
         .when(inline_val, |el| {
             el.child(
                 div()

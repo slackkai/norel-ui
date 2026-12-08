@@ -23,7 +23,7 @@ use crate::theme_bridge::{
 };
 
 const SIDEBAR_ROW_GAP: f32 = 3.0;
-const TONAL_ITEM_GAP: f32 = 4.0;
+const TONAL_ITEM_GAP: f32 = 5.0;
 const TONAL_PILL_HEIGHT: f32 = 32.0;
 const TONAL_PILL_WIDTH: f32 = 56.0;
 
@@ -61,7 +61,7 @@ pub(crate) fn rail_padding(nav_style: NavStyle, compact: bool, style: &StyleSpec
     let side = if compact { 6.0 } else { 8.0 };
     match nav_style {
         NavStyle::ExpandedSidebar => RailPadding::new(8.0, 8.0, 8.0, 8.0, false),
-        NavStyle::TonalNavRail => RailPadding::new(8.0, 10.0, 8.0, 8.0, true),
+        NavStyle::TonalNavRail => RailPadding::new(2.0, 10.0, 8.0, 8.0, true),
         NavStyle::EditorialNav => {
             let x = if compact { 6.0 } else { 10.0 };
             RailPadding::new(10.0, 10.0, x, x, false)
@@ -383,7 +383,7 @@ fn render_tonal_item(
         .items_center()
         .justify_start()
         .py(px(4.0))
-        .gap(px(4.0))
+        .gap(px(2.0))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();

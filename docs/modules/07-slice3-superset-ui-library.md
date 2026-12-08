@@ -170,3 +170,36 @@ Slice 3 将 `norel-ui` 升级为超越裸 `gpui-kit 0.12` 的**严格超集入�
 | 动效后稳态前台空闲 CPU（Release `norel-studio`，`GetProcessTimes`） | 连续两段 `4.5s` 采样均 **`0.0000%`** total / **`0.0000%`** 1-core（`0.000000s / 4.50s`） | **PASS** |
 | `tools/stress_phase2.ps1` 稳定性压测 | **`4/4 PASS`**（`MotionDrift = -1.22 MiB`、`NavDrift = +1.20 MiB`、`BgCPU = 0.00%`、浮层防穿透 `0%`、`0` 孤儿进程） | **PASS** |
 | `SettingsPattern` 脏态像素零位移实证（`1502×951`） | 静态区域 **`0 / 392,900`** 像素变化（`maxDelta = 0`） | **PASS** |
+
+---
+
+## 5. Slice 3.6 — Visual Craftsmanship & All-Pattern Motion Polish Addendum
+
+> **状态**：已通过独立 Windows 11 双后端与视觉/像素终验（`#145` 独立审验 + `final-polish-commit` 两项收口复验；`check_workspace.ps1 -RequireDualBackend` **17/17 PASS**、fast **`178/178`** & pre **`117 + 27`** 单测全绿、`195/195` `.rs` 文件全部 `<= 450 L`、`0.0000%` 动效后稳态空闲 CPU、`stress_phase2.ps1` **4/4 PASS**、剩余缺陷 `0`）
+
+### 5.1 核心视觉工艺与全 Pattern 动效打磨
+
+1. **混合 SDF + 量化 Slug GPU Bézier `PathBuilder::stroke` 环形 `NorelProgress`（`progress.rs`、`progress_render.rs`、`progress_tests.rs`）**：
+   - 将圆环轨道与进度弧升级为解析抗锯齿混合渲染（整圆底轨与 `100%` 满环解析 SDF 渲染、局部进度弧经量化千分位 Slug GPU Bézier `PathBuilder::stroke` 绘制），彻底消除圆环锯齿与“毛边”（scalloping）；
+   - 按设计语言自动切换端帽风格：Swiss 采用 `LineCap::Butt` 硬切平端，其余语言采用 `LineCap::Round` 柔圆端帽；
+   - 新增千分位量化弹簧数值过渡（`35% → 100% → 68%` 丝滑过渡且收敛后自动停帧，`0.0000%` 稳态空闲 CPU）。
+2. **`ScrollbarVisibility` 与全局细微滚动条（`smooth_scroll.rs`、`smooth_scroll_tests.rs`、`theme_bridge.rs`、`theme_colors.rs`、`nav_rail.rs`、`nav_rail_items.rs`）**：
+   - 统一推出 `ScrollbarVisibility` 与 `norel_slim_scrollbar` 封装：`8px` 透明轨道、`3.5px → 5.5px` 悬停/滚动滑块、`ScrollbarMode::Scrolling` 全局默认策略，并在 `<= 110px` 窄轨（如 `80px` `TonalNavRail`）自动隐藏滚动条（零冗余 `Scrollbar::vertical` / `.vertical_scrollbar(` 泄漏至 `smooth_scroll.rs` 之外）；
+   - 同步微调 `TonalNavRail` 垂直韵律（`pad.top = 2px`、项内 `gap = 2px`、`TONAL_ITEM_GAP = 5px`），在 `1200×760`（150% DPI）下首屏 11 项至 `"Settings"` 100% 完整无裁切，底缘留白 **`15.3px`** 逻辑像素（`23px` 物理像素）。
+3. **全 5 大 Pattern 数学同心圆角体系与全链路动效（`patterns/pattern_chrome.rs`、`pattern_chrome_tests.rs`、`patterns/*.rs`、`studio_shell/stage_shells.rs`）**：
+   - 建立 `pattern_chrome.rs` 统一同心圆角推导契约，贯通全部 5 套应用 Pattern（`ChatAgentPattern`、`FileBrowserPattern`、`KnowledgePattern`、`MiniWorkbench`、`SettingsPattern`）：**`Tonal`** `20px → 12px` 无边框悬浮色块、**`Atmosphere`** `14px → 8px` 透明玻璃面（零不透明 Canvas 底盒）、**`Tactile`** `8px → 4px` 阳极硬件面板，彻底消除直角凸出与冗余分隔线；
+   - 全 Pattern 统一接入 `NorelDrawerReveal`（侧栏/预览收起 `0px` 死缝）、`NorelExpand`、`NorelSmoothScroll`、滑块式 `NorelSegmentedControl`（如 Chat `Fast/Balanced/Deep`、Knowledge `Read/Edit`、Settings `Choice`）、`NorelFeedbackLayer` 文件行交互反馈与 `wrap_content_fade` 内容切换淡入；
+   - 同步修复全部 7 项视觉微瑕（`Chat` `"Tool-verified"` / `"4 msgs"` 对齐、`Files` 左对齐 `/` 折行等宽 `Path` 与单行 `SOURCE PREVIEW` 省略、`Workbench` `DIAGNOSTIC STREAM` 省略号与 `"Pinned Only"` 字号匹配、`Settings` 悬浮脏态条严格零位移）。
+
+### 5.2 Slice 3.6 独立复验与终版收口指标
+
+| 复验维度 | 实测结果 | 结论 |
+| --- | --- | :---: |
+| `tools/check_workspace.ps1 -RequireDualBackend` | **`17/17 PASS`**（`0 FAIL`, `0 SKIP`） | **PASS** |
+| 双后端单测（`backend-gpui-fast` / `backend-gpui-pre`） | fast **`178/178`**（`34` design / `117` ui / `27` studio）；pre **`117 + 27`**（`0` 失败，`0` 警告） | **PASS** |
+| 全仓静态红线（`195` 个 `.rs` 文件） | **`195/195`** 全部 `<= 450 L`（最大 **`449 L`**）；修改函数全部 `<= 85 L`（`mini_workbench_toolbar.rs::render_toolbar_actions` **`67 L`**、`overlays.rs::render_scroll_bleed_stage` **`50 L`**）；`0` `unsafe`/`unwrap`/`PresetId`/`syntect`/常驻圆角裁剪/越界裸 `Scrollbar` | **PASS** |
+| 动效后稳态前台空闲 CPU（`NorelProgress` `35%→100%→68%` 后） | 连续两段 `4.5s` 采样均 **`0.0000%`**（`0.000 ms / 9.0s` 累计） | **PASS** |
+| `tools/stress_phase2.ps1` 稳定性压测 | 稳态 **`4/4 PASS`**（`MotionDrift = +0.26 MiB`、`NavDrift = +0.01 MiB`、`IdleCPU = 0.00%`、`BgCPU = 0.00%`、Sheet/Dialog `ListDiff = 0%`、`0` 孤儿进程） | **PASS** |
+| `SettingsPattern` 脏态像素零位移实证（`100% → 110%`） | 静态区域 **`0 / 446,535`** 像素变化（严格 `0px` 偏移） | **PASS** |
+| `TonalNavRail` `1200×760` 底部留白与无滚动条复验 | `0` 滚动条；`"Settings"` 完整无裁切，底缘留白 **`15.3px`** 逻辑像素（`23px` 物理像素）；`0` 孤儿进程 | **PASS** |
+| 归档代表性真机截图 | [docs/assets/studio-chat-tonal.png](../assets/studio-chat-tonal.png)、[docs/assets/studio-files-tonal.png](../assets/studio-files-tonal.png) | **PASS** |

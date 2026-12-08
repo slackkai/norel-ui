@@ -2,33 +2,78 @@
 //! [`super::ChatAgentPattern`].
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Icon, IconName, Placement, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    AnyElement, App, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
 use super::chat_agent::ChatAgentPattern;
 use super::chat_agent_data::ChatThread;
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
+    apply_corner_radii, pattern_chrome_bg,
+};
 use crate::feedback::NorelFeedbackLayer;
 use crate::root::NorelRoot;
-use crate::surface::NorelSurface;
+use crate::smooth_scroll::NorelSmoothScroll;
 use crate::theme_bridge::{
     active_design_preset, density_control_size, norel_mono_font, rgba_to_hsla,
 };
+
+fn render_sidebar_header(
+    preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
+    cx: &mut Context<ChatAgentPattern>,
+) -> impl IntoElement + use<> {
+    let colors = &preset.style.colors;
+    let ctrl_size = density_control_size(preset.style.density);
+    apply_chrome_divider(
+        div().w_full().px(px(10.0)).py(px(10.0)),
+        PatternEdge::Bottom,
+        chrome,
+        &preset.style,
+    )
+    .flex()
+    .items_center()
+    .justify_between()
+    .gap(px(6.0))
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                Icon::new(IconName::Inbox)
+                    .small()
+                    .text_color(rgba_to_hsla(colors.on_surface_muted)),
+            )
+            .child(
+                div()
+                    .text_size(px(preset.style.typography.caption_px))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba_to_hsla(colors.on_surface_muted))
+                    .child("THREADS"),
+            ),
+    )
+    .child(
+        Button::new("chat-sidebar-new")
+            .with_size(ctrl_size)
+            .primary()
+            .icon(IconName::Plus)
+            .label("New Thread")
+            .on_click(cx.listener(|this, _, _, cx| this.create_thread(cx))),
+    )
+}
 
 /// Desktop left thread sidebar (`>= 680px`) with `+ New Thread` action and `NorelFeedbackLayer` rows.
 pub(super) fn render_thread_sidebar(
     pattern: &ChatAgentPattern,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     cx: &mut Context<ChatAgentPattern>,
 ) -> impl IntoElement + use<> {
-    let colors = &preset.style.colors;
-    let ctrl_size = density_control_size(preset.style.density);
     let active_id = pattern.model().active_thread_id();
     let entity = cx.entity();
     let mono = norel_mono_font(cx);
@@ -49,75 +94,48 @@ pub(super) fn render_thread_sidebar(
         })
         .collect();
 
-    NorelSurface::new(SurfaceLevel::Low)
-        .rounded_none()
-        .w(px(236.0))
-        .h_full()
-        .flex_shrink_0()
-        .border_r_1()
-        .border_color(rgba_to_hsla(colors.outline_variant))
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::LEFT
+    };
+    let bg = pattern_chrome_bg(PatternSurface::Chrome, chrome, &preset.style, cx);
+    let container = apply_chrome_divider(
+        apply_corner_radii(
+            div()
+                .w(px(236.0))
+                .h_full()
+                .min_h(px(0.0))
+                .flex_shrink_0()
+                .bg(bg),
+            corners,
+            chrome.corner_radius,
+        ),
+        PatternEdge::Right,
+        chrome,
+        &preset.style,
+    );
+
+    container
         .flex()
         .flex_col()
+        .child(render_sidebar_header(preset, chrome, cx))
         .child(
-            div()
-                .w_full()
-                .px(px(10.0))
-                .py(px(10.0))
-                .border_b_1()
-                .border_color(rgba_to_hsla(colors.outline_variant))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            Icon::new(IconName::Inbox)
-                                .small()
-                                .text_color(rgba_to_hsla(colors.on_surface_muted)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(preset.style.typography.caption_px))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgba_to_hsla(colors.on_surface_muted))
-                                .child("THREADS"),
-                        ),
-                )
-                .child(
-                    Button::new("chat-sidebar-new")
-                        .with_size(ctrl_size)
-                        .primary()
-                        .icon(IconName::Plus)
-                        .label("New Thread")
-                        .on_click(cx.listener(|this, _, _, cx| this.create_thread(cx))),
-                ),
-        )
-        .child(
-            div()
-                .relative()
+            NorelSmoothScroll::new("chat-sidebar-scroll")
+                .track_scroll(pattern.sidebar_scroll())
                 .flex_1()
                 .min_h(px(0.0))
                 .min_w(px(0.0))
-                .overflow_hidden()
+                .p(px(8.0))
                 .child(
                     div()
-                        .id("chat-sidebar-scroll")
-                        .size_full()
+                        .w_full()
                         .min_w(px(0.0))
-                        .min_h(px(0.0))
-                        .overflow_y_scroll()
-                        .track_scroll(pattern.sidebar_scroll())
-                        .p(px(8.0))
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
                         .children(rows),
-                )
-                .child(Scrollbar::vertical(pattern.sidebar_scroll())),
+                ),
         )
 }
 

@@ -2,19 +2,21 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::{IconName, Sizable as _, Size};
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::preset::DesignPreset;
-use norel_design::spec::SurfaceLevel;
 
 use super::mini_workbench::MiniWorkbench;
 use super::mini_workbench_data::FilterTab;
+use super::pattern_chrome::{
+    PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
+    apply_corner_radii, pattern_chrome_bg,
+};
 use crate::button::NorelButtonSize;
 use crate::stable_slot::NorelStableSlot;
-use crate::surface::NorelSurface;
 use crate::switch::NorelSwitch;
 use crate::tabs::{NorelTabItem, NorelTabs, TabStyle};
 use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
@@ -22,6 +24,7 @@ use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
 pub(super) fn render_toolbar(
     wb: &MiniWorkbench,
     preset: &DesignPreset,
+    chrome: &PatternChromeMetrics,
     narrow: bool,
     cx: &mut Context<MiniWorkbench>,
 ) -> impl IntoElement + use<> {
@@ -38,20 +41,31 @@ pub(super) fn render_toolbar(
             this.set_filter_tab(FilterTab::from_id(id.as_ref()), cx);
         }));
 
-    let actions = render_toolbar_actions(wb, ctrl_size, narrow, cx);
+    let actions = render_toolbar_actions(wb, preset, ctrl_size, narrow, cx);
     let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
-    let border = rgba_to_hsla(preset.style.colors.outline_variant);
     let mono_font = norel_mono_font(cx);
     let total = wb.total_rows();
     let max_sample = format!("{total} / {total} · 9999 scrolls");
+    let corners = if chrome.panel_gap > 0.0 {
+        PatternCorners::ALL
+    } else {
+        PatternCorners::TOP_RIGHT
+    };
+    let bar = apply_corner_radii(
+        div().bg(pattern_chrome_bg(
+            PatternSurface::Chrome,
+            chrome,
+            &preset.style,
+            cx,
+        )),
+        corners,
+        chrome.corner_radius,
+    );
 
-    NorelSurface::new(SurfaceLevel::Low)
-        .rounded_none()
+    apply_chrome_divider(bar, PatternEdge::Bottom, chrome, &preset.style)
         .w_full()
         .px(px(12.0))
         .py(px(8.0))
-        .border_b_1()
-        .border_color(border)
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -97,11 +111,15 @@ pub(super) fn render_toolbar(
 
 fn render_toolbar_actions(
     wb: &MiniWorkbench,
-    ctrl_size: gpui_kit::component::Size,
+    preset: &DesignPreset,
+    ctrl_size: Size,
     narrow: bool,
     cx: &mut Context<MiniWorkbench>,
 ) -> impl IntoElement + use<> {
-    let entity = cx.entity();
+    let pinned_only = wb.active_tab() == FilterTab::Pinned;
+    let fg = rgba_to_hsla(preset.style.colors.on_surface);
+    let compact_label = matches!(ctrl_size, Size::Small | Size::Medium);
+
     div()
         .flex()
         .flex_wrap()
@@ -119,21 +137,12 @@ fn render_toolbar_actions(
                     })),
             )
         })
-        .child(
-            NorelSwitch::new("wb-pinned-only-switch")
-                .checked(wb.active_tab() == FilterTab::Pinned)
-                .label("Pinned Only")
-                .on_change(move |checked, _, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        let next = if checked {
-                            FilterTab::Pinned
-                        } else {
-                            FilterTab::All
-                        };
-                        this.set_filter_tab(next, cx);
-                    });
-                }),
-        )
+        .child(render_pinned_only_toggle(
+            pinned_only,
+            fg,
+            compact_label,
+            cx,
+        ))
         .child(
             Button::new("wb-new-task")
                 .with_size(ctrl_size)
@@ -165,5 +174,54 @@ fn render_toolbar_actions(
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.notify_stream_status(window, cx);
                 })),
+        )
+}
+
+fn render_pinned_only_toggle(
+    pinned_only: bool,
+    fg: Hsla,
+    compact_label: bool,
+    cx: &Context<MiniWorkbench>,
+) -> impl IntoElement + use<> {
+    let entity = cx.entity();
+    let label_entity = entity.clone();
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            NorelSwitch::new("wb-pinned-only-switch")
+                .checked(pinned_only)
+                .on_change(move |checked, _, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        let next = if checked {
+                            FilterTab::Pinned
+                        } else {
+                            FilterTab::All
+                        };
+                        this.set_filter_tab(next, cx);
+                    });
+                }),
+        )
+        .child(
+            div()
+                .id("wb-pinned-only-label")
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .text_color(fg)
+                .when(compact_label, |d| d.text_sm())
+                .when(!compact_label, |d| d.text_base())
+                .on_click(move |_, _, cx| {
+                    label_entity.update(cx, |this, cx| {
+                        let next = if pinned_only {
+                            FilterTab::All
+                        } else {
+                            FilterTab::Pinned
+                        };
+                        this.set_filter_tab(next, cx);
+                    });
+                })
+                .child("Pinned Only"),
         )
 }

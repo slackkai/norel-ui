@@ -33,7 +33,8 @@
   - `PathBuilder::build()` + `window.paint_path()` 将路径写入三级线程局部世代缓存（`BUILT` / `BINNED` / `MOVED`），以绝对坐标 `shape_key` 为键，每级上限 `2 × 8 MiB = 16 MiB`（合计最高滞留 **48 MiB** 才触发淘汰）。
   - 逐帧改变半径或坐标的矢量动画（如每帧重算 96 顶点水波纹多边形，或在 resize 中每像素重建的绝对坐标角标路径）会 100% 未命中并持续钉住数十 MiB 内存（实测连击水波纹曾引发 `+21.6 MiB` 漂移）。
 - **Norel 隔离边界**：
-  - `foundation/norel-ui/src/feedback_layers.rs` + `progress_render.rs` + `divider.rs`：水波纹、`NorelProgress::circular` 环形进度与 `NorelDivider::dashed` 虚线分隔线全链路使用零路径缓存的 GPU SDF `window.paint_quad`（统一受 `backend::caps().avoids_animated_paint_path` 约束），整个工作区非测试代码 `0` 处 `paint_path`。
+  - `foundation/norel-ui/src/feedback_layers.rs` + `divider.rs`：水波纹与 `NorelDivider::dashed` 虚线分隔线全链路使用零路径缓存的 GPU SDF `window.paint_quad`（统一受 `backend::caps().avoids_animated_paint_path` 约束）——**未量化的逐帧动画多边形一律禁止 `paint_path`**。
+  - **唯一受控例外：`progress_render.rs` 环形进度**。旧版逐点盖章（`100..=512` 个 SDF 小圆）因 `snap_bounds` 整像素抖动 + `SrcOver` AA 边缘叠加导致锯齿/毛边。现采用混合方案：整圈轨道与 `>= 99.9%` 满环 = 1 个解析 SDF 环形 quad（`0` 路径）；部分弧与 indeterminate 扫描 = 1 条 `PathBuilder::stroke` 由两后端共有的 Slug GPU 二次 Bézier 覆盖率着色器解析抗锯齿。弧长量化为 `0.5%`（`<= 200` 桶）、indeterminate 相位量化为 `72` 档，原点吸附设备像素（`MOVED` 去重整像素平移），总形状 `<= 272` 个 × 约 1 KB `< 0.5 MiB`，远低于 `KEPT = 2048` / `8 MiB` 世代上限，不会触发 48 MiB 滞留。
 - **移除条件**：当 `gpui-fast` 提供免缓存的瞬态路径绘制 API，或 `path_cache` 支持相对坐标归一化与短周期即时回收后，可重新评估动画级 `paint_path`。
 
 ---
