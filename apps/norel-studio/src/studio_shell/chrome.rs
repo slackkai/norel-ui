@@ -1,24 +1,25 @@
-//! Responsive titlebar chrome helpers for [`super::StudioShell`] with 6-language preset
-//! switcher morphing, `NorelButton` controls, and `720x520` zero-clipping guarantees.
+//! Responsive titlebar chrome helpers for [`super::StudioShell`] with 8-language preset
+//! switcher morphing, compact dropdown picker, Code & Contract trigger, and `720x520` zero clipping.
 
 use gpui_kit::component::{IconName, h_flex};
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, InteractiveElement as _, MouseButton, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 use norel_design::{DesignPreset, KeyChord, PresetId, ShadowElevation, ShellLayoutKind, ThemeMode};
 use norel_ui::{
-    NorelButton, NorelKbd, NorelStableSlot, NorelTitlebar, active_backdrop_status,
-    norel_serif_font, shadow_box_shadows,
+    NorelButton, NorelKbd, NorelTitlebar, active_backdrop_status, norel_serif_font,
+    shadow_box_shadows,
 };
 
 use super::StudioShell;
 use super::chrome_switcher::{
-    SwitcherChrome, render_switcher_tab, style_compact_cycle_btn, switcher_outer_bar,
+    SwitcherChrome, render_compact_preset_picker, render_switcher_tab, switcher_outer_bar,
 };
+use crate::inspector::RightDrawerTab;
 use crate::theme_ext::{resolve_specular_rim, specular_rim_overlay};
 
-const FULL_PRESET_BAR_MIN_WIDTH_PX: f32 = 1040.0;
+const FULL_PRESET_BAR_MIN_WIDTH_PX: f32 = 1180.0;
 const PALETTE_KBD_MIN_WIDTH_PX: f32 = 820.0;
 const INSPECTOR_LABEL_MIN_WIDTH_PX: f32 = 780.0;
 
@@ -49,6 +50,7 @@ impl StudioShell {
                 NorelButton::new("titlebar-nav-toggle")
                     .ghost()
                     .xsmall()
+                    .aria_label("Toggle navigation sidebar")
                     .icon(if nav_collapsed {
                         IconName::PanelLeftOpen
                     } else {
@@ -96,46 +98,20 @@ impl StudioShell {
     }
 
     fn render_compact_preset_cycle(&self, preset: &DesignPreset, cx: &mut Context<Self>) -> Div {
-        let style = &preset.style;
         let active_preset = self.inspector.config.preset;
-        let translucent = active_backdrop_status(cx).0.is_translucent();
-        let all_labels = PresetId::ALL.map(PresetId::label);
-
-        let mut label_el = div()
-            .font_weight(FontWeight::SEMIBOLD)
-            .whitespace_nowrap()
-            .child(active_preset.label());
-        if style.shell_layout == ShellLayoutKind::EditorialCanvas {
-            label_el = label_el.font_family(norel_serif_font(cx));
-        }
-
-        let slot = NorelStableSlot::new(label_el, all_labels)
-            .center()
-            .font_weight(FontWeight::SEMIBOLD);
-
-        let btn = div()
-            .id("titlebar-preset-cycle")
-            .h(px(23.0))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_size(px(11.5))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.cycle_preset(window, cx);
-            }));
-
-        let styled = style_compact_cycle_btn(btn, slot, preset, translucent);
-        h_flex()
-            .items_center()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(styled)
+        let weak = cx.weak_entity();
+        render_compact_preset_picker(preset, active_preset, move |id, window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.set_preset(id, window, cx);
+            });
+        })
     }
 
     fn render_titlebar_trailing(&self, viewport_w: f32, cx: &mut Context<Self>) -> Div {
         let active_mode = self.inspector.config.mode;
         let inspector_open = self.inspector.open;
+        let code_active =
+            inspector_open && self.inspector.right_tab == RightDrawerTab::CodeAndContract;
         let show_palette_kbd = viewport_w >= PALETTE_KBD_MIN_WIDTH_PX;
         let show_inspector_label = viewport_w >= INSPECTOR_LABEL_MIN_WIDTH_PX;
         let mode_icon = match active_mode {
@@ -146,6 +122,7 @@ impl StudioShell {
         let mut palette_btn = NorelButton::new("titlebar-command-palette")
             .ghost()
             .xsmall()
+            .aria_label("Open command palette")
             .icon(IconName::Search)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_command_palette(window, cx);
@@ -154,9 +131,20 @@ impl StudioShell {
             palette_btn = palette_btn.child(NorelKbd::chord(KeyChord::primary('k')).compact(true));
         }
 
+        let code_btn = NorelButton::new("titlebar-code-contract-toggle")
+            .ghost()
+            .xsmall()
+            .icon(IconName::SquareTerminal)
+            .selected(code_active)
+            .aria_label("Code & Contract")
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.toggle_code_contract(cx);
+            }));
+
         let mut inspector_btn = NorelButton::new("titlebar-inspector-toggle")
             .ghost()
             .xsmall()
+            .aria_label("Toggle Inspector")
             .icon(if inspector_open {
                 IconName::PanelRightClose
             } else {
@@ -190,6 +178,7 @@ impl StudioShell {
                         this.cycle_theme_mode(window, cx);
                     })),
             )
+            .child(code_btn)
             .child(inspector_btn)
     }
 }

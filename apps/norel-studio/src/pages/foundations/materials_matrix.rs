@@ -98,6 +98,26 @@ pub(super) fn build_platform_fallback_matrix() -> Vec<FallbackMatrixRow> {
         .collect()
 }
 
+/// Formats a concise active-language telemetry readout across all 8 presets
+/// (including `Terminal` Mono UI and `Ceramic` `Soft Sculpted` elevation).
+#[must_use]
+pub(super) fn preset_language_profile_summary(preset: &DesignPreset) -> String {
+    let style = &preset.style;
+    let typo = if style.use_mono_ui {
+        "Mono UI"
+    } else if style.use_serif_headings {
+        "Serif Headings"
+    } else {
+        "Sans UI"
+    };
+    format!(
+        "{} · {} · {} · {typo}",
+        preset.display_name(),
+        style.shell_layout.label(),
+        style.card_shadow.label()
+    )
+}
+
 /// Renders the live host capability readout alongside the cross-platform fallback matrix.
 pub(super) fn render_host_and_fallback_matrix(
     preset: &DesignPreset,
@@ -120,14 +140,11 @@ pub(super) fn render_host_and_fallback_matrix(
         .child(render_fallback_matrix_card(preset, mono_font))
 }
 
-fn render_live_host_card(
+fn live_host_telemetry_rows(
     preset: &DesignPreset,
     caps: PlatformCapabilities,
     effective_backdrop: BackdropCapability,
-    fallback_reason: BackdropFallbackReason,
-    mono_font: &SharedString,
-) -> Div {
-    let colors = &preset.style.colors;
+) -> [(&'static str, String); 5] {
     let host_summary = match caps.os_build_number {
         Some(build) => format!(
             "{} · Build {build} (Mica >= {WINDOWS_MICA_MIN_BUILD})",
@@ -138,11 +155,61 @@ fn render_live_host_card(
             caps.platform.display_name()
         ),
     };
+    let on_off = |enabled: bool| if enabled { "ON" } else { "OFF" };
+
+    [
+        ("Host OS & Build", host_summary),
+        (
+            "Active Language Profile",
+            preset_language_profile_summary(preset),
+        ),
+        (
+            "Requested -> Effective",
+            format!(
+                "{} -> {}",
+                preset.config.requested_backdrop.label(),
+                effective_backdrop.label()
+            ),
+        ),
+        (
+            "OS Transparency / High Contrast",
+            format!(
+                "Transparency: {} · High Contrast: {}",
+                on_off(caps.transparency_enabled),
+                on_off(caps.high_contrast)
+            ),
+        ),
+        (
+            "Supported Materials",
+            format!(
+                "Mica={} · MicaAlt={} · Acrylic={} · Vibrancy={}",
+                caps.supports_mica,
+                caps.supports_mica_alt,
+                caps.supports_acrylic,
+                caps.supports_vibrancy
+            ),
+        ),
+    ]
+}
+
+fn render_live_host_card(
+    preset: &DesignPreset,
+    caps: PlatformCapabilities,
+    effective_backdrop: BackdropCapability,
+    fallback_reason: BackdropFallbackReason,
+    mono_font: &SharedString,
+) -> Div {
+    let colors = &preset.style.colors;
     let status_color = match fallback_reason {
         BackdropFallbackReason::None => colors.success,
         BackdropFallbackReason::ExplicitOpaque => colors.on_surface_muted,
         _ => colors.warning,
     };
+
+    let mut rows = v_flex().w_full().min_w(px(0.0)).gap(px(4.0));
+    for (label, value) in live_host_telemetry_rows(preset, caps, effective_backdrop) {
+        rows = rows.child(render_kv_row(label, value, preset, true, mono_font));
+    }
 
     v_flex()
         .w_full()
@@ -155,64 +222,14 @@ fn render_live_host_card(
                 .w_full()
                 .p(px(14.0))
                 .child(
-                    v_flex()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .gap(px(4.0))
-                        .child(render_kv_row(
-                            "Host OS & Build",
-                            host_summary,
-                            preset,
-                            true,
-                            mono_font,
-                        ))
-                        .child(render_kv_row(
-                            "Requested -> Effective",
-                            format!(
-                                "{} -> {}",
-                                preset.config.requested_backdrop.label(),
-                                effective_backdrop.label()
-                            ),
-                            preset,
-                            true,
-                            mono_font,
-                        ))
-                        .child(render_kv_row(
-                            "OS Transparency / High Contrast",
-                            format!(
-                                "Transparency: {} · High Contrast: {}",
-                                if caps.transparency_enabled {
-                                    "ON"
-                                } else {
-                                    "OFF"
-                                },
-                                if caps.high_contrast { "ON" } else { "OFF" }
-                            ),
-                            preset,
-                            true,
-                            mono_font,
-                        ))
-                        .child(render_kv_row(
-                            "Supported Materials",
-                            format!(
-                                "Mica={} · MicaAlt={} · Acrylic={} · Vibrancy={}",
-                                caps.supports_mica,
-                                caps.supports_mica_alt,
-                                caps.supports_acrylic,
-                                caps.supports_vibrancy
-                            ),
-                            preset,
-                            true,
-                            mono_font,
-                        ))
-                        .child(
-                            div()
-                                .pt(px(6.0))
-                                .text_size(px(preset.style.typography.caption_px))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgba_hsla(status_color))
-                                .child(fallback_reason.description()),
-                        ),
+                    rows.child(
+                        div()
+                            .pt(px(6.0))
+                            .text_size(px(preset.style.typography.caption_px))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgba_hsla(status_color))
+                            .child(fallback_reason.description()),
+                    ),
                 ),
         )
 }
@@ -293,7 +310,6 @@ fn render_matrix_row(
                         .text_size(px(preset.style.typography.body_px))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgba_hsla(colors.on_surface))
-                        .truncate()
                         .child(row.environment),
                 )
                 .child(
@@ -381,5 +397,28 @@ mod tests {
             rows[7].reason,
             BackdropFallbackReason::UnsupportedPlatformMaterial
         );
+    }
+
+    #[test]
+    fn language_profile_summary_covers_all_eight_presets_including_terminal_and_ceramic() {
+        use norel_design::{DesignConfig, PresetId, ShadowElevation, ShellLayoutKind};
+
+        let caps = PlatformCapabilities::windows_runtime(26_100, false, true);
+        assert_eq!(PresetId::ALL.len(), 8);
+        for id in PresetId::ALL {
+            let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
+            let summary = preset_language_profile_summary(&preset);
+            assert!(summary.contains(id.label()));
+            if id == PresetId::Terminal {
+                assert!(summary.contains("Mono UI"));
+                assert_eq!(preset.style.card_shadow, ShadowElevation::None);
+            }
+            if id == PresetId::Ceramic {
+                assert!(summary.contains("Soft Sculpted"));
+                assert!(summary.contains("Floating Island"));
+                assert_eq!(preset.style.shell_layout, ShellLayoutKind::FloatingIsland);
+                assert_eq!(preset.style.resolved_backdrop, BackdropCapability::Opaque);
+            }
+        }
     }
 }

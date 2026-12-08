@@ -1,4 +1,4 @@
-//! Foundations / Styles & Materials page: 6-preset live comparison cards rendered via
+//! Foundations / Styles & Materials page: 8-preset live comparison cards rendered via
 //! `NorelScope::from_preset` + `NorelSurface`, the Slice 3 Live Custom Theme Mixer, Nested
 //! `NorelScope` Split Demo, HCT Data & Named Palettes, 6-`CardStyle` paradigms, 6-tier
 //! `BackdropSurfaceAlpha` ladder, and host fallback diagnostics.
@@ -9,7 +9,7 @@ use norel_design::{
     BackdropCapability, BackdropFallbackReason, BorderStyle, CardStyle, DesignConfig, DesignPreset,
     NorelScope, PlatformCapabilities, PresetId, RgbaColor, SurfaceLevel,
 };
-use norel_ui::NorelSurface;
+use norel_ui::{NorelSurface, scoped_ui_font};
 
 use super::materials_alpha::render_policy_and_alpha_section;
 use super::materials_matrix::render_host_and_fallback_matrix;
@@ -41,14 +41,15 @@ pub fn render_styles_and_materials(
         .gap(px(spacing.xl))
         .child(render_page_header(
             "Styles & Materials",
-            "Six design languages via scoped surfaces, live custom theme mixer, nested mixed-mode scopes, HCT palettes, and backdrop diagnostics.",
+            "Eight design languages via scoped surfaces, live custom theme mixer, nested mixed-mode scopes, HCT palettes, and backdrop diagnostics.",
             preset,
         ))
-        .child(render_six_preset_comparison(
+        .child(render_eight_preset_comparison(
             preset,
             demo.mixer.active_custom_applied,
             caps,
             mono_font,
+            cx,
             on_action.clone(),
         ))
         .child(render_custom_theme_mixer(
@@ -81,11 +82,12 @@ pub fn render_styles_and_materials(
         ))
 }
 
-fn render_six_preset_comparison(
+fn render_eight_preset_comparison(
     active: &DesignPreset,
     custom_applied: bool,
     caps: PlatformCapabilities,
     mono_font: &SharedString,
+    cx: &App,
     on_action: DemoActionHandler,
 ) -> Div {
     let mut grid = div()
@@ -105,6 +107,7 @@ fn render_six_preset_comparison(
             is_active,
             active,
             mono_font,
+            cx,
             on_action.clone(),
         ));
     }
@@ -113,7 +116,7 @@ fn render_six_preset_comparison(
         .gap(px(10.0))
         .min_w(px(0.0))
         .child(render_section_label(
-            "6-Preset Live Comparison (Native CardStyle & ButtonStyle)",
+            "8-Preset Live Comparison (Native CardStyle & ButtonStyle)",
             active,
         ))
         .child(grid)
@@ -127,6 +130,7 @@ fn render_preset_preview_card(
     is_active: bool,
     active: &DesignPreset,
     mono_font: &SharedString,
+    cx: &App,
     on_action: DemoActionHandler,
 ) -> NorelSurface {
     let ps = &preview.style;
@@ -148,6 +152,8 @@ fn render_preset_preview_card(
     ];
     let swatch_r = if ps.card_style == CardStyle::HardOffsetCard {
         0.0
+    } else if ps.radius.pill <= 4.0 {
+        ps.radius.sm.min(2.0)
     } else {
         ps.radius.sm.clamp(2.0, 5.0)
     };
@@ -157,6 +163,7 @@ fn render_preset_preview_card(
     NorelSurface::new(SurfaceLevel::Default)
         .card()
         .scope(scope)
+        .font_family(scoped_ui_font(preview, cx))
         .min_w(px(230.0))
         .flex_1()
         .p(px(14.0))

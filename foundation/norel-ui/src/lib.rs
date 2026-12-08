@@ -28,6 +28,7 @@ compile_error!(
 #[cfg(not(any(feature = "backend-gpui-fast", feature = "backend-gpui-pre")))]
 compile_error!("Enable either `backend-gpui-fast` (default) or `backend-gpui-pre`.");
 
+pub mod a11y_focus;
 pub mod app;
 pub mod backdrop;
 mod backend;
@@ -100,6 +101,11 @@ pub mod windows_manifest;
 pub use gpui_kit;
 pub use norel_design;
 
+pub use a11y_focus::{
+    A11yProps, FocusRingExt, FocusRingPlacement, RovingAxis, RovingMove, SuppressMouseFocusExt,
+    focus_ring_box_shadows, is_keyboard_focused, roving_move_for_key, roving_step_index,
+    roving_tab_stop_index, use_keyed_focus_handle,
+};
 pub use app::NorelApp;
 pub use backdrop::{
     apply_window_backdrop, detect_host_capabilities, detect_runtime_capabilities,
@@ -157,7 +163,9 @@ pub use patterns::{
 pub use picker::{NorelCombobox, NorelSelect};
 pub use progress::{NorelProgress, NorelProgressKind, NorelProgressTone};
 pub use root::NorelRoot;
-pub use scope::{NorelScopeBox, resolve_scoped_preset, scoped_heading_font, scoped_surface_bg};
+pub use scope::{
+    NorelScopeBox, resolve_scoped_preset, scoped_heading_font, scoped_surface_bg, scoped_ui_font,
+};
 pub use segmented::{NorelSegmentItem, NorelSegmentSize, NorelSegmentedControl};
 pub use skeleton::NorelSkeleton;
 pub use smooth_scroll::{
@@ -176,8 +184,9 @@ pub use theme_bridge::{
     active_chart_palette, active_data_palette, active_data_palette_for_scope, active_design_preset,
     active_heading_font, active_island_bg, active_surface_bg, apply_design_preset,
     build_motion_tokens, color_with_alpha, density_control_size, hard_offset_box_shadow,
-    init_norel_ui, map_reduce_motion, norel_mono_font, norel_serif_font, norel_ui_font,
-    rgba_to_hsla, shadow_box_shadows,
+    init_norel_ui, island_box_shadows, map_reduce_motion, norel_mono_font, norel_sans_font,
+    norel_serif_font, norel_ui_font, rgba_to_hsla, shadow_box_shadows,
+    soft_sculpted_overlay_shadows,
 };
 pub use titlebar::{NorelTitlebar, frameless_window_options};
 pub use windows_manifest::{WINDOWS_MANIFEST_XML, windows_manifest_xml};

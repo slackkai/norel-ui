@@ -133,6 +133,18 @@ impl ButtonStyle {
             Self::HardOffsetBlock => "Hard Offset Block",
         }
     }
+
+    /// Canonical button corner radius in logical pixels for cross-preset mixing.
+    #[must_use]
+    pub const fn canonical_radius_px(self) -> f32 {
+        match self {
+            Self::SharpOutlined | Self::InkStamp => 4.0,
+            Self::TonalPill => 999.0,
+            Self::FrostedGlass => 10.0,
+            Self::RaisedKeycap => 6.0,
+            Self::HardOffsetBlock => 0.0,
+        }
+    }
 }
 
 /// Visual and geometric paradigm for single-line text input frames (`NorelInputFrame`).

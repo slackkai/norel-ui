@@ -4,17 +4,24 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Refineable as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Refineable as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Toggled, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use norel_design::spec::{CardStyle, NorelScope};
 
+use crate::a11y_focus::{
+    A11yProps, FocusRingPlacement, SuppressMouseFocusExt as _, element_id_fallback_label,
+    focus_ring_box_shadows, is_keyboard_focused, use_keyed_focus_handle,
+};
 pub use crate::form_controls_radio::{NorelRadioGroup, NorelRadioOption, RadioLayout};
 use crate::form_controls_radio::{lerp_hsla, lerp_opt_hsla, sample_control_spring};
 use crate::form_controls_style::{CheckboxVisual, render_option_copy, resolve_checkbox_visual};
+use crate::scope::resolve_scoped_preset;
 use crate::theme_bridge::{active_backdrop_status, active_design_preset, rgba_to_hsla};
 
 type CheckboxChangeHandler = Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static>;
@@ -161,6 +168,7 @@ pub struct NorelCheckbox {
     checked: bool,
     indeterminate: bool,
     label: Option<SharedString>,
+    aria_label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
     scope: Option<NorelScope>,
@@ -177,6 +185,7 @@ impl NorelCheckbox {
             checked: false,
             indeterminate: false,
             label: None,
+            aria_label: None,
             description: None,
             disabled: false,
             scope: None,
@@ -203,6 +212,13 @@ impl NorelCheckbox {
     #[must_use]
     pub fn label(mut self, text: impl Into<SharedString>) -> Self {
         self.label = Some(text.into());
+        self
+    }
+
+    /// Sets an explicit accessible name (`aria-label`), overriding the label / id fallback.
+    #[must_use]
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -246,7 +262,7 @@ impl Styled for NorelCheckbox {
 
 impl RenderOnce for NorelCheckbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
+        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
         let (backdrop, _) = active_backdrop_status(cx);
         let style = &preset.style;
         let scope = self.scope.unwrap_or_default();
@@ -258,42 +274,71 @@ impl RenderOnce for NorelCheckbox {
             window,
             cx,
         );
+        let focus_handle =
+            use_keyed_focus_handle((self.id.clone(), "cb-focus"), !self.disabled, window, cx);
+        let is_focused = focus_handle.is_focused(window);
+        let kb_focused = !self.disabled && is_keyboard_focused(&focus_handle, window);
+        let focus_ring = if kb_focused {
+            focus_ring_box_shadows(style, &preset.feedback, FocusRingPlacement::Outset)
+        } else {
+            Vec::new()
+        };
         let off = resolve_checkbox_visual(style, false, scope, backdrop);
         let on = resolve_checkbox_visual(style, true, scope, backdrop);
-        let next_checked = if self.indeterminate {
-            true
-        } else {
-            !self.checked
-        };
+        let next_checked = self.indeterminate || !self.checked;
         let group_name = SharedString::from(format!("norel-cb-{:?}", self.id));
-        let glyph = if self.indeterminate {
-            Some(IconName::Minus)
-        } else if progress > 0.02 {
-            Some(IconName::Check)
-        } else {
-            None
+        let glyph = self
+            .indeterminate
+            .then_some(IconName::Minus)
+            .or_else(|| (progress > 0.02).then_some(IconName::Check));
+        let toggled = match (self.indeterminate, self.checked) {
+            (true, _) => Toggled::Mixed,
+            (false, true) => Toggled::True,
+            (false, false) => Toggled::False,
         };
+        let a11y_label = self
+            .aria_label
+            .or_else(|| self.label.clone())
+            .unwrap_or_else(|| element_id_fallback_label(&self.id));
 
-        let mut row = div()
-            .id(self.id)
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(9.0))
-            .min_w(px(0.0))
-            .when(!self.disabled, |this| {
-                this.group(group_name.clone()).cursor_pointer()
-            })
-            .when(self.disabled, |this| {
-                this.cursor_not_allowed().opacity(0.48)
-            })
-            .when_some(
-                (!self.disabled).then_some(self.on_change).flatten(),
-                move |this, cb| this.on_click(move |ev, win, cx| cb(next_checked, ev, win, cx)),
-            );
+        let mut row = A11yProps {
+            role: Some(Role::CheckBox),
+            label: Some(a11y_label),
+            toggled: Some(toggled),
+            ..A11yProps::default()
+        }
+        .apply(
+            div()
+                .id(self.id)
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(9.0))
+                .min_w(px(0.0))
+                .suppress_mouse_focus()
+                .when(!self.disabled || is_focused, |t| {
+                    t.track_focus(&focus_handle)
+                })
+                .when(!self.disabled, |t| {
+                    t.group(group_name.clone()).cursor_pointer()
+                })
+                .when(self.disabled, |t| t.cursor_not_allowed().opacity(0.48))
+                .when_some(
+                    (!self.disabled).then_some(self.on_change).flatten(),
+                    move |t, cb| t.on_click(move |ev, win, cx| cb(next_checked, ev, win, cx)),
+                ),
+        );
         row.style().refine(&self.style);
 
-        let indicator = render_checkbox_box(&off, &on, progress, glyph, !self.disabled, group_name);
+        let indicator = render_checkbox_box(
+            &off,
+            &on,
+            progress,
+            glyph,
+            !self.disabled,
+            group_name,
+            focus_ring,
+        );
         let text_col = render_option_copy(
             self.label,
             self.description,
@@ -304,7 +349,8 @@ impl RenderOnce for NorelCheckbox {
         );
 
         row.child(indicator)
-            .when_some(text_col, |this, col| this.child(col))
+            .when_some(text_col, |t, col| t.child(col))
+            .a11y_disabled(self.disabled)
     }
 }
 
@@ -315,6 +361,7 @@ fn render_checkbox_box(
     glyph: Option<IconName>,
     interactive: bool,
     group_name: SharedString,
+    focus_ring: Vec<BoxShadow>,
 ) -> impl IntoElement {
     let t = progress.clamp(0.0, 1.0);
     let bg = lerp_hsla(off.bg, on.bg, t);
@@ -333,6 +380,8 @@ fn render_checkbox_box(
     let glyph_size = (on.glyph_px * glyph_scale)
         .min((on.box_px - border_px * 2.0 - 1.0).max(4.0))
         .max(4.0);
+    let mut shadows = on.shadows.clone();
+    shadows.extend(focus_ring);
 
     div()
         .relative()
@@ -348,9 +397,7 @@ fn render_checkbox_box(
         .when(border_px > 0.0, |this| {
             this.border(px(border_px)).border_color(border_color)
         })
-        .when(!on.shadows.is_empty(), |this| {
-            this.shadow(on.shadows.clone())
-        })
+        .when(!shadows.is_empty(), |this| this.shadow(shadows))
         .when(interactive, move |this| {
             this.group_hover(group_name, move |s| {
                 s.bg(hover_bg).border_color(hover_border)
@@ -385,63 +432,5 @@ fn cb_edge_overlay(inner_r: f32, color: gpui_kit::Hsla, bottom: bool) -> gpui_ki
 }
 
 #[cfg(test)]
-mod tests {
-    use norel_design::pal::{BackdropCapability, PlatformCapabilities};
-    use norel_design::preset::{DesignPreset, SeedColor};
-    use norel_design::spec::ThemeMode;
-
-    use super::*;
-    use crate::form_controls_style::resolve_radio_visual;
-
-    #[test]
-    fn field_and_checkbox_builders_and_six_style_geometry_match_contract() {
-        let field = NorelField::new("Workspace Name", div())
-            .required(true)
-            .helper("Visible in the titlebar.")
-            .optional_error(Some("Name is required.".into()));
-        assert!(field.required);
-        assert_eq!(field.helper.as_deref(), Some("Visible in the titlebar."));
-        assert_eq!(field.error.as_deref(), Some("Name is required."));
-
-        let cb = NorelCheckbox::new("cb-test")
-            .checked(false)
-            .indeterminate(true)
-            .label("Select all")
-            .description("Includes hidden files");
-        assert!(!cb.checked && cb.indeterminate);
-        assert_eq!(cb.label.as_deref(), Some("Select all"));
-
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let presets = [
-            (DesignPreset::precision(ThemeMode::Dark), 3.0_f32),
-            (DesignPreset::tonal(ThemeMode::Dark, SeedColor::Indigo), 6.0),
-            (DesignPreset::paper(ThemeMode::Light), 2.0),
-            (DesignPreset::atmosphere(ThemeMode::Dark, win11), 5.0),
-            (DesignPreset::tactile(ThemeMode::Light), 4.0),
-            (DesignPreset::swiss(ThemeMode::Light), 0.0),
-        ];
-        for (preset, want_r) in &presets {
-            let v = resolve_checkbox_visual(
-                &preset.style,
-                true,
-                NorelScope::new(),
-                BackdropCapability::Opaque,
-            );
-            assert!((v.radius_px - *want_r).abs() < 1e-5);
-            let r = resolve_radio_visual(
-                &preset.style,
-                true,
-                NorelScope::new(),
-                BackdropCapability::Opaque,
-            );
-            assert!(r.outer_px >= 16.0);
-        }
-        let swiss = resolve_checkbox_visual(
-            &presets[5].0.style,
-            false,
-            NorelScope::new(),
-            BackdropCapability::Opaque,
-        );
-        assert!((swiss.border_px - 2.0).abs() < 1e-5 && swiss.shadows.len() == 1);
-    }
-}
+#[path = "form_controls_tests.rs"]
+mod tests;

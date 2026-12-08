@@ -1,11 +1,12 @@
 //! Automated WCAG 2.1 contrast proofs across:
-//! - 108 built-in Preset (6) x Seed (6) x Mode (3) combinations,
-//! - 90 custom-seed edge Preset (6) x CustomHex (5) x Mode (3) combinations,
+//! - 192 built-in Preset (8) x Seed (8) x Mode (3) combinations,
+//! - 120 custom-seed edge Preset (8) x CustomHex (5) x Mode (3) combinations,
 //! - Recalibrated translucent Atmosphere Mica/MicaAlt/Acrylic/Vibrancy `composite_over` proofs,
 //! - Atmosphere Opaque fallback floating-island luminance-step & contrast proofs,
 //! - Multi-OS / accessibility backdrop degradation matrix.
 
 use super::*;
+use crate::color::RgbaColor;
 use crate::pal::{BackdropFallbackReason, PlatformKind};
 use crate::spec::{BackdropSurfaceAlpha, SurfaceLevel, SurfacePolicy};
 
@@ -18,7 +19,7 @@ const CUSTOM_EDGE_SEEDS: [(&str, u32); 5] = [
 ];
 
 #[test]
-fn all_108_builtin_presets_seeds_and_modes_satisfy_wcag_contrast_gates() {
+fn all_192_builtin_presets_seeds_and_modes_satisfy_wcag_contrast_gates() {
     let caps = PlatformCapabilities::windows_runtime(26_100, false, true);
     let mut combo_count = 0usize;
 
@@ -36,11 +37,11 @@ fn all_108_builtin_presets_seeds_and_modes_satisfy_wcag_contrast_gates() {
         }
     }
 
-    assert_eq!(combo_count, 108);
+    assert_eq!(combo_count, 192);
 }
 
 #[test]
-fn all_90_custom_edge_seeds_satisfy_wcag_contrast_gates() {
+fn all_120_custom_edge_seeds_satisfy_wcag_contrast_gates() {
     let caps = PlatformCapabilities::windows_runtime(26_100, false, true);
     let mut combo_count = 0usize;
 
@@ -58,7 +59,7 @@ fn all_90_custom_edge_seeds_satisfy_wcag_contrast_gates() {
         }
     }
 
-    assert_eq!(combo_count, 90);
+    assert_eq!(combo_count, 120);
 }
 
 fn assert_wcag_for_preset(

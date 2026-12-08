@@ -11,8 +11,8 @@ use crate::cli::StudioPage;
 #[test]
 fn every_registered_command_routes_to_an_intent() {
     let registry = build_studio_command_registry();
-    // 8 standard + 14 pages + 6 presets + 3 modes + 5 backdrops + 6 seeds + 3 densities = 45.
-    assert_eq!(registry.len(), 45);
+    // 8 standard + 14 pages + 8 presets + 3 modes + 5 backdrops + 8 seeds + 3 densities + 2 code = 51.
+    assert_eq!(registry.len(), 51);
     for cmd in registry.all() {
         assert!(
             resolve_studio_command(&cmd.id).is_some(),
@@ -108,6 +108,19 @@ fn covers_all_pages_presets_modes_backdrops_seeds_densities_and_shortcuts() {
     );
     assert!(!registry.find_by_chord(KeyChord::primary('i')).is_empty());
     assert!(!registry.find_by_chord(KeyChord::primary('b')).is_empty());
+    assert!(
+        !registry
+            .find_by_chord(KeyChord::primary_shift('e'))
+            .is_empty()
+    );
+    assert_eq!(
+        resolve_studio_command(&CommandId::new("studio.toggle_code_contract")),
+        Some(StudioCommandIntent::ToggleCodeContract)
+    );
+    assert_eq!(
+        resolve_studio_command(&CommandId::new("studio.show_norel_toml")),
+        Some(StudioCommandIntent::ShowNorelToml)
+    );
 }
 
 #[test]
@@ -180,4 +193,24 @@ fn bilingual_search_matches_english_and_chinese_queries() {
             .iter()
             .any(|c| c.id.as_str() == "norel.reset_defaults")
     );
+    for (query, expected_id) in [
+        ("terminal", "studio.preset.terminal"),
+        ("mono", "studio.preset.terminal"),
+        ("终端", "studio.preset.terminal"),
+        ("ceramic", "studio.preset.ceramic"),
+        ("porcelain", "studio.preset.ceramic"),
+        ("陶瓷", "studio.preset.ceramic"),
+        ("磷光绿", "studio.seed.phosphor"),
+        ("青瓷", "studio.seed.celadon"),
+        ("norel.toml", "studio.show_norel_toml"),
+        ("contract", "studio.toggle_code_contract"),
+    ] {
+        assert!(
+            registry
+                .search(query)
+                .iter()
+                .any(|c| c.id.as_str() == expected_id),
+            "expected query `{query}` to match `{expected_id}`"
+        );
+    }
 }

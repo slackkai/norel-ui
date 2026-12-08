@@ -1,4 +1,4 @@
-//! Card-native switch buttons, swatch strips, headers, and metrics for the 6-preset
+//! Card-native switch buttons, swatch strips, headers, and metrics for the 8-preset
 //! comparison cards in `Foundations / Styles & Materials`.
 
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -111,13 +111,7 @@ fn resolve_preview_button_visual(preview: &DesignPreset, is_active: bool) -> Pre
     let button_style = ps.button_style;
     let is_dark = ps.mode.is_dark();
 
-    let radius = match button_style {
-        ButtonStyle::SharpOutlined | ButtonStyle::InkStamp => 4.0,
-        ButtonStyle::TonalPill => 999.0,
-        ButtonStyle::FrostedGlass => 10.0,
-        ButtonStyle::RaisedKeycap => 6.0,
-        ButtonStyle::HardOffsetBlock => 0.0,
-    };
+    let radius = ps.radius.button;
     let (bg, hover_bg, border, border_2, fg) = resolve_preview_button_colors(preview, is_active);
 
     let glass_rim = match button_style {
@@ -337,11 +331,17 @@ pub(super) fn render_preset_card_header(
     )
 }
 
-/// Renders structural layout/card/button/feedback metrics for a preset preview card.
-pub(super) fn render_preset_metrics(preview: &DesignPreset, mono_font: &SharedString) -> Div {
+/// Formats the 5 structural, typography, shadow, and feedback metric rows for a preset preview card.
+pub(super) fn preset_metric_rows(preview: &DesignPreset) -> [(&'static str, String); 5] {
     let ps = &preview.style;
-    let pc = &ps.colors;
-    let rows = [
+    let type_mode = if ps.use_mono_ui {
+        "Mono UI"
+    } else if ps.use_serif_headings {
+        "Serif"
+    } else {
+        "Sans UI"
+    };
+    [
         (
             "Shell",
             format!("{} · {}", ps.shell_layout.label(), ps.card_style.label()),
@@ -349,6 +349,10 @@ pub(super) fn render_preset_metrics(preview: &DesignPreset, mono_font: &SharedSt
         (
             "Controls",
             format!("{} · {}", ps.button_style.label(), ps.input_style.label()),
+        ),
+        (
+            "Finish",
+            format!("{type_mode} · {}", ps.card_shadow.label()),
         ),
         (
             "Radii",
@@ -367,7 +371,14 @@ pub(super) fn render_preset_metrics(preview: &DesignPreset, mono_font: &SharedSt
                 ps.switch_style.label()
             ),
         ),
-    ];
+    ]
+}
+
+/// Renders structural layout, typography, shadow, button, and feedback metrics without truncation.
+pub(super) fn render_preset_metrics(preview: &DesignPreset, mono_font: &SharedString) -> Div {
+    let ps = &preview.style;
+    let pc = &ps.colors;
+    let rows = preset_metric_rows(preview);
 
     let mut box_el = v_flex()
         .w_full()
@@ -382,6 +393,7 @@ pub(super) fn render_preset_metrics(preview: &DesignPreset, mono_font: &SharedSt
             h_flex()
                 .w_full()
                 .min_w(px(0.0))
+                .items_start()
                 .justify_between()
                 .gap(px(6.0))
                 .child(
@@ -393,14 +405,44 @@ pub(super) fn render_preset_metrics(preview: &DesignPreset, mono_font: &SharedSt
                 )
                 .child(
                     div()
+                        .flex_1()
                         .min_w(px(0.0))
+                        .text_right()
                         .text_size(px(10.5))
                         .font_family(mono_font.clone())
                         .text_color(rgba_hsla(pc.on_surface))
-                        .truncate()
                         .child(value),
                 ),
         );
     }
     box_el
+}
+
+#[cfg(test)]
+mod tests {
+    use norel_design::{DesignConfig, PlatformCapabilities};
+
+    use super::*;
+
+    #[test]
+    fn preview_visuals_and_metrics_cover_all_eight_languages() {
+        let caps = PlatformCapabilities::default();
+        assert_eq!(PresetId::ALL.len(), 8);
+        for id in PresetId::ALL {
+            let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
+            let vis = resolve_preview_button_visual(&preset, false);
+            assert!((vis.radius - preset.style.radius.button).abs() < 1e-6);
+
+            let rows = preset_metric_rows(&preset);
+            assert_eq!(rows.len(), 5);
+            if id == PresetId::Terminal {
+                assert!((vis.radius - 2.0).abs() < 1e-6);
+                assert!(rows[2].1.contains("Mono UI"));
+            }
+            if id == PresetId::Ceramic {
+                assert!((vis.radius - 12.0).abs() < 1e-6);
+                assert!(rows[2].1.contains("Soft Sculpted"));
+            }
+        }
+    }
 }

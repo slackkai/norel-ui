@@ -14,11 +14,17 @@ use std::time::Instant;
 
 use gpui_kit::component::{IconName, v_flex};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Refineable as _, RenderOnce, SharedString, SpringState, StyleRefinement, Styled, Window, div,
+    AnyElement, App, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Refineable as _, RenderOnce, Role, SharedString, SpringState, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use norel_design::spec::{NavStyle, NorelScope, SpringSpec, StyleSpec, SurfaceLevel};
+
+use crate::a11y_focus::{
+    A11yProps, FocusRingExt as _, FocusRingPlacement, RovingAxis, focus_ring_box_shadows,
+    roving_move_for_key, roving_step_index, roving_tab_stop_index, use_keyed_focus_handle,
+};
 
 use crate::expand::{DEFAULT_EXPAND_EPSILON_PX, NorelExpand, step_expand_spring};
 use crate::nav_rail_hardware_swiss::{build_grid_index_stack, build_hardware_stack};
@@ -53,9 +59,10 @@ impl NorelNavItem {
         label: impl Into<SharedString>,
         icon: IconName,
     ) -> Self {
+        let (id, label) = (id.into(), label.into());
         Self {
-            id: id.into(),
-            label: label.into(),
+            id,
+            label,
             icon,
             section: None,
         }
@@ -85,6 +92,12 @@ pub struct NorelNavRail {
     style: StyleRefinement,
 }
 
+macro_rules! rail_setters {
+    ($($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $field:ident = $val:expr;)*) => {
+        $($(#[$m])* #[must_use] pub fn $f(mut self, $a: $t) -> Self { self.$field = $val; self })*
+    };
+}
+
 impl NorelNavRail {
     /// Creates a new navigation rail keyed by `id` with `items` and the currently `active_id`.
     #[must_use]
@@ -107,39 +120,17 @@ impl NorelNavRail {
         }
     }
 
-    /// Forces collapsed icon-only mode for collapsible [`NavStyle`] variants.
-    #[must_use]
-    pub fn collapsed(mut self, collapsed: bool) -> Self {
-        self.collapsed = collapsed;
-        self
-    }
-
-    /// Overrides the preset's [`NavStyle`] (useful for side-by-side comparison views).
-    #[must_use]
-    pub fn nav_style(mut self, nav_style: NavStyle) -> Self {
-        self.nav_style_override = Some(nav_style);
-        self
-    }
-
-    /// Applies an optional local [`NorelScope`] override (e.g. `accent_override` or `show_border`).
-    #[must_use]
-    pub fn scope(mut self, scope: NorelScope) -> Self {
-        self.scope = Some(scope);
-        self
-    }
-
-    /// Optional header element pinned at the top of the rail/sidebar.
-    #[must_use]
-    pub fn header(mut self, header: impl IntoElement) -> Self {
-        self.header = Some(header.into_any_element());
-        self
-    }
-
-    /// Optional footer element pinned at the bottom of the rail/sidebar.
-    #[must_use]
-    pub fn footer(mut self, footer: impl IntoElement) -> Self {
-        self.footer = Some(footer.into_any_element());
-        self
+    rail_setters! {
+        /// Forces collapsed icon-only mode for collapsible [`NavStyle`] variants.
+        collapsed(v: bool) => collapsed = v;
+        /// Overrides the preset's [`NavStyle`] (useful for side-by-side comparison views).
+        nav_style(v: NavStyle) => nav_style_override = Some(v);
+        /// Applies an optional local [`NorelScope`] override (e.g. `accent_override` or `show_border`).
+        scope(v: NorelScope) => scope = Some(v);
+        /// Optional header element pinned at the top of the rail/sidebar.
+        header(v: impl IntoElement) => header = Some(v.into_any_element());
+        /// Optional footer element pinned at the bottom of the rail/sidebar.
+        footer(v: impl IntoElement) => footer = Some(v.into_any_element());
     }
 
     /// Registers a click callback invoked with the selected item's [`NorelNavItem::id`].
@@ -159,6 +150,57 @@ impl Styled for NorelNavRail {
     }
 }
 
+/// Per-item roving focus, ring, and AccessKit metadata shared across all six [`NavStyle`] renderers.
+#[derive(Clone, Copy)]
+pub(crate) struct NavItemMeta<'a> {
+    pub ix: usize,
+    pub total: usize,
+    pub selected: bool,
+    pub is_stop: bool,
+    pub handle: &'a FocusHandle,
+    pub ring: &'a [BoxShadow],
+}
+
+/// Builds AccessKit `Tab` metadata with an always-present accessible label (even when collapsed).
+pub(crate) fn nav_item_a11y(
+    label: SharedString,
+    selected: bool,
+    ix: usize,
+    total: usize,
+) -> A11yProps {
+    A11yProps {
+        role: Some(Role::Tab),
+        label: Some(label),
+        selected: Some(selected),
+        position: Some((ix + 1, total)),
+        ..Default::default()
+    }
+}
+
+/// Wires roving focus tracking, keyboard-only `Inset` focus ring, `.on_click` activation,
+/// and `Role::Tab` AccessKit properties onto a nav item container.
+pub(crate) fn wire_nav_item(
+    el: Stateful<Div>,
+    item_id: SharedString,
+    label: SharedString,
+    meta: NavItemMeta<'_>,
+    base_shadows: Vec<BoxShadow>,
+    on_select: &Option<NavSelectHandler>,
+) -> Stateful<Div> {
+    let handler = on_select.clone();
+    let el = el
+        .track_focus(meta.handle)
+        .norel_focus_ring(base_shadows, meta.ring.to_vec());
+    nav_item_a11y(label, meta.selected, meta.ix, meta.total).apply(el.on_click(
+        move |_, window, cx| {
+            cx.stop_propagation();
+            if let Some(cb) = &handler {
+                cb(&item_id, window, cx);
+            }
+        },
+    ))
+}
+
 /// Resolves exact navigation rail width from `style.spacing` (zero hardcoded collapse constants).
 #[must_use]
 pub(crate) const fn resolve_rail_width(nav: NavStyle, compact: bool, style: &StyleSpec) -> f32 {
@@ -169,111 +211,72 @@ pub(crate) const fn resolve_rail_width(nav: NavStyle, compact: bool, style: &Sty
     }
 }
 
-fn build_nav_body(
-    nav_style: NavStyle,
-    ctx: NavStackCtx<'_>,
-    items: Vec<NorelNavItem>,
-    cx: &App,
-) -> AnyElement {
-    match nav_style {
-        NavStyle::ExpandedSidebar => build_expanded_stack(ctx, items, cx),
-        NavStyle::TonalNavRail => build_tonal_stack(ctx, items),
-        NavStyle::EditorialNav => build_editorial_stack(ctx, items, cx),
-        NavStyle::FloatingGlassRail => build_glass_stack(ctx, items, cx),
-        NavStyle::HardwareRail => build_hardware_stack(ctx, items, cx),
-        NavStyle::GridIndex => build_grid_index_stack(ctx, items, cx),
-    }
-}
-
 impl RenderOnce for NorelNavRail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
+        let sc_ref = self.scope.as_ref();
+        let preset = resolve_scoped_preset(sc_ref, cx);
         let style = &preset.style;
-        let nav_style = self
+        let nav = self
             .nav_style_override
             .unwrap_or(preset.interaction.nav_style);
         let scope = control_scope(self.scope).unwrap_or_default();
-        let compact = nav_style.supports_collapse()
-            && (self.collapsed
-                || window.viewport_size().width < px(style.spacing.sidebar_collapse_breakpoint));
-        let target_width = resolve_rail_width(nav_style, compact, style);
-        let (width, animating_w) = sample_rail_width(
-            &self.id,
-            nav_style,
-            target_width,
-            preset.motion.spring_move,
-            window,
-            cx,
-        );
-
-        let row_height = match nav_style {
-            NavStyle::ExpandedSidebar => style.spacing.list_row_height.max(28.0),
-            NavStyle::EditorialNav | NavStyle::FloatingGlassRail => {
-                style.spacing.list_row_height.max(30.0)
-            }
-            NavStyle::HardwareRail => style.spacing.list_row_height.max(32.0),
-            NavStyle::GridIndex => style.spacing.list_row_height.max(34.0),
-            NavStyle::TonalNavRail => 32.0,
+        let bp = px(style.spacing.sidebar_collapse_breakpoint);
+        let compact =
+            nav.supports_collapse() && (self.collapsed || window.viewport_size().width < bp);
+        let target_w = resolve_rail_width(nav, compact, style);
+        let sp = preset.motion.spring_move;
+        let (width, animating_w) = sample_rail_width(&self.id, nav, target_w, sp, window, cx);
+        let lrh = style.spacing.list_row_height;
+        let (ed, ex) = (lrh.max(30.0), lrh.max(28.0));
+        let (row_h, bar_h) = match nav {
+            NavStyle::ExpandedSidebar => (ex, Some(precision_bar_height(ex))),
+            NavStyle::EditorialNav => (ed, Some(editorial_bookmark_height(ed))),
+            NavStyle::FloatingGlassRail => (ed, None),
+            NavStyle::HardwareRail => (lrh.max(32.0), None),
+            NavStyle::GridIndex => (lrh.max(34.0), None),
+            NavStyle::TonalNavRail => (32.0, None),
         };
-        let bar_h = match nav_style {
-            NavStyle::ExpandedSidebar => Some(precision_bar_height(row_height)),
-            NavStyle::EditorialNav => Some(editorial_bookmark_height(row_height)),
-            _ => None,
+        let (ids, nk) = ((&self.id, &self.active_id), (nav, compact, bar_h));
+        let (book, gliding) = sample_nav_motion(ids, nk, sp, window, cx);
+        let active_idx = self.items.iter().position(|it| it.id == self.active_id);
+        let tab_stop = roving_tab_stop_index(active_idx, self.items.len(), |_| false);
+        let mut handles = Vec::with_capacity(self.items.len());
+        for (ix, it) in self.items.iter().enumerate() {
+            let k = (self.id.clone(), it.id.clone());
+            handles.push(use_keyed_focus_handle(k, tab_stop == Some(ix), window, cx));
+        }
+        let ring = focus_ring_box_shadows(style, &preset.feedback, FocusRingPlacement::Inset);
+        let ctx = NavStackCtx {
+            rail_id: &self.id,
+            active_id: &self.active_id,
+            preset: &preset,
+            raw_scope: self.scope,
+            row_height: row_h,
+            bar_height: bar_h.unwrap_or(16.0),
+            compact,
+            book,
+            gliding,
+            focus_handles: &handles,
+            focus_ring: &ring,
+            tab_stop,
+            on_select: &self.on_select,
         };
-
-        let (book, gliding) = sample_nav_motion(
-            (&self.id, &self.active_id),
-            (nav_style, compact, bar_h),
-            preset.motion.spring_move,
-            window,
-            cx,
-        );
-        let body = build_nav_body(
-            nav_style,
-            NavStackCtx {
-                rail_id: &self.id,
-                active_id: &self.active_id,
-                preset: &preset,
-                raw_scope: self.scope,
-                row_height,
-                bar_height: bar_h.unwrap_or(16.0),
-                compact,
-                book,
-                gliding,
-                on_select: &self.on_select,
-            },
-            self.items,
-            cx,
-        );
-
-        let mut chrome = resolve_rail_chrome(nav_style, style, scope, cx);
-        let bg_lvl = if matches!(nav_style, NavStyle::EditorialNav | NavStyle::GridIndex) {
-            SurfaceLevel::Canvas
-        } else {
-            SurfaceLevel::Low
+        let body = match nav {
+            NavStyle::ExpandedSidebar => build_expanded_stack(ctx, self.items, cx),
+            NavStyle::TonalNavRail => build_tonal_stack(ctx, self.items),
+            NavStyle::EditorialNav => build_editorial_stack(ctx, self.items, cx),
+            NavStyle::FloatingGlassRail => build_glass_stack(ctx, self.items, cx),
+            NavStyle::HardwareRail => build_hardware_stack(ctx, self.items, cx),
+            NavStyle::GridIndex => build_grid_index_stack(ctx, self.items, cx),
         };
-        chrome.bg = rgba_to_hsla(scoped_surface_bg(&preset, self.scope.as_ref(), bg_lvl, cx));
-        let pad = rail_padding(nav_style, compact, style);
-        wrap_rail_shell(
-            self.id,
-            (self.header, self.footer),
-            self.style,
-            (width, animating_w, target_width),
-            chrome,
-            pad,
-            body,
-        )
+        let mut chrome = resolve_rail_chrome(nav, style, scope, cx);
+        let canvas = matches!(nav, NavStyle::EditorialNav | NavStyle::GridIndex);
+        let lvl = [SurfaceLevel::Low, SurfaceLevel::Canvas][usize::from(canvas)];
+        chrome.bg = rgba_to_hsla(scoped_surface_bg(&preset, sc_ref, lvl, cx));
+        let pad = rail_padding(nav, compact, style);
+        let (slots, sw) = ((self.header, self.footer), (width, animating_w, target_w));
+        wrap_rail_shell(self.id, slots, self.style, sw, (chrome, pad), body, handles)
     }
-}
-
-fn rail_slot(el: AnyElement, pad: RailPadding, top: f32, bottom: f32) -> gpui_kit::Div {
-    div()
-        .when(pad.center_slots, |d| d.flex().justify_center())
-        .pl(px(pad.left))
-        .pr(px(pad.right))
-        .pt(px(top))
-        .pb(px(bottom))
-        .child(el)
 }
 
 fn wrap_rail_shell(
@@ -281,38 +284,64 @@ fn wrap_rail_shell(
     (header, footer): (Option<AnyElement>, Option<AnyElement>),
     style_ref: StyleRefinement,
     (width, animating_w, target_w): (f32, bool, f32),
-    chrome: RailChrome,
-    pad: RailPadding,
+    (chrome, pad): (RailChrome, RailPadding),
     body: AnyElement,
+    handles: Vec<FocusHandle>,
 ) -> impl IntoElement + use<> {
-    let scroll_id = (id.clone(), "scroll");
-    let hdr_expand = NorelExpand::new((id.clone(), "header-expand"), header.is_some())
-        .when_some(header, |e, hdr| e.child(rail_slot(hdr, pad, pad.top, 4.0)));
-    let mut rail = v_flex()
+    let slot = |el: AnyElement, top: f32, bot: f32| {
+        let d = div().when(pad.center_slots, |d| d.flex().justify_center());
+        d.pl(px(pad.left))
+            .pr(px(pad.right))
+            .pt(px(top))
+            .pb(px(bot))
+            .child(el)
+    };
+    let scroll = NorelSmoothScroll::new((id.clone(), "scroll"))
+        .scrollbar_visibility(ScrollbarVisibility::for_rail_width(target_w))
+        .flex_1()
+        .min_h_0()
+        .pl(px(pad.left))
+        .pr(px(pad.right))
+        .pt(px(pad.top))
+        .pb(px(pad.bottom.max(10.0) + 6.0))
+        .child(body);
+    let hdr = NorelExpand::new((id.clone(), "header-expand"), header.is_some())
+        .when_some(header, |e, h| e.child(slot(h, pad.top, 4.0)));
+    let r = v_flex()
         .id(id)
         .flex_shrink_0()
         .w(px(width))
         .h_full()
-        .when(animating_w, |d| d.overflow_hidden())
-        .bg(chrome.bg)
+        .bg(chrome.bg);
+    let r = r
+        .when(animating_w, Styled::overflow_hidden)
         .when(chrome.border_w > 0.0, |d| {
             d.border_r(px(chrome.border_w)).border_color(chrome.border)
         })
-        .child(hdr_expand)
-        .child(
-            NorelSmoothScroll::new(scroll_id)
-                .scrollbar_visibility(ScrollbarVisibility::for_rail_width(target_w))
-                .flex_1()
-                .min_h_0()
-                .pl(px(pad.left))
-                .pr(px(pad.right))
-                .pt(px(pad.top))
-                .pb(px(pad.bottom.max(10.0) + 6.0))
-                .child(body),
-        )
-        .when_some(footer, |d, ftr| {
-            d.child(rail_slot(ftr, pad, 4.0, pad.bottom))
+        .child(hdr)
+        .child(scroll)
+        .when_some(footer, |d, f| d.child(slot(f, 4.0, pad.bottom)));
+    let lbl = Some(SharedString::from("Primary navigation"));
+    let a11y = A11yProps {
+        role: Some(Role::Navigation),
+        label: lbl,
+        ..Default::default()
+    };
+    let mut rail = a11y.apply(r);
+    if !handles.is_empty() {
+        rail = rail.on_key_down(move |ev, win, cx| {
+            let Some(mv) = roving_move_for_key(&ev.keystroke, RovingAxis::Vertical) else {
+                return;
+            };
+            let Some(cur) = handles.iter().position(|h| h.is_focused(win)) else {
+                return;
+            };
+            if let Some(next) = roving_step_index(cur, handles.len(), |_| false, mv, true) {
+                handles[next].focus(win, cx);
+                cx.stop_propagation();
+            }
         });
+    }
     rail.style().refine(&style_ref);
     rail
 }
@@ -327,11 +356,12 @@ struct RailWidthState {
 
 impl RailWidthState {
     fn at(nav_style: NavStyle, w: f32, now: Instant) -> Self {
+        let spring = SpringState {
+            position: w,
+            velocity: 0.0,
+        };
         Self {
-            spring: SpringState {
-                position: w,
-                velocity: 0.0,
-            },
+            spring,
             nav_style,
             target_w: w,
             updated_at: now,
@@ -354,10 +384,10 @@ impl RailWidthState {
             *self = Self::at(nav, dst, now);
             return (dst, false);
         }
-        let dt = if (self.target_w - dst).abs() > eps && self.spring.velocity == 0.0 {
-            0.0
-        } else {
+        let dt = if (self.target_w - dst).abs() <= eps || self.spring.velocity != 0.0 {
             now.saturating_duration_since(self.updated_at).as_secs_f32()
+        } else {
+            0.0
         };
         let (next, settled) = step_expand_spring(spec, self.spring, dst, dt, eps);
         (self.spring, self.target_w, self.updated_at) = (next, dst, now);
@@ -373,11 +403,13 @@ fn sample_rail_width(
     window: &mut Window,
     cx: &mut App,
 ) -> (f32, bool) {
-    let now = cx.background_executor().now();
+    let (now, instant) = (
+        cx.background_executor().now(),
+        cx.reduce_motion() || !window.is_window_active(),
+    );
     let ent = window.use_keyed_state((id.clone(), "nav-width-spring"), cx, |_, _| {
         RailWidthState::at(nav, dst, now)
     });
-    let instant = cx.reduce_motion() || !window.is_window_active();
     let (w, anim) = ent.update(cx, |s, _| s.step(nav, dst, spec, instant, now));
     if anim && !instant {
         window.request_animation_frame();
@@ -394,8 +426,10 @@ fn sample_nav_motion(
 ) -> (Rc<RefCell<NavBoundsBook>>, Option<RelativeSlot>) {
     let motion =
         window.use_keyed_state((id.clone(), "nav-motion"), cx, |_, _| NavRailMotion::new());
-    let now = cx.background_executor().now();
-    let allow = !cx.reduce_motion() && window.is_window_active();
+    let (now, allow) = (
+        cx.background_executor().now(),
+        !cx.reduce_motion() && window.is_window_active(),
+    );
     motion.update(cx, |m, _| {
         let slot = m.sync_and_sample(active_id, nav, compact, bar_h, allow, spring, now);
         (Rc::clone(&m.book), slot)
@@ -403,46 +437,5 @@ fn sample_nav_motion(
 }
 
 #[cfg(test)]
-mod tests {
-    use norel_design::pal::PlatformCapabilities;
-    use norel_design::preset::{DesignPreset, SeedColor};
-    use norel_design::spec::ThemeMode;
-
-    use super::*;
-
-    #[test]
-    fn rail_widths_and_paddings_follow_preset_spacing_without_hardcoding() {
-        use NavStyle as N;
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let prec = DesignPreset::precision(ThemeMode::Dark);
-        let tonal = DesignPreset::tonal(ThemeMode::Dark, SeedColor::Indigo);
-        let paper = DesignPreset::paper(ThemeMode::Light);
-        let atmo = DesignPreset::atmosphere(ThemeMode::Dark, win11);
-        let tactile = DesignPreset::tactile(ThemeMode::Light);
-        let swiss = DesignPreset::swiss(ThemeMode::Light);
-
-        for (nav, st, exp, col) in [
-            (N::ExpandedSidebar, &prec.style, 196.0_f32, 52.0_f32),
-            (N::TonalNavRail, &tonal.style, 80.0, 80.0),
-            (N::EditorialNav, &paper.style, 212.0, 52.0),
-            (N::FloatingGlassRail, &atmo.style, 204.0, 56.0),
-            (N::HardwareRail, &tactile.style, 208.0, 54.0),
-            (N::GridIndex, &swiss.style, 216.0, 56.0),
-        ] {
-            assert!((resolve_rail_width(nav, false, st) - exp).abs() < 1e-4);
-            assert!((resolve_rail_width(nav, true, st) - col).abs() < 1e-4);
-        }
-        let gpad = rail_padding(N::FloatingGlassRail, false, &atmo.style);
-        assert!((gpad.left - 8.0).abs() < 1e-4 && (gpad.top - 8.0).abs() < 1e-4);
-        let spad = rail_padding(N::GridIndex, false, &swiss.style);
-        assert!(spad.left.abs() < 1e-4 && spad.right.abs() < 1e-4);
-
-        let (t0, sp) = (Instant::now(), prec.motion.spring_move);
-        let mut ws = RailWidthState::at(N::ExpandedSidebar, 196.0, t0);
-        let eq = ws.step(N::ExpandedSidebar, 196.0, sp, false, t0);
-        assert_eq!(eq, (196.0, false));
-        assert!(ws.step(N::ExpandedSidebar, 52.0, sp, false, t0).1);
-        let sw = ws.step(N::EditorialNav, 212.0, sp, false, t0);
-        assert_eq!(sw, (212.0, false));
-    }
-}
+#[path = "nav_rail_tests.rs"]
+mod tests;

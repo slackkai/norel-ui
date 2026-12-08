@@ -3,13 +3,18 @@
 
 mod actions;
 mod actions_slice3;
+mod actions_slice4;
 mod chrome;
 mod chrome_switcher;
 mod palette;
 mod stage;
 mod stage_shells;
 
+pub use actions_slice4::bind_studio_slice4_keys;
+
 use std::rc::Rc;
+
+use actions_slice4::ToggleCodeContract;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName, Placement, Sizable as _, v_flex};
@@ -27,7 +32,9 @@ use norel_ui::{
 
 use crate::cli::{StudioCliArgs, StudioPage};
 use crate::inspector::{
-    InspectorAction, InspectorRenderProps, InspectorState, parse_custom_seed_hex, render_inspector,
+    InspectorAction, InspectorRenderProps, InspectorState, RightDrawerTab,
+    drawer_width_for_viewport, parse_custom_seed_hex, render_inspector,
+    sync_code_contract_for_page,
 };
 use crate::pages::patterns::LazyPatterns;
 use crate::pages::{DemoActionHandler, StudioDemoState};
@@ -57,7 +64,13 @@ impl StudioShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let inspector = InspectorState::new(args.inspector_open, args.config, caps);
+        let mut inspector =
+            InspectorState::new(args.inspector_open || args.open_export, args.config, caps);
+        if args.open_export {
+            inspector.right_tab = RightDrawerTab::CodeAndContract;
+        }
+        inspector.code.view = args.export_view;
+        sync_code_contract_for_page(&mut inspector.code, args.page.meta().slug);
 
         Self {
             focus_handle: cx.focus_handle(),
@@ -283,11 +296,7 @@ impl StudioShell {
         cx: &mut Context<Self>,
     ) -> NorelDrawerReveal {
         let viewport_w = window.viewport_size().width;
-        let inspector_w = if viewport_w < px(1060.0) {
-            px(272.0)
-        } else {
-            px(284.0)
-        };
+        let inspector_w = drawer_width_for_viewport(self.inspector.right_tab, viewport_w);
         let leading_gap = stage_shells::inspector_leading_gap(preset, viewport_w);
         let reveal =
             NorelDrawerReveal::new("studio-inspector-reveal", self.inspector.open, inspector_w)
@@ -303,12 +312,15 @@ impl StudioShell {
             return reveal;
         };
 
+        self.ensure_code_contract_cache(preset);
+
         let (effective_backdrop, fallback_reason) = active_backdrop_status(cx);
         let state = self.inspector.clone();
         let preset = preset.clone();
         let mono_font = mono_font.clone();
         let serif_font = serif_font.clone();
         let effective_reduced_motion = cx.reduce_motion();
+        let page_meta = self.active_page.meta();
         let weak = cx.weak_entity();
         let on_inspector = Rc::new(
             move |action: InspectorAction, window: &mut Window, cx: &mut App| {
@@ -329,6 +341,8 @@ impl StudioShell {
                     serif_font: &serif_font,
                     width: inspector_w,
                     effective_reduced_motion,
+                    page_slug: page_meta.slug,
+                    page_label: page_meta.label,
                 },
                 on_inspector,
             )
@@ -393,6 +407,9 @@ impl Render for StudioShell {
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _window, cx| {
                 this.toggle_inspector(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCodeContract, _window, cx| {
+                this.toggle_code_contract(cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
                 this.toggle_sidebar(window, cx);

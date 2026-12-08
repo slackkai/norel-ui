@@ -3,6 +3,7 @@
 
 use super::tests::{ExpectedProfile, assert_profile};
 use super::*;
+use crate::color::RgbaColor;
 use crate::spec::{
     ButtonStyle, CardStyle, InputStyle, InteractionSignature, NavStyle, ShadowElevation,
     ShellLayoutKind, SurfacePolicy, SwitchStyle,
@@ -184,8 +185,8 @@ fn swiss_matches_frozen_slice2_contract() {
 #[test]
 fn preset_cycle_signal_seed_and_legacy_json_compatibility_hold() {
     let mut cur = PresetId::Precision;
-    let mut visited = Vec::with_capacity(6);
-    for _ in 0..6 {
+    let mut visited = Vec::with_capacity(8);
+    for _ in 0..8 {
         visited.push(cur);
         cur = cur.cycle();
     }
@@ -207,7 +208,7 @@ fn preset_cycle_signal_seed_and_legacy_json_compatibility_hold() {
         BackdropCapability::Opaque
     );
 
-    assert_eq!(SeedColor::BUILTIN.len(), 6);
+    assert_eq!(SeedColor::BUILTIN.len(), 8);
     assert_eq!(SeedColor::Signal.color(), RgbaColor::from_hex(0xE8_5D_04));
     assert_eq!(SeedColor::Signal.label(), "Signal");
     assert_eq!(SeedColor::Signal.slug(), "signal");
@@ -230,6 +231,7 @@ fn preset_cycle_signal_seed_and_legacy_json_compatibility_hold() {
         ("\"medium\"", ShadowElevation::Medium),
         ("\"floating\"", ShadowElevation::Floating),
         ("\"hard_offset\"", ShadowElevation::HardOffset),
+        ("\"soft_sculpted\"", ShadowElevation::SoftSculpted),
     ] {
         let decoded: Result<ShadowElevation, _> = serde_json::from_str(raw);
         assert_eq!(decoded.ok(), Some(expected));

@@ -87,6 +87,8 @@ pub struct NorelScope {
     pub overlay_shadow: Option<ShadowElevation>,
     /// Override serif page/section headings locally.
     pub use_serif_headings: Option<bool>,
+    /// Override monospace UI typography locally.
+    pub use_mono_ui: Option<bool>,
     /// Override appearance mode polarity locally (`Light`, `Dark`, or `Oled`).
     pub mode_override: Option<ThemeMode>,
     /// Override the full semantic color role & data/named palette locally.
@@ -113,11 +115,12 @@ impl NorelScope {
         card_shadow,
         overlay_shadow,
         use_serif_headings,
+        use_mono_ui,
         mode_override,
         colors,
     );
 
-    /// Captures all 17 semantic & palette axes of `preset` into a composable subtree scope.
+    /// Captures all 18 semantic & palette axes of `preset` into a composable subtree scope.
     ///
     /// Deliberately leaves `radius_override`, `surface_level`, and `accent_override` as `None`
     /// so nested cards, buttons, inputs, and switches retain their own natural geometry and rungs.
@@ -143,6 +146,7 @@ impl NorelScope {
             card_shadow: Some(s.card_shadow),
             overlay_shadow: Some(s.overlay_shadow),
             use_serif_headings: Some(s.use_serif_headings),
+            use_mono_ui: Some(s.use_mono_ui),
             mode_override: Some(s.mode),
             colors: Some(s.colors),
         }
@@ -195,6 +199,7 @@ impl NorelScope {
             self.card_shadow => out.style.card_shadow;
             self.overlay_shadow => out.style.overlay_shadow;
             self.use_serif_headings => out.style.use_serif_headings;
+            self.use_mono_ui => out.style.use_mono_ui;
             self.show_border => out.style.show_card_border;
         }
         if let Some(sig) = self.interaction_signature {
@@ -266,6 +271,8 @@ impl NorelScope {
         with_overlay_shadow => overlay_shadow: ShadowElevation;
         /// Overrides serif headings locally.
         with_serif_headings => use_serif_headings: bool;
+        /// Overrides monospace UI typography locally.
+        with_mono_ui => use_mono_ui: bool;
         /// Overrides appearance mode polarity locally.
         with_mode => mode_override: ThemeMode;
         /// Overrides the full semantic color role & data/named palette locally.

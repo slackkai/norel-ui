@@ -93,7 +93,7 @@ impl CustomBrandView {
             .text_size(px(ty.heading_px))
             .font_weight(FontWeight::BOLD)
             .text_color(fg)
-            .child(format!("{} · Custom 7th Style", preset.display_name()));
+            .child(format!("{} · Custom Brand Style", preset.display_name()));
         let badges = h_flex()
             .flex_wrap()
             .items_center()

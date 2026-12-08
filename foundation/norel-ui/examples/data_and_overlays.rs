@@ -36,13 +36,15 @@ const TELEMETRY: [(&str, f64, f64); 6] = [
     ("13:00", 2.3, 5.0),
     ("14:00", 2.0, 4.4),
 ];
-const CONTRAST_BARS: [(&str, f64, usize); 6] = [
+const CONTRAST_BARS: [(&str, f64, usize); 8] = [
     ("Prec", 11.2, 0),
     ("Tonal", 9.8, 1),
     ("Paper", 12.4, 2),
     ("Atmo", 10.6, 3),
     ("Tact", 11.9, 4),
     ("Swiss", 15.8, 5),
+    ("Term", 16.9, 6),
+    ("Ceram", 12.3, 7),
 ];
 
 fn muted_text(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -130,7 +132,7 @@ fn build_workspace_tree(cx: &mut App) -> Entity<TreeState> {
 
 fn open_demo_dialog(window: &mut Window, cx: &mut App) {
     let dlg = NorelDialog::new("Confirm Deployment")
-        .subtitle("Six-language modal dialog via NorelRoot")
+        .subtitle("Eight-language modal dialog via NorelRoot")
         .width(px(430.0))
         .body(|_, cx| {
             let p = active_design_preset(cx);
@@ -287,7 +289,7 @@ impl DataAndOverlaysView {
         let sh = sh.on_click(|_, w, cx| open_demo_sheet(w, cx));
         let tip = div()
             .id("demo-tip")
-            .tooltip(|w, cx| NorelTooltip::new("Six-language NorelTooltip").build(w, cx))
+            .tooltip(|w, cx| NorelTooltip::new("Eight-language NorelTooltip").build(w, cx))
             .child(Btn::new("btn-tip").label("Hover Tooltip").ghost());
         let sel = NorelSelect::new(&self.select_state)
             .placeholder("Region")

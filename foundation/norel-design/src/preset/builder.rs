@@ -1,5 +1,5 @@
 //! Fluent, order-independent [`DesignPresetBuilder`] for composing custom brand design
-//! languages on top of any of the 6 built-in [`PresetId`] foundations.
+//! languages on top of any of the 8 built-in [`PresetId`] foundations.
 
 use std::fmt;
 
@@ -49,6 +49,7 @@ pub struct DesignPresetBuilder {
     overlay_shadow: Option<ShadowElevation>,
     radii: Option<RadiusTokens>,
     use_serif_headings: Option<bool>,
+    use_mono_ui: Option<bool>,
     motion: Option<MotionSpec>,
     feedback: Option<FeedbackSpec>,
     data_palette: Option<DataPalette>,
@@ -95,6 +96,7 @@ impl DesignPresetBuilder {
             overlay_shadow: None,
             radii: None,
             use_serif_headings: None,
+            use_mono_ui: None,
             motion: None,
             feedback: None,
             data_palette: None,
@@ -156,6 +158,8 @@ impl DesignPresetBuilder {
         radii, radii: RadiusTokens);
     builder_opt_setter!(/// Enables or disables serif display/page headings.
         typography_serif, use_serif_headings: bool);
+    builder_opt_setter!(/// Enables or disables monospace UI typography.
+        mono_ui, use_mono_ui: bool);
     builder_opt_setter!(/// Replaces the full motion & spring specification.
         motion, motion: MotionSpec);
     builder_opt_setter!(/// Replaces the full hover/press/focus/ripple feedback specification.
@@ -275,6 +279,9 @@ impl DesignPresetBuilder {
         }
         if let Some(button) = self.button_style {
             preset.style.button_style = button;
+            if self.radii.is_none() {
+                preset.style.radius.button = button.canonical_radius_px();
+            }
         }
         if let Some(input) = self.input_style {
             preset.style.input_style = input;
@@ -293,6 +300,9 @@ impl DesignPresetBuilder {
         }
         if let Some(serif) = self.use_serif_headings {
             preset.style.use_serif_headings = serif;
+        }
+        if let Some(mono) = self.use_mono_ui {
+            preset.style.use_mono_ui = mono;
         }
     }
 

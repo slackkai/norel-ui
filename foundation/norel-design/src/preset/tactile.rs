@@ -53,6 +53,7 @@ pub(crate) fn resolve_tactile(config: DesignConfig, caps: PlatformCapabilities) 
         switch_style: SwitchStyle::HardwareRocker,
         border_style: BorderStyle::BeveledChassis,
         use_serif_headings: false,
+        use_mono_ui: false,
         specular_rim_color: RgbaColor::from_hex(0xFF_FF_FF),
         specular_rim_alpha,
     };

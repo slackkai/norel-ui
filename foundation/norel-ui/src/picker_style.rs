@@ -1,4 +1,4 @@
-//! Shared six-language trigger frame resolver and renderer for [`crate::picker::NorelSelect`]
+//! Shared eight-language trigger frame resolver and renderer for [`crate::picker::NorelSelect`]
 //! and [`crate::picker::NorelCombobox`], reusing [`crate::input_frame_style`].
 
 use gpui_kit::component::Size;
@@ -12,7 +12,7 @@ use norel_design::spec::{InputStyle, NorelScope, StyleSpec};
 use crate::input_frame_style::{FrameBorder, InputFrameVisual, resolve_input_frame_visual};
 use crate::theme_bridge::rgba_to_hsla;
 
-/// Resolves the six-language trigger frame tokens for `NorelSelect` / `NorelCombobox`,
+/// Resolves the eight-language trigger frame tokens for `NorelSelect` / `NorelCombobox`,
 /// enforcing opaque backgrounds whenever a hard-offset shadow is active.
 #[must_use]
 pub(crate) fn resolve_picker_visual(
@@ -31,7 +31,7 @@ pub(crate) fn resolve_picker_visual(
     visual
 }
 
-/// Paints the shared six-language outer input frame (`CrispBox`, `FilledPill`, `UnderlineRule`,
+/// Paints the shared eight-language outer input frame (`CrispBox`, `FilledPill`, `UnderlineRule`,
 /// `GlassField`, `RecessedWell`, `BoldGridBox`) around a borderless upstream picker trigger.
 #[must_use]
 pub(crate) fn render_picker_frame(
@@ -108,7 +108,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picker_visual_covers_all_six_presets_and_opaque_hard_offset_guard() {
+    fn picker_visual_covers_all_eight_presets_and_opaque_hard_offset_guard() {
+        assert_eq!(PresetId::ALL.len(), 8);
         let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
         for preset_id in PresetId::ALL {
             let mut cfg = DesignConfig::for_preset(preset_id);
@@ -135,9 +136,10 @@ mod tests {
             );
 
             match preset_id {
-                PresetId::Precision => {
+                PresetId::Precision | PresetId::Terminal => {
                     assert!((rest.radius_px - 4.0).abs() < 1e-6);
                     assert!(matches!(rest.border, FrameBorder::All1(_)));
+                    assert!(rest.bg.is_some_and(|c| c.a == 255));
                 }
                 PresetId::Tonal => {
                     assert!((rest.radius_px - 999.0).abs() < 1e-6);
@@ -153,9 +155,10 @@ mod tests {
                     assert!(rest.top_sheen.is_some());
                     assert!(rest.bg.is_some_and(|c| c.a < 255));
                 }
-                PresetId::Tactile => {
+                PresetId::Tactile | PresetId::Ceramic => {
                     assert!((rest.radius_px - 6.0).abs() < 1e-6);
                     assert!(rest.top_sheen.is_some() && rest.bottom_sheen.is_some());
+                    assert!(rest.bg.is_some_and(|c| c.a == 255));
                 }
                 PresetId::Swiss => {
                     assert!(rest.radius_px.abs() < 1e-6);

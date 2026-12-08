@@ -1,13 +1,17 @@
 //! Pure style, sizing, and 6-paradigm visual token resolution for [`crate::button::NorelButton`].
 
-use gpui_kit::{BoxShadow, FontWeight, Hsla, point, px, transparent_black};
+use gpui_kit::{
+    BoxShadow, FontWeight, Hsla, ParentElement as _, StyleRefinement, Styled as _, div, point,
+    prelude::FluentBuilder as _, px, transparent_black,
+};
 use norel_design::color::RgbaColor;
 use norel_design::preset::DesignPreset;
 use norel_design::spec::{
-    ButtonStyle, ColorRoles, Density, InteractionSignature, NorelScope, ShadowElevation,
+    ButtonStyle, ColorRoles, Density, InteractionSignature, NorelScope, ShadowElevation, StyleSpec,
 };
 
 use crate::button::{NorelButtonSize, NorelButtonVariant};
+use crate::feedback::NorelFeedbackLayer;
 use crate::theme_bridge::{
     color_with_alpha, hard_offset_box_shadow, rgba_to_hsla, shadow_box_shadows,
 };
@@ -134,18 +138,21 @@ pub(crate) const fn resolve_button_signature(
     default_signature_for_button_style(button_style)
 }
 
-/// Resolves effective corner radius (`NorelScope::radius_override -> ButtonStyle default`).
+/// Resolves effective corner radius:
+/// `NorelScope::radius_override > spec.radius.button (when style matches spec) > canonical`.
 #[must_use]
-pub(crate) fn resolve_button_radius(style: ButtonStyle, scope: Option<&NorelScope>) -> f32 {
+pub(crate) fn resolve_button_radius(
+    style: ButtonStyle,
+    spec: &StyleSpec,
+    scope: Option<&NorelScope>,
+) -> f32 {
     if let Some(r) = scope.and_then(|s| s.radius_override) {
         return r.max(0.0);
     }
-    match style {
-        ButtonStyle::SharpOutlined | ButtonStyle::InkStamp => 4.0,
-        ButtonStyle::TonalPill => 999.0,
-        ButtonStyle::FrostedGlass => 10.0,
-        ButtonStyle::RaisedKeycap => 6.0,
-        ButtonStyle::HardOffsetBlock => 0.0,
+    if style == spec.button_style {
+        spec.radius.button.max(0.0)
+    } else {
+        style.canonical_radius_px()
     }
 }
 
@@ -355,90 +362,51 @@ fn neutral_paint(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use norel_design::pal::PlatformCapabilities;
-    use norel_design::preset::SeedColor;
-    use norel_design::spec::{SurfaceLevel, ThemeMode};
-
-    use super::*;
-
-    #[test]
-    fn six_button_styles_map_to_distinct_radii_signatures_chrome_and_sizes() {
-        use {
-            ButtonStyle as Bs, InteractionSignature as Sig, NorelButtonSize as Sz,
-            NorelButtonVariant as V,
-        };
-
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let atmo = DesignPreset::atmosphere(ThemeMode::Dark, win11);
-        let gbg = atmo.style.surface_bg_for_backdrop(SurfaceLevel::High, true);
-        for (st, r, sig) in [
-            (Bs::SharpOutlined, 4.0, Sig::MechanicalCrisp),
-            (Bs::TonalPill, 999.0, Sig::ElasticRipple),
-            (Bs::InkStamp, 4.0, Sig::InkCrossFade),
-            (Bs::FrostedGlass, 10.0, Sig::SpecularSpotlight),
-            (Bs::RaisedKeycap, 6.0, Sig::PhysicalDetent),
-            (Bs::HardOffsetBlock, 0.0, Sig::HardOffsetPress),
-        ] {
-            assert_eq!(resolve_button_radius(st, None), r);
-            assert_eq!(resolve_button_signature(st, None), sig);
-        }
-
-        let sc = NorelScope::new().with_interaction_signature(Sig::ElasticRipple);
-        assert_eq!(
-            resolve_button_signature(Bs::SharpOutlined, Some(&sc)),
-            Sig::ElasticRipple
-        );
-        let p =
-            |st, v, sel, pr: &DesignPreset, tr| resolve_button_paint(st, v, sel, pr, None, gbg, tr);
-        let tonal = DesignPreset::tonal(ThemeMode::Dark, SeedColor::Indigo);
-        let (paper, tac, swiss) = (
-            DesignPreset::paper(ThemeMode::Light),
-            DesignPreset::tactile(ThemeMode::Light),
-            DesignPreset::swiss(ThemeMode::Light),
-        );
-        let prec = DesignPreset::precision(ThemeMode::Dark);
-
-        let gs = p(Bs::FrostedGlass, V::Secondary, false, &atmo, true);
-        let gg = p(Bs::FrostedGlass, V::Ghost, false, &atmo, true);
-        let ts = p(Bs::TonalPill, V::Secondary, false, &tonal, false);
-        let pg = p(Bs::InkStamp, V::Ghost, true, &paper, false);
-        assert!(gs.specular_rim.is_some() && !gs.shadows.is_empty() && gg.border.is_none());
-        assert!(ts.border.is_none() && pg.bottom_rule.is_some());
-
-        let kc = p(Bs::RaisedKeycap, V::Secondary, false, &tac, false);
-        assert!(kc.specular_rim.is_some() && kc.active_press_offset == Some((0.0, 1.5)));
-        let bk = p(Bs::HardOffsetBlock, V::Primary, false, &swiss, false);
-        let s0 = bk.shadows.first().map(|s| s.offset);
-        let a0 = bk
-            .active_shadows
-            .as_deref()
-            .and_then(|v| v.first())
-            .map(|s| s.offset);
-        assert_eq!(bk.border_width_px, 2.0);
-        assert_eq!(bk.active_press_offset, Some((2.0, 2.0)));
-        assert_eq!(s0, Some(point(px(3.0), px(3.0))));
-        assert_eq!(a0, Some(point(px(1.0), px(1.0))));
-
-        let sz = resolve_button_size;
-        let cmp = NorelScope::new().with_density(Density::Compact);
-        assert_eq!(sz(Sz::Auto, Bs::SharpOutlined, &prec, None).height, 28.0);
-        assert_eq!(sz(Sz::Auto, Bs::InkStamp, &paper, None).height, 36.0);
-        assert_eq!(sz(Sz::Auto, Bs::InkStamp, &paper, Some(&cmp)).height, 28.0);
-        let pill_pad = sz(Sz::Medium, Bs::TonalPill, &prec, None).pad_x;
-        assert!(pill_pad > sz(Sz::Medium, Bs::SharpOutlined, &prec, None).pad_x);
-
-        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Oled] {
-            let sw = DesignPreset::swiss(mode);
-            for v in [V::Primary, V::Secondary, V::Outline, V::Danger] {
-                let tok = p(Bs::HardOffsetBlock, v, false, &sw, false);
-                assert!(!tok.shadows.is_empty() && (tok.bg.a - 1.0).abs() < 1e-4);
-            }
-            assert!((p(Bs::HardOffsetBlock, V::Outline, true, &sw, false).bg.a - 1.0).abs() < 1e-4);
-        }
-        let out = p(Bs::HardOffsetBlock, V::Outline, false, &atmo, true);
-        assert_eq!(out.bg, rgba_to_hsla(atmo.style.colors.surfaces.surface));
-        assert!(!out.shadows.is_empty() && (out.bg.a - 1.0).abs() < 1e-4);
-    }
+pub(crate) fn attach_button_overlays(
+    layer: NorelFeedbackLayer,
+    radius: f32,
+    specular_rim: Option<Hsla>,
+    bottom_rule: Option<Hsla>,
+) -> NorelFeedbackLayer {
+    layer
+        .when_some(specular_rim, |this, rim| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .border_t_1()
+                    .border_color(rim),
+            )
+        })
+        .when_some(bottom_rule, |this, rule| {
+            this.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(2.0))
+                    .bg(rule),
+            )
+        })
 }
+
+pub(crate) fn build_active_press_style(paint: &ButtonPaintTokens) -> Option<StyleRefinement> {
+    let (dx, dy) = paint.active_press_offset?;
+    let mut s = StyleRefinement::default();
+    if dx.abs() > 0.01 {
+        s = s.left(px(dx));
+    }
+    if dy.abs() > 0.01 {
+        s = s.top(px(dy));
+    }
+    if let Some(sh) = &paint.active_shadows {
+        s = s.shadow(sh.clone());
+    }
+    Some(s)
+}
+
+#[cfg(test)]
+#[path = "button_style_tests.rs"]
+mod tests;

@@ -56,6 +56,21 @@ pub(crate) const fn default_serif_fallback() -> &'static str {
     }
 }
 
+/// Selects the effective UI font family: `mono_font` when `use_mono_ui` is enabled, otherwise
+/// `sans_font`.
+#[must_use]
+pub(crate) fn select_ui_font(
+    use_mono_ui: bool,
+    sans_font: &SharedString,
+    mono_font: &SharedString,
+) -> SharedString {
+    if use_mono_ui {
+        mono_font.clone()
+    } else {
+        sans_font.clone()
+    }
+}
+
 /// Resolves `(ui_font, mono_font, serif_font)` for `stack`, reusing cached globals when the
 /// [`FontStack`] is unchanged and bypassing synchronous font enumeration on Windows and macOS.
 pub(crate) fn resolve_fonts(

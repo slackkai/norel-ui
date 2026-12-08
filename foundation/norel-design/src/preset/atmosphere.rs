@@ -54,6 +54,7 @@ pub(crate) fn resolve_atmosphere(config: DesignConfig, caps: PlatformCapabilitie
         switch_style: SwitchStyle::FrostedGlass,
         border_style: BorderStyle::Hairline,
         use_serif_headings: false,
+        use_mono_ui: false,
         specular_rim_color,
         specular_rim_alpha,
     };

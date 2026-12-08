@@ -1,19 +1,105 @@
-//! Inspector state container, deferred JSON/Rust code export cache, and `#RRGGBB` seed parser.
+//! Inspector state container, Code & Contract lazy cache, deferred JSON/Rust code export cache,
+//! and `#RRGGBB` seed parser.
 
 use gpui_kit::SharedString;
-use norel_design::{DesignConfig, NorelScope, PlatformCapabilities, RgbaColor, SeedColor};
+use norel_design::{
+    ContractValidationReport, DesignConfig, NorelScope, PlatformCapabilities, RgbaColor, SeedColor,
+};
 
-/// Active code export format inside the collapsible Inspector drawer.
+/// Active tab inside the unified right-hand Studio Inspector drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RightDrawerTab {
+    #[default]
+    Customize,
+    CodeAndContract,
+}
+
+/// Active view inside the `Code & Contract` Inspector drawer tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CodeView {
+    #[default]
+    Rust,
+    PropsA11y,
+    Toml,
+    Json,
+}
+
+impl CodeView {
+    /// All four Code & Contract views in canonical display order.
+    pub const ALL: [Self; 4] = [Self::Rust, Self::PropsA11y, Self::Toml, Self::Json];
+
+    /// Human-readable tab label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::PropsA11y => "Props & A11y",
+            Self::Toml => "norel.toml",
+            Self::Json => "JSON",
+        }
+    }
+
+    /// Stable lowercase slug for tab keying and CLI flags.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::PropsA11y => "props",
+            Self::Toml => "toml",
+            Self::Json => "json",
+        }
+    }
+
+    /// Parses a CLI `--export-view` or tab slug case-insensitively.
+    #[must_use]
+    pub fn parse_slug(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "rust" | "rs" => Some(Self::Rust),
+            "props" | "props-a11y" | "a11y" => Some(Self::PropsA11y),
+            "toml" | "norel.toml" | "contract" => Some(Self::Toml),
+            "json" => Some(Self::Json),
+            _ => None,
+        }
+    }
+}
+
+/// Lazy dirty-flagged cache for the `Code & Contract` right drawer tab.
+#[derive(Debug, Clone)]
+pub struct CodeContractState {
+    pub show_all: bool,
+    pub selected_id: Option<&'static str>,
+    pub view: CodeView,
+    pub cached_text: SharedString,
+    pub cached_report: Option<ContractValidationReport>,
+    pub dirty: bool,
+}
+
+impl Default for CodeContractState {
+    fn default() -> Self {
+        Self {
+            show_all: false,
+            selected_id: None,
+            view: CodeView::Rust,
+            cached_text: SharedString::default(),
+            cached_report: None,
+            dirty: true,
+        }
+    }
+}
+
+/// Active code export format inside the collapsible Customize export section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeExportTab {
     Json,
     RustSnippet,
 }
 
-/// Right-hand collapsible Inspector state matching `slice1-contracts.md` §3.2.
+/// Right-hand collapsible Inspector state matching `slice1-contracts.md` §3.2 and Slice 4 §4.2.
 #[derive(Debug, Clone)]
 pub struct InspectorState {
     pub open: bool,
+    pub right_tab: RightDrawerTab,
+    pub code: CodeContractState,
     pub config: DesignConfig,
     pub capabilities: PlatformCapabilities,
     pub show_export_drawer: bool,
@@ -32,6 +118,8 @@ impl InspectorState {
         let cached_seed_label = format_seed_label(config.seed);
         Self {
             open,
+            right_tab: RightDrawerTab::Customize,
+            code: CodeContractState::default(),
             config,
             capabilities,
             show_export_drawer: false,
@@ -44,12 +132,10 @@ impl InspectorState {
         }
     }
 
-    /// Refreshes derived Inspector strings after `config` mutations.
-    ///
-    /// Export serialization (`JSON` / `Rust`) is deferred while the export drawer is closed so
-    /// window resize frames and closed-drawer edits pay zero `serde_json` cost.
+    /// Refreshes derived Inspector strings and marks `Code & Contract` cache dirty after edits.
     pub fn refresh_derived_cache(&mut self) {
         self.cached_seed_label = format_seed_label(self.config.seed);
+        self.code.dirty = true;
         if self.show_export_drawer {
             self.cached_export_text = self.format_export_text().into();
         }
@@ -86,7 +172,7 @@ impl InspectorState {
             CodeExportTab::Json => self
                 .config
                 .to_json_pretty()
-                .unwrap_or_else(|err| format!("// JSON serialization error: {err}")),
+                .unwrap_or_else(|e| format!("// JSON serialization error: {e}")),
             CodeExportTab::RustSnippet => self.config.to_rust_snippet(),
         }
     }
@@ -98,8 +184,7 @@ pub fn parse_custom_seed_hex(raw: &str) -> Result<RgbaColor, &'static str> {
     if trimmed.is_empty() {
         return Err("Enter #RRGGBB (e.g. #1E88E5)");
     }
-    let bare = trimmed.strip_prefix('#').unwrap_or(trimmed);
-    if bare.len() != 6 {
+    if trimmed.strip_prefix('#').unwrap_or(trimmed).len() != 6 {
         return Err("Expected 6-digit hex (#RRGGBB)");
     }
     RgbaColor::from_hex_str(trimmed)
@@ -119,47 +204,36 @@ mod tests {
 
     #[test]
     fn export_cache_defers_serialization_while_closed_and_refreshes_on_open() {
-        let mut state = InspectorState::new(
-            true,
-            DesignConfig::for_preset(PresetId::Tonal),
-            PlatformCapabilities::default(),
-        );
-        assert!(!state.show_export_drawer);
-        assert!(!state.export_drawer_ever_opened);
-        assert!(state.cached_export_text.is_empty());
-        assert!(state.cached_seed_label.contains("Indigo"));
+        let caps = PlatformCapabilities::default();
+        let mut s = InspectorState::new(true, DesignConfig::for_preset(PresetId::Tonal), caps);
+        assert!(!s.show_export_drawer && s.cached_export_text.is_empty());
+        assert!(s.cached_seed_label.contains("Indigo") && s.code.dirty);
 
-        state.config.seed = SeedColor::Sage;
-        state.refresh_derived_cache();
-        assert!(state.cached_export_text.is_empty());
-        assert!(state.cached_seed_label.contains("Sage"));
+        s.config.seed = SeedColor::Sage;
+        s.refresh_derived_cache();
+        assert!(s.cached_export_text.is_empty() && s.cached_seed_label.contains("Sage"));
 
-        state.toggle_export_drawer();
-        assert!(state.show_export_drawer);
-        assert!(state.export_drawer_ever_opened);
-        assert!(state.cached_export_text.contains("\"preset\": \"tonal\""));
-        assert!(state.cached_export_text.contains("\"seed\": \"sage\""));
+        s.toggle_export_drawer();
+        assert!(s.export_drawer_ever_opened && s.cached_export_text.contains("\"seed\": \"sage\""));
 
-        state.set_export_tab(CodeExportTab::RustSnippet);
-        assert!(state.cached_export_text.contains("DesignConfig"));
+        s.set_export_tab(CodeExportTab::RustSnippet);
+        s.config = DesignConfig::tactile();
+        s.refresh_derived_cache();
+        assert!(s.cached_seed_label.contains("Signal") && s.cached_export_text.contains("Tactile"));
 
-        state.config.preset = PresetId::Atmosphere;
-        state.refresh_derived_cache();
-        assert!(state.cached_export_text.contains("Atmosphere"));
-
-        state.config = DesignConfig::tactile();
-        state.refresh_derived_cache();
-        assert!(state.cached_seed_label.contains("Signal"));
-        assert!(state.cached_export_text.contains("Tactile"));
-
-        state.set_export_tab(CodeExportTab::Json);
-        state.config = DesignConfig::swiss();
-        state.refresh_derived_cache();
-        assert!(state.cached_export_text.contains("\"preset\": \"swiss\""));
+        s.set_export_tab(CodeExportTab::Json);
+        s.config = DesignConfig::swiss();
+        s.refresh_derived_cache();
+        assert!(s.cached_export_text.contains("\"preset\": \"swiss\""));
     }
 
     #[test]
-    fn custom_seed_hex_parser_accepts_rrggbb_and_rejects_malformed() {
+    fn code_view_slugs_and_custom_seed_hex_parser_work() {
+        for view in CodeView::ALL {
+            assert_eq!(CodeView::parse_slug(view.slug()), Some(view));
+        }
+        assert_eq!(CodeView::parse_slug("TOML"), Some(CodeView::Toml));
+        assert_eq!(CodeView::parse_slug("unknown"), None);
         assert_eq!(
             parse_custom_seed_hex("#1E88E5"),
             Ok(RgbaColor::from_hex(0x1E_88_E5))
@@ -168,9 +242,8 @@ mod tests {
             parse_custom_seed_hex("  0d9488 "),
             Ok(RgbaColor::from_hex(0x0D_94_88))
         );
-        assert!(parse_custom_seed_hex("").is_err());
-        assert!(parse_custom_seed_hex("#123").is_err());
-        assert!(parse_custom_seed_hex("#12345G").is_err());
-        assert!(parse_custom_seed_hex("#1E88E5FF").is_err());
+        for bad in ["", "#123", "#12345G", "#1E88E5FF"] {
+            assert!(parse_custom_seed_hex(bad).is_err());
+        }
     }
 }

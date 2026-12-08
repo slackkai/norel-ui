@@ -16,6 +16,10 @@ use gpui_kit::{
 use norel_design::preset::DesignPreset;
 use norel_design::spec::{NorelScope, SpringSpec, SwitchStyle};
 
+use crate::a11y_focus::{
+    FocusRingPlacement, SuppressMouseFocusExt as _, element_id_fallback_label,
+    focus_ring_box_shadows, is_keyboard_focused, use_keyed_focus_handle,
+};
 use crate::scope::resolve_scoped_preset;
 use crate::switch_physics::switch_spring_spec;
 use crate::switch_visuals::resolve_switch_visuals;
@@ -42,6 +46,7 @@ pub struct NorelSwitch {
     id: ElementId,
     checked: bool,
     label: Option<SharedString>,
+    aria_label: Option<SharedString>,
     disabled: bool,
     style_override: Option<SwitchStyle>,
     elastic_override: Option<bool>,
@@ -58,6 +63,7 @@ impl NorelSwitch {
             id: id.into(),
             checked: false,
             label: None,
+            aria_label: None,
             disabled: false,
             style_override: None,
             elastic_override: None,
@@ -78,6 +84,13 @@ impl NorelSwitch {
     #[must_use]
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Sets an explicit accessible name (`aria-label`), overriding the visible label fallback.
+    #[must_use]
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -140,20 +153,24 @@ impl RenderOnce for NorelSwitch {
         );
         let spring_spec = switch_spring_spec(resolved_style);
         let target = if self.checked { 1.0 } else { 0.0 };
-        let spring_state = sample_switch_spring(&self.id, target, spring_spec, window, cx);
+        let spring_state = sample_unit_spring(
+            ElementId::from((self.id.clone(), "switch-spring")),
+            target,
+            spring_spec,
+            window,
+            cx,
+        );
         let metrics = compute_thumb_metrics_for_style(spring_state, resolved_style);
 
-        let focus_handle = window
-            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let is_focused = focus_handle.is_focused(window);
+        let focus_handle =
+            use_keyed_focus_handle((self.id.clone(), "focus"), !self.disabled, window, cx);
+        let kb_focused = !self.disabled && is_keyboard_focused(&focus_handle, window);
         let track = build_switch_track(
             &self.id,
             self.checked,
             self.disabled,
             resolved_style,
-            is_focused,
+            kb_focused,
             metrics,
             scope,
             &preset,
@@ -167,13 +184,17 @@ impl RenderOnce for NorelSwitch {
             rgba_to_hsla(colors.on_surface)
         };
 
-        let a11y_label = self.label.clone();
+        let a11y_label = self
+            .aria_label
+            .or_else(|| self.label.clone())
+            .unwrap_or_else(|| element_id_fallback_label(&self.id));
         let mut base = BaseSwitch::new(self.id)
             .checked(self.checked)
             .disabled(self.disabled)
             .tab_stop(!self.disabled)
             .track_focus(&focus_handle)
-            .when_some(a11y_label, |this, text| this.accessibility_label(text))
+            .suppress_mouse_focus()
+            .accessibility_label(a11y_label)
             .when_some(self.on_change, |this, handler| {
                 this.on_change(move |next, event, window, cx| handler(next, event, window, cx))
             })
@@ -233,6 +254,14 @@ fn build_switch_track(
     let thumb = build_switch_thumb(
         checked, disabled, style, metrics, geom, &visuals, accent, thumb_x, thumb_y,
     );
+    let mut track_shadows = visuals.track_shadows;
+    if is_focused && !disabled {
+        track_shadows.extend(focus_ring_box_shadows(
+            &preset.style,
+            &preset.feedback,
+            FocusRingPlacement::Outset,
+        ));
+    }
 
     SwitchTrack::new((id.clone(), "track"))
         .checked(checked)
@@ -249,9 +278,7 @@ fn build_switch_track(
             visuals.track_border
         })
         .bg(visuals.track_bg)
-        .when(!visuals.track_shadows.is_empty(), |this| {
-            this.shadow(visuals.track_shadows)
-        })
+        .when(!track_shadows.is_empty(), |this| this.shadow(track_shadows))
         .when(disabled, |this| this.opacity(0.5))
         .when_some(visuals.specular_rim, |this, rim| {
             this.child(
@@ -328,8 +355,8 @@ fn build_switch_thumb(
         )
 }
 
-fn sample_switch_spring(
-    id: &ElementId,
+pub(crate) fn sample_unit_spring(
+    id: ElementId,
     target: f32,
     spec: SpringSpec,
     window: &mut Window,
@@ -340,12 +367,10 @@ fn sample_switch_spring(
         position: target,
         velocity: 0.0,
     };
-    let entity = window.use_keyed_state((id.clone(), "switch-spring"), cx, |_, _| {
-        SwitchSpringState {
-            spring: rest,
-            target,
-            updated_at: now,
-        }
+    let entity = window.use_keyed_state(id, cx, |_, _| SwitchSpringState {
+        spring: rest,
+        target,
+        updated_at: now,
     });
     let snap = *entity.read(cx);
     let write = |s: &mut SwitchSpringState, spring| {

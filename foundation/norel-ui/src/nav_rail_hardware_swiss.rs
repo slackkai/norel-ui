@@ -7,13 +7,13 @@ use std::rc::Rc;
 use gpui_kit::component::Icon;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, div, point,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, SharedString, Styled as _, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use norel_design::color::RgbaColor;
 use norel_design::spec::SurfaceLevel;
 
-use crate::nav_rail::NorelNavItem;
+use crate::nav_rail::{NavItemMeta, NorelNavItem, wire_nav_item};
 use crate::nav_rail_items::{NavSelectHandler, NavStackCtx, render_caps_section};
 use crate::nav_rail_motion::{
     NavBoundsBook, request_glide_frame, slot_bounds_observer, stack_bounds_observer,
@@ -83,9 +83,10 @@ pub(crate) fn build_hardware_stack(
     cx: &App,
 ) -> AnyElement {
     let palette = build_hardware_palette(&ctx, cx);
-    let mut rows = Vec::with_capacity(items.len() + 4);
+    let total = items.len();
+    let mut rows = Vec::with_capacity(total + 4);
     let mut last_section: Option<SharedString> = None;
-    for (ix, item) in items.into_iter().enumerate() {
+    for (ix, (item, handle)) in items.into_iter().zip(ctx.focus_handles).enumerate() {
         if !ctx.compact
             && let Some(sec) = &item.section
             && last_section.as_ref() != Some(sec)
@@ -94,16 +95,10 @@ pub(crate) fn build_hardware_stack(
             last_section = Some(sec.clone());
         }
         let selected = item.id == *ctx.active_id;
+        let meta = ctx.item_meta(ix, total, selected, handle);
         rows.push(
-            render_hardware_item(
-                ctx.rail_id,
-                item,
-                selected,
-                &palette,
-                &ctx.book,
-                ctx.on_select,
-            )
-            .into_any_element(),
+            render_hardware_item(ctx.rail_id, item, meta, &palette, &ctx.book, ctx.on_select)
+                .into_any_element(),
         );
     }
 
@@ -158,17 +153,17 @@ fn recessed_well_edges(inner_r: f32, top_shadow: Hsla, bottom_glint: Hsla) -> im
 fn render_hardware_item(
     rail_id: &ElementId,
     item: NorelNavItem,
-    selected: bool,
+    meta: NavItemMeta<'_>,
     p: &HardwareRowPalette,
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> impl IntoElement + use<> {
-    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
-    let (fg, hover_bg) = (p.fg, p.hover_bg);
+    let (item_id, obs_id, label) = (item.id.clone(), item.id.clone(), item.label.clone());
+    let (fg, hover_bg, selected) = (p.fg, p.hover_bg, meta.selected);
     let inner_r = (f32::from(p.row_radius) - 1.0).max(0.0);
 
-    div()
-        .id((rail_id.clone(), item.id.clone()))
+    let row = div()
+        .id((rail_id.clone(), item.id))
         .relative()
         .flex_shrink_0()
         .flex()
@@ -223,13 +218,8 @@ fn render_hardware_item(
                     .bg(p.accent)
                     .shadow(vec![p.led_glow.clone()]),
             )
-        })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            if let Some(cb) = &handler {
-                cb(&item_id, window, cx);
-            }
-        })
+        });
+    wire_nav_item(row, item_id, label, meta, Vec::new(), on_select)
 }
 
 #[derive(Clone)]
@@ -275,9 +265,10 @@ pub(crate) fn build_grid_index_stack(
         show_settled_block: ctx.gliding.is_none(),
     };
 
-    let mut rows = Vec::with_capacity(items.len() + 4);
+    let total = items.len();
+    let mut rows = Vec::with_capacity(total + 4);
     let mut last_section: Option<SharedString> = None;
-    for (ix, item) in items.into_iter().enumerate() {
+    for (ix, (item, handle)) in items.into_iter().zip(ctx.focus_handles).enumerate() {
         if !ctx.compact
             && let Some(sec) = &item.section
             && last_section.as_ref() != Some(sec)
@@ -286,17 +277,10 @@ pub(crate) fn build_grid_index_stack(
             last_section = Some(sec.clone());
         }
         let selected = item.id == *ctx.active_id;
+        let meta = ctx.item_meta(ix, total, selected, handle);
         rows.push(
-            render_grid_index_item(
-                ctx.rail_id,
-                ix + 1,
-                item,
-                selected,
-                &palette,
-                &ctx.book,
-                ctx.on_select,
-            )
-            .into_any_element(),
+            render_grid_index_item(ctx.rail_id, item, meta, &palette, &ctx.book, ctx.on_select)
+                .into_any_element(),
         );
     }
 
@@ -342,21 +326,20 @@ fn render_grid_section(label: &SharedString, p: &GridIndexPalette, first: bool) 
 
 fn render_grid_index_item(
     rail_id: &ElementId,
-    index: usize,
     item: NorelNavItem,
-    selected: bool,
+    meta: NavItemMeta<'_>,
     p: &GridIndexPalette,
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> impl IntoElement + use<> {
-    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
-    let (fg, hover_bg) = (p.fg, p.hover_bg);
-    let idx_label = SharedString::from(format!("{index:02}"));
+    let (item_id, obs_id, label) = (item.id.clone(), item.id.clone(), item.label.clone());
+    let (fg, hover_bg, selected) = (p.fg, p.hover_bg, meta.selected);
+    let idx_label = SharedString::from(format!("{:02}", meta.ix + 1));
     let text_color = if selected { p.active_fg } else { p.fg };
     let idx_color = if selected { p.active_fg } else { p.muted };
 
-    div()
-        .id((rail_id.clone(), item.id.clone()))
+    let row = div()
+        .id((rail_id.clone(), item.id))
         .relative()
         .flex_shrink_0()
         .flex()
@@ -418,11 +401,6 @@ fn render_grid_index_item(
                     .text_ellipsis()
                     .child(item.label),
             )
-        })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            if let Some(cb) = &handler {
-                cb(&item_id, window, cx);
-            }
-        })
+        });
+    wire_nav_item(row, item_id, label, meta, Vec::new(), on_select)
 }

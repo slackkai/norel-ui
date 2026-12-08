@@ -7,24 +7,31 @@ use gpui_kit::base::{Easing, ReduceMotionPreference, Spring, set_reduce_motion_p
 use gpui_kit::component::{
     MotionTokens, Size, Theme, ThemeMode as ComponentThemeMode, scroll::ScrollbarMode,
 };
-use gpui_kit::{App, BoxShadow, Global, Hsla, SharedString, Window, point, px, rems, rgba};
+use gpui_kit::{App, Global, Hsla, SharedString, Window, px, rems, rgba};
 use norel_design::color::RgbaColor;
 use norel_design::pal::{BackdropCapability, BackdropFallbackReason, PlatformCapabilities};
 use norel_design::preset::{DesignConfig, DesignPreset};
 use norel_design::spec::{
-    CubicBezier, Density, MotionSpec, ReduceMotionMode, ShadowElevation, SpringSpec, StyleSpec,
-    SurfaceLevel, ThemeMode,
+    CubicBezier, Density, MotionSpec, ReduceMotionMode, SpringSpec, StyleSpec, SurfaceLevel,
+    ThemeMode,
 };
 
 use crate::backdrop::{apply_window_backdrop, resolve_window_backdrop};
 use crate::theme_colors::project_theme_colors;
 use crate::theme_fonts::{
     default_mono_fallback, default_serif_fallback, default_ui_fallback, resolve_fonts,
+    select_ui_font,
 };
+
+#[path = "theme_shadows.rs"]
+mod shadows;
 
 pub use crate::theme_colors::{
     NorelChartPalette, NorelDataPalette, active_chart_palette, active_data_palette,
     active_data_palette_for_scope,
+};
+pub use shadows::{
+    hard_offset_box_shadow, island_box_shadows, shadow_box_shadows, soft_sculpted_overlay_shadows,
 };
 
 /// Global design-system state synchronized alongside `gpui_component::Theme`.
@@ -75,46 +82,6 @@ pub const fn map_reduce_motion(mode: ReduceMotionMode) -> ReduceMotionPreference
         ReduceMotionMode::System => ReduceMotionPreference::System,
         ReduceMotionMode::Reduce => ReduceMotionPreference::Reduce,
         ReduceMotionMode::Allow => ReduceMotionPreference::Allow,
-    }
-}
-
-/// Returns a crisp zero-blur neo-brutalist offset shadow (`offset(offset_px, offset_px)`).
-#[must_use]
-pub fn hard_offset_box_shadow(offset_px: f32, color: Hsla) -> BoxShadow {
-    BoxShadow {
-        color,
-        offset: point(px(offset_px), px(offset_px)),
-        blur_radius: px(0.0),
-        spread_radius: px(0.0),
-        inset: false,
-    }
-}
-
-/// Maps a [`ShadowElevation`] rung into GPUI [`BoxShadow`] layers.
-#[must_use]
-pub fn shadow_box_shadows(elevation: ShadowElevation, is_dark: bool) -> Vec<BoxShadow> {
-    let base = RgbaColor::from_hex(0x00_00_00);
-    let scale = if is_dark { 1.45 } else { 1.0 };
-    let layer = |alpha: f32, y: f32, blur: f32| BoxShadow {
-        color: color_with_alpha(base, alpha * scale),
-        offset: point(px(0.0), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(0.0),
-        inset: false,
-    };
-    match elevation {
-        ShadowElevation::None => Vec::new(),
-        ShadowElevation::Subtle => vec![layer(0.08, 2.0, 8.0)],
-        ShadowElevation::Medium => vec![layer(0.14, 4.0, 14.0), layer(0.06, 1.0, 3.0)],
-        ShadowElevation::Floating => vec![layer(0.22, 12.0, 30.0), layer(0.10, 2.0, 6.0)],
-        ShadowElevation::HardOffset => {
-            let color = if is_dark {
-                color_with_alpha(RgbaColor::from_hex(0xD8_D8_D2), 0.88)
-            } else {
-                rgba_to_hsla(RgbaColor::from_hex(0x0E_0E_10))
-            };
-            vec![hard_offset_box_shadow(3.0, color)]
-        }
     }
 }
 
@@ -212,7 +179,7 @@ pub fn apply_design_preset(preset: DesignPreset, window: Option<&mut Window>, cx
         theme.list.active_highlight = true;
         theme.scrollbar_mode = ScrollbarMode::Scrolling;
 
-        theme.font_family = ui_font;
+        theme.font_family = select_ui_font(style.use_mono_ui, &ui_font, &mono_font);
         theme.mono_font_family = mono_font;
         theme.font_size = px(style.typography.body_px);
         theme.mono_font_size = px(style.typography.mono_px);
@@ -279,11 +246,27 @@ fn resolve_island_bg(style: &StyleSpec, effective_backdrop: BackdropCapability) 
     style.island_bg_for_backdrop(effective_backdrop.is_translucent())
 }
 
-/// Returns the active resolved CJK + Latin UI font family name.
+/// Returns the active resolved platform CJK + Latin sans-serif UI font family name,
+/// ignoring [`StyleSpec::use_mono_ui`].
+#[must_use]
+pub fn norel_sans_font(cx: &App) -> SharedString {
+    cx.try_global::<NorelDesignState>()
+        .map(|state| state.ui_font.clone())
+        .unwrap_or_else(|| SharedString::from(default_ui_fallback()))
+}
+
+/// Returns the active effective UI font family name: [`norel_mono_font`] when the active preset
+/// enables `use_mono_ui`, otherwise [`norel_sans_font`].
 #[must_use]
 pub fn norel_ui_font(cx: &App) -> SharedString {
     cx.try_global::<NorelDesignState>()
-        .map(|state| state.ui_font.clone())
+        .map(|state| {
+            select_ui_font(
+                state.preset.style.use_mono_ui,
+                &state.ui_font,
+                &state.mono_font,
+            )
+        })
         .unwrap_or_else(|| SharedString::from(default_ui_fallback()))
 }
 
@@ -304,146 +287,33 @@ pub fn norel_serif_font(cx: &App) -> SharedString {
         .unwrap_or_else(|| SharedString::from(default_serif_fallback()))
 }
 
+#[must_use]
+pub(crate) fn select_heading_font(
+    style: &StyleSpec,
+    sans_font: &SharedString,
+    mono_font: &SharedString,
+    serif_font: &SharedString,
+) -> SharedString {
+    if style.use_serif_headings {
+        serif_font.clone()
+    } else {
+        select_ui_font(style.use_mono_ui, sans_font, mono_font)
+    }
+}
+
 /// Returns [`norel_serif_font`] when `preset.style.use_serif_headings` is `true`, otherwise
-/// [`norel_ui_font`].
+/// [`norel_ui_font`] (which resolves to monospace when `use_mono_ui` is enabled).
 #[must_use]
 pub fn active_heading_font(cx: &App) -> SharedString {
     let preset = active_design_preset(cx);
-    if preset.style.use_serif_headings {
-        norel_serif_font(cx)
-    } else {
-        norel_ui_font(cx)
-    }
+    select_heading_font(
+        &preset.style,
+        &norel_sans_font(cx),
+        &norel_mono_font(cx),
+        &norel_serif_font(cx),
+    )
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use norel_design::preset::{PresetId, SeedColor};
-
-    #[test]
-    fn motion_tokens_project_all_presets_accurately() {
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let presets = [
-            (
-                DesignPreset::precision(ThemeMode::Dark),
-                PresetId::Precision,
-            ),
-            (
-                DesignPreset::tonal(ThemeMode::Light, SeedColor::Indigo),
-                PresetId::Tonal,
-            ),
-            (DesignPreset::paper(ThemeMode::Light), PresetId::Paper),
-            (
-                DesignPreset::atmosphere(ThemeMode::Dark, win11),
-                PresetId::Atmosphere,
-            ),
-            (DesignPreset::tactile(ThemeMode::Light), PresetId::Tactile),
-            (DesignPreset::swiss(ThemeMode::Light), PresetId::Swiss),
-        ];
-        for (preset, expected_id) in &presets {
-            let tokens = build_motion_tokens(&preset.motion);
-            assert_eq!(preset.id, *expected_id);
-            assert_eq!(
-                tokens.duration_fast,
-                Duration::from_millis(u64::from(preset.motion.duration_fast_ms))
-            );
-            assert_eq!(
-                tokens.duration_normal,
-                Duration::from_millis(u64::from(preset.motion.duration_normal_ms))
-            );
-            assert_eq!(
-                tokens.duration_slow,
-                Duration::from_millis(u64::from(preset.motion.duration_slow_ms))
-            );
-            assert!(tokens.spring_control.epsilon() < 0.01);
-            assert!(
-                (tokens.spring_move.epsilon() - preset.motion.spring_move.epsilon).abs() < 1e-5
-            );
-        }
-        assert!(
-            build_motion_tokens(&presets[1].0.motion).duration_normal
-                > build_motion_tokens(&presets[0].0.motion).duration_normal
-        );
-    }
-
-    #[test]
-    fn resolve_surface_and_island_bg_preserve_backdrop_invariants() {
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let atmosphere = DesignPreset::atmosphere(ThemeMode::Dark, win11);
-        assert!(
-            resolve_surface_bg(
-                &atmosphere.style,
-                SurfaceLevel::Canvas,
-                BackdropCapability::Mica
-            )
-            .a < 255
-        );
-        assert_eq!(
-            resolve_surface_bg(
-                &atmosphere.style,
-                SurfaceLevel::Canvas,
-                BackdropCapability::Opaque
-            )
-            .a,
-            255
-        );
-
-        let mica_island = resolve_island_bg(&atmosphere.style, BackdropCapability::Mica);
-        let opaque_island = resolve_island_bg(&atmosphere.style, BackdropCapability::Opaque);
-        assert!(mica_island.a < 255);
-        assert_eq!(opaque_island.a, 255);
-        assert_eq!(
-            opaque_island,
-            atmosphere
-                .style
-                .colors
-                .surfaces
-                .at(SurfaceLevel::Low)
-                .with_alpha(255)
-        );
-
-        assert_eq!(
-            map_reduce_motion(ReduceMotionMode::System),
-            ReduceMotionPreference::System
-        );
-        assert_eq!(
-            map_reduce_motion(ReduceMotionMode::Reduce),
-            ReduceMotionPreference::Reduce
-        );
-        assert_eq!(
-            map_reduce_motion(ReduceMotionMode::Allow),
-            ReduceMotionPreference::Allow
-        );
-
-        let hsla = rgba_to_hsla(RgbaColor::rgba(0x38, 0x6A, 0xE0, 0x80));
-        assert!((hsla.a - (128.0 / 255.0)).abs() < 0.01);
-    }
-
-    #[test]
-    fn paper_enables_serif_headings_exclusively_and_hard_offset_shadow_is_zero_blur() {
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let presets = [
-            DesignPreset::precision(ThemeMode::Dark),
-            DesignPreset::tonal(ThemeMode::Light, SeedColor::Indigo),
-            DesignPreset::paper(ThemeMode::Light),
-            DesignPreset::atmosphere(ThemeMode::Dark, win11),
-            DesignPreset::tactile(ThemeMode::Light),
-            DesignPreset::swiss(ThemeMode::Light),
-        ];
-        for preset in &presets {
-            assert_eq!(
-                preset.style.use_serif_headings,
-                preset.id == PresetId::Paper
-            );
-        }
-
-        let light = shadow_box_shadows(ShadowElevation::HardOffset, false);
-        let dark = shadow_box_shadows(ShadowElevation::HardOffset, true);
-        assert_eq!((light.len(), dark.len()), (1, 1));
-        assert_eq!(light[0].offset, point(px(3.0), px(3.0)));
-        assert_eq!(light[0].blur_radius, px(0.0));
-        assert!((light[0].color.a - 1.0).abs() < 1e-4);
-        assert!((dark[0].color.a - 0.88).abs() < 0.02);
-    }
-}
+#[path = "theme_bridge_tests.rs"]
+mod tests;

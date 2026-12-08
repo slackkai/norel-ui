@@ -1,14 +1,28 @@
-//! Six-language titlebar preset switcher styling helpers shared by [`super::chrome`].
+//! Eight-language titlebar preset switcher and compact dropdown picker helpers shared by
+//! [`super::chrome`].
 
-use gpui_kit::component::h_flex;
+use std::rc::Rc;
+
+use gpui_kit::component::{IconName, h_flex};
 use gpui_kit::{
-    BoxShadow, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, SharedString,
-    Stateful, Styled as _, div, prelude::FluentBuilder as _, px,
+    App, BoxShadow, Div, FontWeight, Hsla, InteractiveElement as _, MouseButton,
+    ParentElement as _, SharedString, Stateful, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use norel_design::{DesignPreset, PresetId, ShadowElevation, ShellLayoutKind};
-use norel_ui::{NorelStableSlot, hard_offset_box_shadow, shadow_box_shadows};
+use norel_design::{DesignPreset, KeyChord, PresetId, ShadowElevation, ShellLayoutKind};
+use norel_ui::{
+    NorelButton, NorelDropdownMenu, NorelMenuItem, NorelStableSlot, hard_offset_box_shadow,
+    shadow_box_shadows,
+};
 
 use crate::theme_ext::{color_with_alpha, resolve_specular_rim, rgba_hsla, specular_rim_overlay};
+
+/// Compact horizontal padding per inline preset tab so all 8 languages leave generous drag space.
+const SWITCHER_TAB_PAD_X_PX: f32 = 5.5;
+const COMPACT_PICKER_MIN_WIDTH_PX: f32 = 210.0;
+
+#[allow(dead_code)]
+type PresetSelectHandler = Rc<dyn Fn(PresetId, &mut Window, &mut App)>;
 
 pub(super) struct SwitcherChrome {
     pub layout: ShellLayoutKind,
@@ -18,6 +32,7 @@ pub(super) struct SwitcherChrome {
     pub serif: Option<SharedString>,
 }
 
+#[allow(dead_code)] // Replaced by `render_compact_preset_picker` when `chrome.rs` is updated.
 pub(super) fn style_compact_cycle_btn(
     btn: Stateful<Div>,
     slot: NorelStableSlot,
@@ -89,6 +104,69 @@ pub(super) fn style_compact_cycle_btn(
                 .child(slot)
         }
     }
+}
+
+/// Formats the platform-aware `CyclePreset` (`Primary+Shift+P`) shortcut label for menu badges.
+fn cycle_preset_shortcut_label(preset: &DesignPreset) -> String {
+    KeyChord::primary_shift('p').format_for_platform(preset.capabilities.platform)
+}
+
+/// Builds the 8 built-in language entries plus separator and keyboard-cycle item for the compact
+/// titlebar preset dropdown.
+#[allow(dead_code)]
+fn build_preset_picker_items(
+    preset: &DesignPreset,
+    active_preset: PresetId,
+    on_preset: impl Fn(PresetId, &mut Window, &mut App) + 'static,
+) -> Vec<NorelMenuItem> {
+    let on_preset: PresetSelectHandler = Rc::new(on_preset);
+    let mut items = Vec::with_capacity(PresetId::ALL.len() + 2);
+    for id in PresetId::ALL {
+        let cb = Rc::clone(&on_preset);
+        let checked = !preset.is_custom() && id == active_preset;
+        items.push(
+            NorelMenuItem::action(id.label())
+                .checked(checked)
+                .on_click(move |window, cx| cb(id, window, cx)),
+        );
+    }
+    let next_preset = active_preset.cycle();
+    items.push(NorelMenuItem::separator());
+    items.push(
+        NorelMenuItem::action("Cycle Next Preset")
+            .shortcut(cycle_preset_shortcut_label(preset))
+            .on_click(move |window, cx| on_preset(next_preset, window, cx)),
+    );
+    items
+}
+
+/// Renders the compact `< FULL_PRESET_BAR_MIN_WIDTH_PX` titlebar preset picker backed by
+/// [`NorelDropdownMenu`] so 1 click reaches all 8 design languages even at `720x520`.
+#[allow(dead_code)] // Wired into `chrome.rs::render_compact_preset_cycle` by `studio-drawer-s4`.
+pub(super) fn render_compact_preset_picker(
+    preset: &DesignPreset,
+    active_preset: PresetId,
+    on_preset: impl Fn(PresetId, &mut Window, &mut App) + 'static,
+) -> Div {
+    let trigger = NorelButton::new("titlebar-preset-picker-trigger")
+        .outline()
+        .xsmall()
+        .aria_label("Select design preset")
+        .stable_label(
+            preset.display_name().to_owned(),
+            PresetId::ALL.map(PresetId::label),
+        )
+        .trailing_icon(IconName::ChevronDown);
+
+    let menu = NorelDropdownMenu::new("titlebar-preset-picker-menu")
+        .min_width(px(COMPACT_PICKER_MIN_WIDTH_PX))
+        .trigger(trigger)
+        .items(build_preset_picker_items(preset, active_preset, on_preset));
+
+    h_flex()
+        .items_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(menu)
 }
 
 pub(super) fn switcher_outer_bar(preset: &DesignPreset, chrome: &SwitcherChrome) -> Div {
@@ -169,7 +247,7 @@ pub(super) fn render_switcher_tab(
     match chrome.layout {
         ShellLayoutKind::DockedGrid => base
             .h(px(22.0))
-            .px(px(7.0))
+            .px(px(SWITCHER_TAB_PAD_X_PX))
             .rounded(px(2.5))
             .text_color(if selected {
                 rgba_hsla(colors.on_primary_container)
@@ -186,7 +264,7 @@ pub(super) fn render_switcher_tab(
             }),
         ShellLayoutKind::TonalBlocks => base
             .h(px(24.0))
-            .px(px(7.0))
+            .px(px(SWITCHER_TAB_PAD_X_PX))
             .rounded(px(preset.style.radius.pill))
             .text_color(if selected {
                 rgba_hsla(colors.on_primary)
@@ -218,7 +296,7 @@ pub(super) fn render_switcher_tab(
             let outline = rgba_hsla(colors.outline);
             let swiss_hover = rgba_hsla(colors.surfaces.surface_container_high);
             base.h(px(23.0))
-                .px(px(7.0))
+                .px(px(SWITCHER_TAB_PAD_X_PX))
                 .when(ix > 0, |d| d.border_l_1().border_color(outline))
                 .text_color(if selected {
                     rgba_hsla(colors.inverse_on_surface)
@@ -243,7 +321,7 @@ fn render_glass_switcher_tab(
     let colors = &preset.style.colors;
     base.when(selected, |d| d.relative())
         .h(px(23.0))
-        .px(px(7.0))
+        .px(px(SWITCHER_TAB_PAD_X_PX))
         .rounded(px(8.0))
         .text_color(if selected {
             rgba_hsla(colors.on_primary_container)
@@ -277,7 +355,7 @@ fn render_chassis_switcher_tab(
     let colors = &preset.style.colors;
     base.when(selected, |d| d.relative())
         .h(px(22.0))
-        .px(px(7.0))
+        .px(px(SWITCHER_TAB_PAD_X_PX))
         .rounded(px(4.0))
         .text_color(if selected { fg_hover } else { muted })
         .when(selected, |d| {
@@ -324,4 +402,27 @@ fn preset_tab_slot(
         slot = slot.font_family(font);
     }
     slot
+}
+
+#[cfg(test)]
+mod tests {
+    use norel_design::{DesignConfig, PlatformCapabilities, PlatformKind};
+
+    use super::*;
+
+    #[test]
+    fn compact_preset_picker_builds_all_eight_presets_plus_cycle_hint() {
+        let win_caps = PlatformCapabilities::for_platform(PlatformKind::Windows);
+        let mac_caps = PlatformCapabilities::for_platform(PlatformKind::MacOs);
+        let ceramic = DesignPreset::resolve(DesignConfig::for_preset(PresetId::Ceramic), win_caps);
+        let terminal =
+            DesignPreset::resolve(DesignConfig::for_preset(PresetId::Terminal), mac_caps);
+
+        let items = build_preset_picker_items(&ceramic, PresetId::Ceramic, |_, _, _| {});
+        assert_eq!(items.len(), PresetId::ALL.len() + 2);
+        assert_eq!(PresetId::ALL.len(), 8);
+        assert_eq!(cycle_preset_shortcut_label(&ceramic), "Ctrl+Shift+P");
+        assert_eq!(cycle_preset_shortcut_label(&terminal), "⇧⌘P");
+        assert!((SWITCHER_TAB_PAD_X_PX - 5.5).abs() < 1e-6);
+    }
 }

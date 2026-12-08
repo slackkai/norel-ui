@@ -1,4 +1,4 @@
-//! Pure six-language visual token resolution for Norel overlays
+//! Pure eight-language visual token resolution for Norel overlays
 //! (`Dialog`, `Sheet`, `Popover`, `Tooltip`, and `Toast`), zero `PresetId` branches.
 
 use gpui_kit::component::{Placement, v_flex};
@@ -12,6 +12,7 @@ use norel_design::spec::{BorderStyle, CardStyle, ShadowElevation, StyleSpec, Sur
 
 use crate::theme_bridge::{
     color_with_alpha, hard_offset_box_shadow, rgba_to_hsla, shadow_box_shadows,
+    soft_sculpted_overlay_shadows,
 };
 
 /// Floating overlay family used to select surface rung, corner radius, and border fallback.
@@ -24,7 +25,7 @@ pub(crate) enum OverlayKind {
     Toast,
 }
 
-/// Resolved visual chrome tokens for an overlay surface across all six design languages.
+/// Resolved visual chrome tokens for an overlay surface across all eight design languages.
 #[derive(Clone, Debug)]
 pub(crate) struct OverlayChromeVisual {
     pub bg: RgbaColor,
@@ -39,7 +40,7 @@ pub(crate) struct OverlayChromeVisual {
     pub use_serif_title: bool,
 }
 
-/// Resolves complete six-language overlay chrome from pure design tokens and backdrop capability.
+/// Resolves complete eight-language overlay chrome from pure design tokens and backdrop capability.
 ///
 /// Enforces the opaque invariant: whenever a hard-offset shadow is active (`BorderStyle::BoldInk`
 /// or `overlay_shadow == ShadowElevation::HardOffset`), `bg` is forced opaque (`a = 255`).
@@ -68,6 +69,8 @@ pub(crate) fn resolve_overlay_chrome(
     };
     let shadows = if hard {
         vec![hard_offset_box_shadow(3.0, ink)]
+    } else if s.overlay_shadow == ShadowElevation::SoftSculpted {
+        soft_sculpted_overlay_shadows(s.mode.is_dark())
     } else {
         shadow_box_shadows(s.overlay_shadow, s.mode.is_dark())
     };
@@ -112,7 +115,7 @@ pub(crate) fn apply_overlay_surface_chrome<T: Styled>(
     }
 }
 
-/// Paints a six-language floating popover surface with specular rim and Tactile bottom bevel.
+/// Paints an eight-language floating popover surface with specular rim and Tactile bottom bevel.
 pub(crate) fn paint_popover_surface(
     c: &OverlayChromeVisual,
     font: SharedString,
@@ -234,12 +237,26 @@ mod tests {
                 };
                 assert!(c.bg.a == 255 && eq(bw, w) && !rim && !bev);
             }
-            P::Precision | P::Paper => assert!(c.bg.a == 255 && eq(bw, 1.0) && !rim && !bev),
+            P::Precision | P::Paper => {
+                assert!(c.bg.a == 255 && eq(bw, 1.0) && !rim && !bev);
+            }
+            P::Terminal => {
+                assert!(c.bg.a == 255 && eq(bw, 1.0) && !rim && !bev && c.shadows.len() == 2);
+                assert!(k == K::Sheet || eq(c.radius_px, 2.0));
+            }
+            P::Ceramic => {
+                assert!(c.bg.a == 255 && eq(bw, 1.0) && !rim && !bev && c.shadows.len() == 4);
+                assert!(c.shadows[2].inset && !c.shadows[3].inset);
+                assert_eq!(c.shadows[3].offset, point(px(0.0), px(18.0)));
+                assert_eq!(c.shadows[3].blur_radius, px(44.0));
+                assert_eq!(c.shadows[3].spread_radius, px(-6.0));
+            }
         }
     }
 
     #[test]
-    fn all_18_preset_mode_combos_and_5_overlay_kinds_satisfy_chrome_invariants() {
+    fn all_24_preset_mode_combos_and_5_overlay_kinds_satisfy_chrome_invariants() {
+        assert_eq!(P::ALL.len(), 8);
         let w = PlatformCapabilities::windows_runtime(26_100, false, true);
         for pid in P::ALL {
             for mode in [M::Light, M::Dark, M::Oled] {

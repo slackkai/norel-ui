@@ -5,6 +5,8 @@ pub mod backdrop_alpha;
 pub mod behavior;
 pub mod data_palette;
 pub mod differentiation;
+pub mod elevation;
+pub mod focus;
 pub mod scope;
 pub mod style;
 
@@ -18,10 +20,12 @@ pub use differentiation::{
     BorderStyle, ButtonStyle, CardStyle, InputStyle, InteractionSignature, ShellLayoutKind,
     SwitchStyle,
 };
+pub use elevation::ShadowElevation;
+pub use focus::{FocusRingKind, FocusRingSpec};
 pub use scope::NorelScope;
 pub use style::{
-    ColorRoles, Density, RadiusTokens, ShadowElevation, SpacingTokens, StyleSpec, SurfaceLevel,
-    SurfacePolicy, SurfaceTokens, ThemeMode, TypographyTokens,
+    ColorRoles, Density, RadiusTokens, SpacingTokens, StyleSpec, SurfaceLevel, SurfacePolicy,
+    SurfaceTokens, ThemeMode, TypographyTokens,
 };
 
 /// Convenience alias for [`RadiusTokens`].

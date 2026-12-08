@@ -4,14 +4,20 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::base::A11yDisabledExt as _;
+use gpui_kit::component::{Icon, IconName, h_flex};
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Refineable as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, BoxShadow, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, Orientation, ParentElement as _, Refineable as _,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Window, div, prelude::FluentBuilder, px,
 };
 use norel_design::spec::{NorelScope, SurfaceLevel};
 
+use crate::a11y_focus::{
+    A11yProps, FocusRingExt as _, FocusRingPlacement, RovingAxis, focus_ring_box_shadows,
+    roving_move_for_key, roving_step_index, roving_tab_stop_index, use_keyed_focus_handle,
+};
 use crate::button::NorelButtonSize;
 use crate::indicator_glide::{
     NavBoundsBook, RelativeSlot, item_bounds_observer, request_glide_frame,
@@ -78,38 +84,33 @@ pub struct NorelTabItem {
     pub disabled: bool,
 }
 
+macro_rules! tab_setters {
+    ($($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $field:ident = $val:expr;)*) => {
+        $($(#[$m])* #[must_use] pub fn $f(mut self, $a: $t) -> Self { self.$field = $val; self })*
+    };
+}
+
 impl NorelTabItem {
     /// Creates an enabled tab item with `id` and `label`.
     #[must_use]
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        let (id, label) = (id.into(), label.into());
         Self {
-            id: id.into(),
-            label: label.into(),
+            id,
+            label,
             icon: None,
             badge: None,
             disabled: false,
         }
     }
 
-    /// Attaches an optional leading icon.
-    #[must_use]
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    /// Attaches an optional inline badge string (e.g., item count).
-    #[must_use]
-    pub fn badge(mut self, badge: impl Into<SharedString>) -> Self {
-        self.badge = Some(badge.into());
-        self
-    }
-
-    /// Marks this tab item as disabled.
-    #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
+    tab_setters! {
+        /// Attaches an optional leading icon.
+        icon(icon: IconName) => icon = Some(icon);
+        /// Attaches an optional inline badge string (e.g., item count).
+        badge(badge: impl Into<SharedString>) => badge = Some(badge.into());
+        /// Marks this tab item as disabled.
+        disabled(disabled: bool) => disabled = disabled;
     }
 }
 
@@ -135,10 +136,11 @@ impl NorelTabs {
         items: Vec<NorelTabItem>,
         active_id: impl Into<SharedString>,
     ) -> Self {
+        let (id, active_id) = (id.into(), active_id.into());
         Self {
-            id: id.into(),
+            id,
             items,
-            active_id: active_id.into(),
+            active_id,
             tab_style: TabStyle::default(),
             size: NorelButtonSize::default(),
             scope: None,
@@ -147,25 +149,13 @@ impl NorelTabs {
         }
     }
 
-    /// Sets the explicit [`TabStyle`] (defaults to [`TabStyle::Auto`]).
-    #[must_use]
-    pub fn tab_style(mut self, style: TabStyle) -> Self {
-        self.tab_style = style;
-        self
-    }
-
-    /// Sets tab height and typography scale via [`NorelButtonSize`].
-    #[must_use]
-    pub fn size(mut self, size: NorelButtonSize) -> Self {
-        self.size = size;
-        self
-    }
-
-    /// Applies an explicit local [`NorelScope`] override.
-    #[must_use]
-    pub fn scope(mut self, scope: NorelScope) -> Self {
-        self.scope = Some(scope);
-        self
+    tab_setters! {
+        /// Sets the explicit [`TabStyle`] (defaults to [`TabStyle::Auto`]).
+        tab_style(style: TabStyle) => tab_style = style;
+        /// Sets tab height and typography scale via [`NorelButtonSize`].
+        size(size: NorelButtonSize) => size = size;
+        /// Applies an explicit local [`NorelScope`] override.
+        scope(scope: NorelScope) => scope = Some(scope);
     }
 
     /// Registers a selection callback invoked when a different enabled tab is clicked.
@@ -187,220 +177,241 @@ impl Styled for NorelTabs {
 
 impl RenderOnce for NorelTabs {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let translucent =
-            scoped_surface_bg(&preset, self.scope.as_ref(), SurfaceLevel::Default, cx).a < 255;
-        let heading_font = scoped_heading_font(&preset, cx);
-        let card_style = resolve_card_style(self.scope.as_ref(), &preset.style);
-        let metrics = resolve_tab_metrics(self.size, &preset, self.scope.as_ref());
-        let visual = resolve_tabs_visual(
-            self.tab_style,
-            card_style,
-            &preset.style,
-            self.scope.as_ref(),
-            translucent,
-        );
-        let layout_key =
-            ((visual.resolved as u64) << 16) | ((card_style as u64) << 8) | (self.size as u64);
-        let (book, gliding) = sample_horizontal_glide(
-            &self.id,
-            &self.active_id,
-            layout_key,
-            preset.motion.spring_move,
-            window,
-            cx,
-        );
-        let show_settled = gliding.is_none();
-
-        let mut bar = div()
+        let sc = self.scope.as_ref();
+        let preset = resolve_scoped_preset(sc, cx);
+        let tr = scoped_surface_bg(&preset, sc, SurfaceLevel::Default, cx).a < 255;
+        let hfont = scoped_heading_font(&preset, cx);
+        let card = resolve_card_style(sc, &preset.style);
+        let metrics = resolve_tab_metrics(self.size, &preset, sc);
+        let v = resolve_tabs_visual(self.tab_style, card, &preset.style, sc, tr);
+        let lkey = ((v.resolved as u64) << 16) | ((card as u64) << 8) | (self.size as u64);
+        let sp = preset.motion.spring_move;
+        let (book, gliding) =
+            sample_horizontal_glide(&self.id, &self.active_id, lkey, sp, window, cx);
+        let ring =
+            focus_ring_box_shadows(&preset.style, &preset.feedback, FocusRingPlacement::Inset);
+        let active_idx = self.items.iter().position(|it| it.id == self.active_id);
+        let disabled: Vec<bool> = self.items.iter().map(|it| it.disabled).collect();
+        let stop_idx = roving_tab_stop_index(active_idx, self.items.len(), |i| disabled[i]);
+        let mut handles = Vec::with_capacity(self.items.len());
+        for ix in 0..self.items.len() {
+            let k = (self.id.clone(), format!("tab-focus-{ix}"));
+            handles.push(use_keyed_focus_handle(k, stop_idx == Some(ix), window, cx));
+        }
+        let ids: Vec<SharedString> = self.items.iter().map(|it| it.id.clone()).collect();
+        let sh = &v.track_shadows;
+        let bar = h_flex()
             .id(self.id.clone())
             .relative()
             .w_full()
             .min_w(px(0.0))
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .p(px(visual.track_pad))
-            .gap(px(visual.track_gap))
-            .rounded(px(visual.track_radius))
-            .bg(visual.track_bg)
-            .when_some(visual.track_border, |d, (w, c)| {
-                d.border(px(w)).border_color(c)
-            })
-            .when_some(visual.track_bottom_rule, |d, (w, c)| {
+            .flex_wrap();
+        let bar = bar
+            .p(px(v.track_pad))
+            .gap(px(v.track_gap))
+            .rounded(px(v.track_radius))
+            .bg(v.track_bg);
+        let bar = bar
+            .when_some(v.track_border, |d, (w, c)| d.border(px(w)).border_color(c))
+            .when_some(v.track_bottom_rule, |d, (w, c)| {
                 d.border_b(px(w)).border_color(c)
             })
-            .when(!visual.track_shadows.is_empty(), |d| {
-                d.shadow(visual.track_shadows.clone())
-            })
+            .when(!sh.is_empty(), |d| d.shadow(sh.clone()))
             .child(stack_bounds_observer(Rc::clone(&book)))
-            .when_some(gliding, |d, rect| d.child(render_tab_glide(rect, &visual)));
-
-        for (idx, item) in self.items.into_iter().enumerate() {
-            let active = item.id == self.active_id;
-            bar = bar.child(render_tab_item(
-                &self.id,
-                idx,
-                item,
-                active,
-                show_settled,
-                metrics,
-                &visual,
-                &heading_font,
-                &book,
-                &self.on_select,
-            ));
+            .when_some(gliding, |d, rect| d.child(render_tab_glide(rect, &v)));
+        let orient = Some(Orientation::Horizontal);
+        let a11y = A11yProps {
+            role: Some(Role::TabList),
+            orientation: orient,
+            ..Default::default()
+        };
+        let mut bar = a11y.apply(bar);
+        if !self.items.is_empty() {
+            let keys = (handles.clone(), ids, disabled);
+            let sel = (active_idx, self.active_id.clone());
+            bar = attach_tab_roving_keys(bar, keys, sel, self.on_select.clone());
         }
-
+        let (total, settled) = (self.items.len(), gliding.is_none());
+        let scx = (metrics, &v, ring.as_slice(), &hfont);
+        let cb = (&book, &self.on_select);
+        for (idx, (item, handle)) in self.items.into_iter().zip(handles).enumerate() {
+            let meta = (&self.id, idx, total, item.id == self.active_id, settled);
+            bar = bar.child(render_tab_item(meta, scx, cb, item, (handle, window)));
+        }
         bar.style().refine(&self.style);
         bar
     }
 }
 
-fn render_tab_glide(rect: RelativeSlot, v: &TabsVisual) -> AnyElement {
-    apply_active_tab(
-        div()
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.width))
-            .h(px(rect.height))
-            .rounded(px(v.item_radius)),
-        v,
-    )
-    .when_some(v.active_top_rim, |d, rim| {
-        d.child(tab_rim_overlay((v.item_radius - 1.0).max(0.0), rim))
+type TabKeyData = (Vec<FocusHandle>, Vec<SharedString>, Vec<bool>);
+
+fn attach_tab_roving_keys(
+    bar: Stateful<Div>,
+    (handles, ids, disabled): TabKeyData,
+    (active_idx, current_active): (Option<usize>, SharedString),
+    on_select: Option<TabSelectHandler>,
+) -> Stateful<Div> {
+    bar.on_key_down(move |ev, win, cx| {
+        let Some(mv) = roving_move_for_key(&ev.keystroke, RovingAxis::Horizontal) else {
+            return;
+        };
+        let cur = handles
+            .iter()
+            .position(|h| h.is_focused(win))
+            .or(active_idx)
+            .unwrap_or(0);
+        let Some(next) = roving_step_index(cur, ids.len(), |i| disabled[i], mv, true) else {
+            return;
+        };
+        handles[next].focus(win, cx);
+        if let Some(cb) = &on_select
+            && ids[next] != current_active
+        {
+            cb(&ids[next], win, cx);
+        }
+        cx.stop_propagation();
     })
-    .child(request_glide_frame())
-    .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+fn render_tab_glide(rect: RelativeSlot, v: &TabsVisual) -> AnyElement {
+    let s = div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width))
+        .h(px(rect.height));
+    apply_active_tab(s.rounded(px(v.item_radius)), v)
+        .when_some(v.active_top_rim, |d, rim| {
+            d.child(tab_rim_overlay((v.item_radius - 1.0).max(0.0), rim))
+        })
+        .child(request_glide_frame())
+        .into_any_element()
+}
+
 fn render_tab_item(
-    parent_id: &ElementId,
-    idx: usize,
+    (parent_id, idx, total, active, show_settled): (&ElementId, usize, usize, bool, bool),
+    (m, v, ring, heading_font): (TabMetrics, &TabsVisual, &[BoxShadow], &SharedString),
+    (book, on_select): (&Rc<RefCell<NavBoundsBook>>, &Option<TabSelectHandler>),
     item: NorelTabItem,
-    active: bool,
-    show_settled: bool,
-    metrics: TabMetrics,
-    v: &TabsVisual,
-    heading_font: &SharedString,
-    book: &Rc<RefCell<NavBoundsBook>>,
-    on_select: &Option<TabSelectHandler>,
+    (handle, window): (FocusHandle, &Window),
 ) -> AnyElement {
+    let (hbg, hfg, tab_id, cb) = (v.hover_bg, v.hover_fg, item.id.clone(), on_select.clone());
+    let bottom_bar = matches!(v.resolved, TabStyle::Underline | TabStyle::Editorial);
+    let pad_x = [m.pad_x, 4.0][usize::from(v.resolved == TabStyle::Editorial)];
+    let settled = active && show_settled;
+    let b_all = v.active_border.map_or(0.0, |(w, _)| w) * f32::from(u8::from(settled));
+    let b_bot =
+        f32::from(u8::from(settled && v.active_bottom_bar.is_some())) * (2.0 - b_all).max(0.0);
+    let base_sh = if settled {
+        v.active_shadows.clone()
+    } else {
+        vec![]
+    };
+    let id = (parent_id.clone(), format!("tab-{idx}"));
+    let t = h_flex()
+        .id(id)
+        .relative()
+        .justify_center()
+        .flex_shrink_0()
+        .gap(px(m.gap));
+    let t = t.h(px(m.height)).px(px(pad_x)).rounded(px(v.item_radius));
+    let t = t
+        .when(settled, |d| apply_active_tab(d, v))
+        .when(!settled && bottom_bar, |d| d.pb(px(2.0)));
+    let obs = item_bounds_observer(Rc::clone(book), item.id, b_all, b_bot);
+    let tab = if item.disabled {
+        t.when(handle.is_focused(window), |d| d.track_focus(&handle))
+            .cursor_not_allowed()
+            .opacity(0.45)
+    } else {
+        t.track_focus(&handle)
+            .norel_focus_ring(base_sh, ring.to_vec())
+            .cursor_pointer()
+            .when(!active, |e| e.hover(move |s| s.bg(hbg).text_color(hfg)))
+            .on_click(move |_, w, cx| {
+                if !active && let Some(handler) = &cb {
+                    handler(&tab_id, w, cx);
+                }
+            })
+    }
+    .child(obs);
+    let lbl = item.label.clone();
+    let tab = attach_tab_content(
+        tab,
+        item.icon,
+        item.label,
+        item.badge,
+        (active, settled),
+        (m, v, heading_font),
+    );
+    let a11y = A11yProps {
+        role: Some(Role::Tab),
+        label: Some(lbl),
+        selected: Some(active),
+        position: Some((idx + 1, total)),
+        ..Default::default()
+    };
+    a11y.apply(tab)
+        .a11y_disabled(item.disabled)
+        .into_any_element()
+}
+
+fn attach_tab_content(
+    el: Stateful<Div>,
+    icon: Option<IconName>,
+    label: SharedString,
+    badge: Option<SharedString>,
+    (active, settled): (bool, bool),
+    (m, v, heading_font): (TabMetrics, &TabsVisual, &SharedString),
+) -> Stateful<Div> {
     let fg = if active { v.active_fg } else { v.inactive_fg };
-    let weight = if active {
+    let wt = if active {
         v.active_weight
     } else {
         FontWeight::NORMAL
     };
-    let (hover_bg, hover_fg) = (v.hover_bg, v.hover_fg);
-    let tab_id = item.id.clone();
-    let cb = on_select.clone();
-    let elem_id = (parent_id.clone(), SharedString::from(format!("tab-{idx}")));
-    let bottom_bar_mode = matches!(v.resolved, TabStyle::Underline | TabStyle::Editorial);
-    let pad_x = if v.resolved == TabStyle::Editorial {
-        4.0
-    } else {
-        metrics.pad_x
-    };
-    let settled_active = active && show_settled;
-    let b_all = if settled_active {
-        v.active_border.map_or(0.0, |(w, _)| w)
-    } else {
-        0.0
-    };
-    let b_bot = if settled_active && v.active_bottom_bar.is_some() {
-        (2.0 - b_all).max(0.0)
-    } else {
-        0.0
-    };
-
-    div()
-        .id(elem_id)
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .gap(px(metrics.gap))
-        .h(px(metrics.height))
-        .px(px(pad_x))
-        .rounded(px(v.item_radius))
-        .when(settled_active, |d| apply_active_tab(d, v))
-        .when(!settled_active && bottom_bar_mode, |d| d.pb(px(2.0)))
-        .when(item.disabled, |d| d.cursor_not_allowed().opacity(0.45))
-        .when(!item.disabled, |d| {
-            d.cursor_pointer()
-                .when(!active, |el| {
-                    el.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                })
-                .on_click(move |_, window, cx| {
-                    if !active && let Some(handler) = &cb {
-                        handler(&tab_id, window, cx);
-                    }
-                })
-        })
-        .child(item_bounds_observer(Rc::clone(book), item.id, b_all, b_bot))
-        .when_some(active.then_some(v.active_led).flatten(), |d, led| {
-            d.child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(4.0))
-                    .h(px(4.0))
-                    .rounded_full()
-                    .bg(led),
-            )
-        })
-        .when_some(item.icon, |d, ic| {
-            d.child(Icon::new(ic).size(px(metrics.icon_px)).text_color(fg))
-        })
-        .child(
-            div()
-                .when(v.use_heading_font, |d| d.font_family(heading_font.clone()))
-                .text_size(px(metrics.font_px))
-                .font_weight(weight)
-                .text_color(fg)
-                .whitespace_nowrap()
-                .child(item.label),
-        )
-        .when_some(item.badge, |d, text| {
-            d.child(render_tab_badge(text, active, metrics.font_px, v))
-        })
-        .when_some(
-            settled_active.then_some(v.active_top_rim).flatten(),
-            |d, rim| d.child(tab_rim_overlay((v.item_radius - 1.0).max(0.0), rim)),
-        )
-        .into_any_element()
+    let t = div()
+        .when(v.use_heading_font, |d| d.font_family(heading_font.clone()))
+        .text_size(px(m.font_px));
+    let text = t
+        .font_weight(wt)
+        .text_color(fg)
+        .whitespace_nowrap()
+        .child(label);
+    let (led, rim) = (
+        active.then_some(v.active_led).flatten(),
+        settled.then_some(v.active_top_rim).flatten(),
+    );
+    el.when_some(led, |d, c| {
+        d.child(div().flex_shrink_0().size(px(4.0)).rounded_full().bg(c))
+    })
+    .when_some(icon, |d, ic| {
+        d.child(Icon::new(ic).size(px(m.icon_px)).text_color(fg))
+    })
+    .child(text)
+    .when_some(badge, |d, txt| {
+        d.child(render_tab_badge(txt, active, m.font_px, v))
+    })
+    .when_some(rim, |d, c| {
+        d.child(tab_rim_overlay((v.item_radius - 1.0).max(0.0), c))
+    })
 }
 
-fn apply_active_tab<E: Styled>(el: E, v: &TabsVisual) -> E {
-    let mut el = el.bg(v.active_bg);
-    if let Some((w, c)) = v.active_border {
-        el = el.border(px(w)).border_color(c);
-    }
-    if let Some(c) = v.active_bottom_bar {
-        el = el.border_b_2().border_color(c);
-    }
-    if !v.active_shadows.is_empty() {
-        el = el.shadow(v.active_shadows.clone());
-    }
-    el
+fn apply_active_tab<E: Styled + FluentBuilder>(el: E, v: &TabsVisual) -> E {
+    let sh = &v.active_shadows;
+    el.bg(v.active_bg)
+        .when_some(v.active_border, |e, (w, c)| e.border(px(w)).border_color(c))
+        .when_some(v.active_bottom_bar, |e, c| e.border_b_2().border_color(c))
+        .when(!sh.is_empty(), |e| e.shadow(sh.clone()))
 }
 
-fn render_tab_badge(
-    badge_text: SharedString,
-    active: bool,
-    font_px: f32,
-    v: &TabsVisual,
-) -> AnyElement {
+fn render_tab_badge(text: SharedString, active: bool, font_px: f32, v: &TabsVisual) -> AnyElement {
     let (bg, fg) = if active {
         (v.badge_active_bg, v.badge_active_fg)
     } else {
         (v.badge_bg, v.badge_fg)
     };
+    let sz = px((font_px - 2.0).max(10.0));
     div()
         .flex_shrink_0()
         .px(px(5.0))
@@ -408,41 +419,18 @@ fn render_tab_badge(
         .rounded(px(v.badge_radius))
         .bg(bg)
         .text_color(fg)
-        .text_size(px((font_px - 2.0).max(10.0)))
+        .text_size(sz)
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .child(badge_text)
+        .child(text)
         .into_any_element()
 }
 
 fn tab_rim_overlay(radius: f32, rim: Hsla) -> AnyElement {
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(radius))
-        .border_t_1()
-        .border_color(rim)
-        .into_any_element()
+    let d = div().absolute().inset_0().rounded(px(radius));
+    d.border_t_1().border_color(rim).into_any_element()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tab_builders_preserve_items_badges_and_overrides() {
-        let item = NorelTabItem::new("files", "Files")
-            .icon(IconName::FolderOpen)
-            .badge("12")
-            .disabled(true);
-        assert_eq!(item.id.as_ref(), "files");
-        assert_eq!(item.badge.as_deref(), Some("12"));
-        assert!(item.icon.is_some() && item.disabled);
-
-        let tabs = NorelTabs::new("tabs-demo", vec![item], "files")
-            .tab_style(TabStyle::Pill)
-            .size(NorelButtonSize::Small);
-        assert_eq!(tabs.tab_style, TabStyle::Pill);
-        assert_eq!(tabs.size, NorelButtonSize::Small);
-    }
-}
+#[path = "tabs_tests.rs"]
+mod tests;

@@ -2,7 +2,10 @@
 //! and `slice2-general-ui-contracts.md` §5.2 across all 6 `ShellLayoutKind` worlds.
 
 mod backdrop_section;
+mod code_contract;
+mod code_contract_views;
 mod controls;
+mod drawer_tabs;
 mod sections;
 mod seed_section;
 mod state;
@@ -12,16 +15,24 @@ use std::rc::Rc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::{
-    App, Div, Entity, FontWeight, ParentElement as _, Pixels, SharedString, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, Entity, FontWeight, IntoElement as _, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::{
     BackdropCapability, BackdropFallbackReason, Density, DesignPreset, PresetId, ReduceMotionMode,
-    RgbaColor, SeedColor, ShadowElevation, ShellLayoutKind, SurfaceLevel, ThemeMode,
+    RgbaColor, SeedColor, ShellLayoutKind, SurfaceLevel, ThemeMode,
 };
-use norel_ui::{NorelButton, NorelSmoothScroll, shadow_box_shadows};
+use norel_ui::{NorelButton, NorelSmoothScroll, island_box_shadows};
 
-pub use state::{CodeExportTab, InspectorState, parse_custom_seed_hex};
+pub use code_contract::{
+    refresh_code_contract_cache, select_code_component, sync_code_contract_for_page,
+    toggle_show_all_components,
+};
+pub use drawer_tabs::drawer_width_for_viewport;
+pub use state::{
+    CodeContractState, CodeExportTab, CodeView, InspectorState, RightDrawerTab,
+    parse_custom_seed_hex,
+};
 
 use crate::theme_ext::{color_with_alpha, resolve_specular_rim, rgba_hsla, specular_rim_overlay};
 
@@ -38,6 +49,11 @@ pub enum InspectorAction {
     ToggleExportDrawer,
     SetExportTab(CodeExportTab),
     CopyExport,
+    SetRightTab(RightDrawerTab),
+    ToggleShowAllComponents,
+    SelectCodeComponent(&'static str),
+    SetCodeView(CodeView),
+    CopyCodeContract,
     ResetDefaults,
     ClosePanel,
 }
@@ -56,6 +72,8 @@ pub struct InspectorRenderProps<'a> {
     pub serif_font: &'a SharedString,
     pub width: Pixels,
     pub effective_reduced_motion: bool,
+    pub page_slug: &'static str,
+    pub page_label: &'static str,
 }
 
 /// Renders the right-hand collapsible Design System Inspector pane adapted to the active
@@ -63,11 +81,34 @@ pub struct InspectorRenderProps<'a> {
 pub fn render_inspector(props: InspectorRenderProps<'_>, on_action: InspectorHandler) -> Div {
     let preset = props.preset;
     let translucent = props.effective_backdrop.is_translucent();
-    let header = render_inspector_header(preset, props.serif_font, translucent, on_action.clone());
-    let body = render_inspector_body(&props, translucent, on_action.clone());
-    let footer = render_inspector_footer(preset, translucent, on_action);
+    let top = v_flex()
+        .w_full()
+        .min_w(px(0.0))
+        .child(render_inspector_header(
+            preset,
+            props.serif_font,
+            translucent,
+            on_action.clone(),
+        ))
+        .child(drawer_tabs::render_drawer_tabs(
+            props.state.right_tab,
+            preset,
+            translucent,
+            on_action.clone(),
+        ));
 
-    wrap_inspector_shell(preset, props.width, translucent, header, body, footer)
+    let (body, footer) = match props.state.right_tab {
+        RightDrawerTab::Customize => (
+            render_inspector_body(&props, translucent, on_action.clone()).into_any_element(),
+            render_inspector_footer(preset, translucent, on_action),
+        ),
+        RightDrawerTab::CodeAndContract => (
+            code_contract::render_code_contract_body(&props, on_action.clone()).into_any_element(),
+            code_contract::render_code_contract_footer(props.state, preset, translucent, on_action),
+        ),
+    };
+
+    wrap_inspector_shell(preset, props.width, translucent, top, body, footer)
 }
 
 fn render_inspector_body(
@@ -151,7 +192,7 @@ fn wrap_inspector_shell(
     width: Pixels,
     translucent: bool,
     header: Div,
-    body: NorelSmoothScroll,
+    body: AnyElement,
     footer: Div,
 ) -> Div {
     let style = &preset.style;
@@ -228,14 +269,14 @@ fn wrap_floating_island_inspector(
     translucent: bool,
     border_alpha: f32,
     header: Div,
-    body: NorelSmoothScroll,
+    body: AnyElement,
     footer: Div,
 ) -> Div {
     let style = &preset.style;
     let island_bg = rgba_hsla(style.island_bg_for_backdrop(translucent));
     let border = color_with_alpha(style.colors.outline_variant, border_alpha);
     let rim = resolve_specular_rim(style);
-    let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    let shadows = island_box_shadows(style);
     // Structural Inset Framing: outer 14px rounded glass island has NO `.overflow_hidden()`.
     base.relative()
         .rounded(px(14.0))
@@ -254,14 +295,14 @@ fn wrap_hardware_chassis_inspector(
     preset: &DesignPreset,
     translucent: bool,
     header: Div,
-    body: NorelSmoothScroll,
+    body: AnyElement,
     footer: Div,
 ) -> Div {
     let style = &preset.style;
     let rim = resolve_specular_rim(style);
     let lip_alpha = if style.mode.is_dark() { 0.42 } else { 0.22 };
     let bottom_lip = color_with_alpha(RgbaColor::from_hex(0x0A_0B_0E), lip_alpha);
-    let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    let shadows = island_box_shadows(style);
     // Structural Inset Framing: outer 8px beveled chassis panel has NO `.overflow_hidden()`.
     base.relative()
         .rounded(px(8.0))
@@ -348,6 +389,7 @@ fn render_inspector_header(
                 .ghost()
                 .xsmall()
                 .icon(IconName::WindowClose)
+                .aria_label("Close inspector")
                 .on_click(move |_, window, cx| on_action(InspectorAction::ClosePanel, window, cx)),
         )
 }

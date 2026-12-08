@@ -2,6 +2,7 @@
 //! contrast/hue gates, `DesignPresetBuilder` & `ContrastReport`, and composable `NorelScope`.
 
 use super::*;
+use crate::color::RgbaColor;
 use crate::spec::behavior::NorelScope as LegacyPathNorelScope;
 use crate::spec::{
     BackdropSurfaceAlpha, BorderStyle, ButtonStyle, CardStyle, ColorRoles, DataPalette,
@@ -10,26 +11,63 @@ use crate::spec::{
 };
 
 #[test]
-fn all_six_presets_bind_canonical_border_style_and_card_mapping() {
+fn all_eight_presets_bind_canonical_border_style_and_card_mapping() {
     let expected = [
-        (PresetId::Precision, BorderStyle::Hairline),
-        (PresetId::Tonal, BorderStyle::None),
-        (PresetId::Paper, BorderStyle::EditorialRule),
-        (PresetId::Atmosphere, BorderStyle::Hairline),
-        (PresetId::Tactile, BorderStyle::BeveledChassis),
-        (PresetId::Swiss, BorderStyle::BoldInk),
+        (
+            PresetId::Precision,
+            CardStyle::HairlineBox,
+            BorderStyle::Hairline,
+        ),
+        (
+            PresetId::Tonal,
+            CardStyle::BorderlessTonal,
+            BorderStyle::None,
+        ),
+        (
+            PresetId::Paper,
+            CardStyle::EditorialRule,
+            BorderStyle::EditorialRule,
+        ),
+        (
+            PresetId::Atmosphere,
+            CardStyle::SpecularGlass,
+            BorderStyle::Hairline,
+        ),
+        (
+            PresetId::Tactile,
+            CardStyle::BeveledChassis,
+            BorderStyle::BeveledChassis,
+        ),
+        (
+            PresetId::Swiss,
+            CardStyle::HardOffsetCard,
+            BorderStyle::BoldInk,
+        ),
+        (
+            PresetId::Terminal,
+            CardStyle::HairlineBox,
+            BorderStyle::Hairline,
+        ),
+        (
+            PresetId::Ceramic,
+            CardStyle::BorderlessTonal,
+            BorderStyle::Hairline,
+        ),
     ];
-    for (id, border) in expected {
+    for (id, card, border) in expected {
         let p = DesignPreset::resolve_current(DesignConfig::for_preset(id));
+        assert_eq!(p.style.card_style, card);
         assert_eq!(p.style.border_style, border);
-        assert_eq!(BorderStyle::for_card_style(p.style.card_style), border);
+        if id != PresetId::Ceramic {
+            assert_eq!(BorderStyle::for_card_style(p.style.card_style), border);
+        }
         assert!(!p.is_custom() && p.display_name() == id.label());
-        assert_eq!(p.slug(), id.label().to_ascii_lowercase());
+        assert_eq!(p.slug(), id.slug());
     }
 }
 
 #[test]
-fn all_108_combos_satisfy_data_and_named_palette_contrast_and_hue_gates() {
+fn all_192_combos_satisfy_data_and_named_palette_contrast_and_hue_gates() {
     let caps = PlatformCapabilities::windows_runtime(26_100, false, true);
     let mut combos = 0usize;
     for preset_id in PresetId::ALL {
@@ -43,7 +81,7 @@ fn all_108_combos_satisfy_data_and_named_palette_contrast_and_hue_gates() {
             }
         }
     }
-    assert_eq!(combos, 108);
+    assert_eq!(combos, 192);
     let def_data = DataPalette::default();
     assert_eq!(def_data.series_at(0), def_data.series_at(8));
     assert_eq!(def_data.series_at(3), def_data.series_at(11));

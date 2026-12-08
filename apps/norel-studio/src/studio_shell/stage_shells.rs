@@ -1,15 +1,15 @@
 //! Six-topology [`ShellLayoutKind`] spatial shell composer for [`super::StudioShell`].
 //!
 //! Coordinates `NorelNavRail`, the center stage viewport, and the spring-animated
-//! [`NorelDrawerReveal`] Inspector pane across all six design languages with zero
+//! [`NorelDrawerReveal`] Inspector pane across all eight design languages with zero
 //! permanent `.rounded().overflow_hidden()` clipping and zero trailing dead gaps.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::{AnyElement, App, Div, ParentElement as _, Pixels, Styled as _, div, px};
-use norel_design::{DesignPreset, RgbaColor, ShadowElevation, ShellLayoutKind, SurfaceLevel};
+use norel_design::{DesignPreset, RgbaColor, ShellLayoutKind, SurfaceLevel};
 use norel_ui::{
     NorelDrawerReveal, NorelNavRail, PatternInset, active_backdrop_status, active_island_bg,
-    active_surface_bg, resolve_pattern_chrome, shadow_box_shadows,
+    active_surface_bg, island_box_shadows, resolve_pattern_chrome,
 };
 
 use crate::theme_ext::{color_with_alpha, resolve_specular_rim, rgba_hsla, specular_rim_overlay};
@@ -176,7 +176,7 @@ fn render_floating_island_body(
     let island_bg = rgba_hsla(active_island_bg(cx));
     let island_border = color_with_alpha(style.colors.outline_variant, border_alpha);
     let rim_color = resolve_specular_rim(style);
-    let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    let shadows = island_box_shadows(style);
     let chrome = resolve_pattern_chrome(style);
 
     let mut inner_stage = div()
@@ -249,7 +249,7 @@ fn render_hardware_chassis_body(
     let rim_color = resolve_specular_rim(style);
     let lip_alpha = if style.mode.is_dark() { 0.42 } else { 0.22 };
     let bottom_lip = color_with_alpha(RgbaColor::from_hex(0x0A_0B_0E), lip_alpha);
-    let shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
+    let shadows = island_box_shadows(style);
     let chrome = resolve_pattern_chrome(style);
     let inner_r = chrome.shell_radius - chrome.shell_border;
 
@@ -329,16 +329,24 @@ mod tests {
             PresetId::Tonal,
             PresetId::Paper,
             PresetId::Swiss,
+            PresetId::Terminal,
         ] {
             let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
             assert_eq!(inspector_leading_gap(&preset, wide), px(0.0));
             assert_eq!(inspector_leading_gap(&preset, narrow), px(0.0));
         }
 
-        let atmosphere =
-            DesignPreset::resolve(DesignConfig::for_preset(PresetId::Atmosphere), caps);
-        assert!(f32::from(inspector_leading_gap(&atmosphere, wide)) >= 8.0);
-        assert_eq!(inspector_leading_gap(&atmosphere, narrow), px(4.0));
+        for id in [PresetId::Atmosphere, PresetId::Ceramic] {
+            let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
+            assert!(
+                f32::from(inspector_leading_gap(&preset, wide)) >= 8.0,
+                "{id:?} should keep >= 8px wide floating island gap"
+            );
+            assert_eq!(inspector_leading_gap(&preset, narrow), px(4.0));
+        }
+
+        let ceramic = DesignPreset::resolve(DesignConfig::for_preset(PresetId::Ceramic), caps);
+        assert_eq!(inspector_leading_gap(&ceramic, wide), px(12.0));
 
         let tactile = DesignPreset::resolve(DesignConfig::for_preset(PresetId::Tactile), caps);
         assert!(f32::from(inspector_leading_gap(&tactile, wide)) >= 6.0);
@@ -348,20 +356,40 @@ mod tests {
     #[test]
     fn pattern_stage_inset_is_concentric_with_every_shell_curve() {
         let caps = PlatformCapabilities::default();
-        for (id, outer, expected_inner) in [
+        let cases = [
             (PresetId::Precision, 0.0, 0.0),
             (PresetId::Tonal, 20.0, 12.0),
             (PresetId::Paper, 0.0, 0.0),
             (PresetId::Atmosphere, 14.0, 8.0),
             (PresetId::Tactile, 8.0, 4.0),
             (PresetId::Swiss, 0.0, 0.0),
-        ] {
+            (PresetId::Terminal, 0.0, 0.0),
+            (PresetId::Ceramic, 14.0, 8.0),
+        ];
+        assert_eq!(cases.len(), PresetId::ALL.len());
+        for (id, outer, expected_inner) in cases {
             let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
             let m = resolve_pattern_chrome(&preset.style);
             assert_eq!(m.shell_radius, outer, "{id:?} shell radius");
             assert_eq!(m.corner_radius, expected_inner, "{id:?} inner radius");
             let inner = m.shell_radius - m.shell_border - m.stage_inset.top;
             assert!((inner.max(0.0) - m.corner_radius).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn island_shadows_project_soft_sculpted_glaze_only_for_ceramic() {
+        let caps = PlatformCapabilities::default();
+        for id in PresetId::ALL {
+            let preset = DesignPreset::resolve(DesignConfig::for_preset(id), caps);
+            let shadows = island_box_shadows(&preset.style);
+            if id == PresetId::Ceramic {
+                assert_eq!(shadows.len(), 3, "Ceramic island uses 3-layer SoftSculpted");
+                assert!(shadows[2].inset, "Ceramic 3rd shadow is top glaze inset");
+            } else {
+                assert_eq!(shadows.len(), 1, "{id:?} island uses 1-layer Subtle shadow");
+                assert!(!shadows[0].inset);
+            }
         }
     }
 }

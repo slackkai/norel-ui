@@ -4,17 +4,24 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::{Icon, IconName, h_flex, popover::PopoverState, v_flex};
 use gpui_kit::{
-    Anchor, AnyElement, App, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Refineable as _, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, BoxShadow, ElementId, Entity, FocusHandle, Focusable as _, FontWeight,
+    Hsla, InteractiveElement as _, IntoElement, Orientation, ParentElement as _, Pixels,
+    Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Toggled, Window, div, prelude::FluentBuilder as _, px,
 };
-use norel_design::preset::DesignPreset;
-use norel_design::spec::{BorderStyle, NorelScope};
+use norel_design::{
+    preset::DesignPreset,
+    spec::{BorderStyle, NorelScope},
+};
 
 use crate::{
+    a11y_focus::{
+        A11yProps, FocusRingExt as _, FocusRingPlacement, RovingAxis, RovingMove,
+        focus_ring_box_shadows, roving_move_for_key, roving_step_index, use_keyed_focus_handle,
+    },
     kbd::NorelKbd,
     overlays::NorelPopover,
     scope,
@@ -31,7 +38,7 @@ struct ActionData {
     label: SharedString,
     icon: Option<IconName>,
     shortcut: Option<SharedString>,
-    checked: bool,
+    checked: Option<bool>,
     danger: bool,
     disabled: bool,
     on_click: Option<ClickFn>,
@@ -48,10 +55,7 @@ macro_rules! ops {
     ($($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $b:expr;)*) => {
         $($(#[$m])* #[must_use] pub fn $f(mut self, $a: $t) -> Self { $b(&mut self, $a); self })*
     };
-}
-
-macro_rules! action_ops {
-    ($($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $b:expr;)*) => {
+    (act $($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $b:expr;)*) => {
         $($(#[$m])* #[must_use] pub fn $f(mut self, $a: $t) -> Self {
             if let EntryKind::Action(ref mut d) = self.0 { $b(d, $a); } self
         })*
@@ -66,8 +70,9 @@ impl NorelMenuItem {
     /// Creates an interactive action row with `label`.
     #[must_use]
     pub fn action(label: impl Into<SharedString>) -> Self {
+        let label = label.into();
         Self(EntryKind::Action(ActionData {
-            label: label.into(),
+            label,
             ..Default::default()
         }))
     }
@@ -81,13 +86,13 @@ impl NorelMenuItem {
     pub fn section(label: impl Into<SharedString>) -> Self {
         Self(EntryKind::Section(label.into()))
     }
-    action_ops! {
+    ops! { act
         /// Attaches a leading icon to an action item.
         icon(v: IconName) => |d: &mut ActionData, v| d.icon = Some(v);
         /// Displays a compact [`NorelKbd`] shortcut badge on the trailing edge of an action item.
         shortcut(v: impl Into<SharedString>) => |d: &mut ActionData, v| d.shortcut = Some(Into::into(v));
         /// Marks an action item as checked, showing a leading check mark indicator.
-        checked(v: bool) => |d: &mut ActionData, v| d.checked = v;
+        checked(v: bool) => |d: &mut ActionData, v| d.checked = Some(v);
         /// Styles an action item with destructive/danger emphasis.
         danger(v: bool) => |d: &mut ActionData, v| d.danger = v;
         /// Disables hover and click interaction on an action item.
@@ -97,10 +102,7 @@ impl NorelMenuItem {
     }
 
     const fn has_leading(&self) -> bool {
-        matches!(
-            self.0,
-            EntryKind::Action(ActionData { checked: true, .. } | ActionData { icon: Some(_), .. })
-        )
+        matches!(&self.0, EntryKind::Action(d) if matches!(d.checked, Some(true)) || d.icon.is_some())
     }
 }
 
@@ -170,189 +172,246 @@ struct MenuMetrics {
 fn resolve_menu_metrics(p: &DesignPreset, translucent: bool) -> MenuMetrics {
     let (st, c, h) = (&p.style, &p.style.colors, rgba_to_hsla);
     let bold = st.border_style == BorderStyle::BoldInk;
-    let a = if translucent && !bold {
-        st.backdrop_alpha.border_alpha
+    let a = [1.0, st.backdrop_alpha.border_alpha][usize::from(translucent && !bold)];
+    let h_op = p.feedback.hover_opacity.max(0.10);
+    let hbg = h(if p.feedback.use_state_layer_tint {
+        c.surfaces.surface_container_high.blend(c.primary, h_op)
     } else {
-        1.0
-    };
-    let hbg = if p.feedback.use_state_layer_tint {
-        let base = c.surfaces.surface_container_high;
-        h(base.blend(c.primary, p.feedback.hover_opacity.max(0.10)))
-    } else {
-        h(c.surfaces.surface_container_highest)
-    };
-    let fg = h(c.on_surface);
-    let sep = if bold {
-        h(c.outline)
-    } else {
-        color_with_alpha(c.outline_variant, a)
-    };
-    let row_r = if bold {
-        0.0
-    } else {
-        st.radius.sm.min(st.radius.md)
-    };
+        c.surfaces.surface_container_highest
+    });
+    let (fg, r) = (h(c.on_surface), st.radius.sm.min(st.radius.md));
+    let sep = [color_with_alpha(c.outline_variant, a), h(c.outline)][usize::from(bold)];
+    let cap = (st.typography.caption_px - 0.5).max(10.0);
     MenuMetrics {
-        row_r,
+        row_r: if bold { 0.0 } else { r },
         sep_h: if bold { 2.0 } else { 1.0 },
         sep,
         hover: (hbg, fg),
         danger_hover: (h(c.danger_container), h(c.on_danger_container)),
         ink: [fg, h(c.on_surface_muted), h(c.danger), h(c.primary)],
-        sizes: (
-            st.typography.body_px,
-            (st.typography.caption_px - 0.5).max(10.0),
-        ),
+        sizes: (st.typography.body_px, cap),
     }
 }
 
-struct RowCtx {
-    m: MenuMetrics,
-    reserve: bool,
-    scope: Option<NorelScope>,
-    pop: Entity<PopoverState>,
+fn initial_menu_focus_index(items: &[NorelMenuItem]) -> Option<usize> {
+    let (mut first, mut ax) = (None, 0);
+    for item in items {
+        if let EntryKind::Action(d) = &item.0 {
+            if !d.disabled {
+                if d.checked == Some(true) {
+                    return Some(ax);
+                }
+                first.get_or_insert(ax);
+            }
+            ax += 1;
+        }
+    }
+    first
 }
 
 fn leading_slot(d: &ActionData, m: MenuMetrics, reserve: bool) -> Option<AnyElement> {
-    let s = px(14.0);
-    let col = m.ink[if d.danger {
-        2
-    } else if d.checked {
-        3
-    } else {
-        1
-    }];
-    let ic = if d.checked {
-        Some(IconName::Check)
-    } else {
-        d.icon.clone()
-    };
-    if let Some(n) = ic {
-        return Some(Icon::new(n).size(s).text_color(col).into_any_element());
-    }
-    reserve.then(|| div().size(s).flex_shrink_0().into_any_element())
+    let (s, checked) = (px(14.0), d.checked == Some(true));
+    let col = m.ink[[1 + usize::from(checked) * 2, 2][usize::from(d.danger)]];
+    let ic = checked
+        .then_some(IconName::Check)
+        .or_else(|| d.icon.clone());
+    ic.map(|n| Icon::new(n).size(s).text_color(col).into_any_element())
+        .or_else(|| reserve.then(|| div().size(s).flex_shrink_0().into_any_element()))
 }
 
-fn render_action_row(idx: usize, d: &ActionData, ctx: &RowCtx) -> AnyElement {
-    let m = ctx.m;
-    let (fg, (hbg, hfg)) = if d.danger {
-        (m.ink[2], m.danger_hover)
-    } else {
-        (m.ink[0], m.hover)
+fn render_action_row(
+    idx: usize,
+    d: &ActionData,
+    handle: &FocusHandle,
+    (menu_id, m, ring): (&ElementId, MenuMetrics, &[BoxShadow]),
+    (reserve, sc, pop): (bool, Option<NorelScope>, &Entity<PopoverState>),
+    window: &Window,
+) -> AnyElement {
+    let fg = m.ink[if d.danger { 2 } else { 0 }];
+    let (hbg, hfg) = if d.danger { m.danger_hover } else { m.hover };
+    let (cb, pop) = (d.on_click.clone(), pop.clone());
+    let (role, toggled) = match d.checked {
+        Some(true) => (Role::MenuItemCheckBox, Some(Toggled::True)),
+        Some(false) => (Role::MenuItemCheckBox, Some(Toggled::False)),
+        None => (Role::MenuItem, None),
     };
-    let (cb, pop, sc_opt) = (d.on_click.clone(), ctx.pop.clone(), ctx.scope);
+    let id = (menu_id.clone(), format!("row-{idx}"));
+    let r = h_flex()
+        .id(id)
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(8.0))
+        .px(px(8.0))
+        .py(px(6.0));
+    let r = r
+        .rounded(px(m.row_r))
+        .text_size(px(m.sizes.0))
+        .text_color(fg);
     let lbl = div()
         .flex_1()
         .min_w(px(0.0))
         .whitespace_nowrap()
         .child(d.label.clone());
-    let row = h_flex()
-        .id(("norel-menu-item", idx))
-        .w_full()
-        .min_w(px(0.0))
-        .items_center();
-    row.gap(px(8.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(m.row_r))
-        .text_size(px(m.sizes.0))
-        .text_color(fg)
-        .when(d.disabled, |r| r.opacity(0.45).cursor_default())
-        .when(!d.disabled, |r| {
-            r.cursor_pointer()
-                .hover(move |s| s.bg(hbg).text_color(hfg))
-                .on_click(move |_, w, cx| {
-                    pop.update(cx, |state, cx| state.dismiss(w, cx));
-                    w.refresh();
-                    if let Some(ref f) = cb {
-                        f(w, cx);
-                    }
-                })
-        })
-        .when_some(leading_slot(d, m, ctx.reserve), |r, el| r.child(el))
-        .child(lbl)
-        .when_some(d.shortcut.clone(), |r, sc| {
-            let k = NorelKbd::label(sc)
-                .compact(true)
-                .when_some(sc_opt, |k, s| k.scope(s));
-            r.child(k)
-        })
-        .into_any_element()
+    let mk_kbd = |s| {
+        NorelKbd::label(s)
+            .compact(true)
+            .when_some(sc, NorelKbd::scope)
+    };
+    let kbd = d.shortcut.clone().map(mk_kbd);
+    let row = if d.disabled {
+        r.when(handle.is_focused(window), |r| r.track_focus(handle))
+            .opacity(0.45)
+            .cursor_default()
+    } else {
+        r.track_focus(handle)
+            .norel_focus_ring(vec![], ring.to_vec())
+            .cursor_pointer()
+            .hover(move |s| s.bg(hbg).text_color(hfg))
+            .on_click(move |_, w, cx| {
+                pop.update(cx, |s, cx| s.dismiss(w, cx));
+                w.refresh();
+                if let Some(ref f) = cb {
+                    f(w, cx);
+                }
+            })
+    }
+    .when_some(leading_slot(d, m, reserve), |r, el| r.child(el))
+    .child(lbl)
+    .when_some(kbd, |r, k| r.child(k));
+    let a11y = A11yProps {
+        role: Some(role),
+        label: Some(d.label.clone()),
+        toggled,
+        keyshortcuts: d.shortcut.clone(),
+        ..Default::default()
+    };
+    a11y.apply(row).a11y_disabled(d.disabled).into_any_element()
+}
+
+fn attach_menu_keys(
+    el: gpui_kit::Stateful<gpui_kit::Div>,
+    handles: Vec<FocusHandle>,
+    disabled: Vec<bool>,
+    pop: Entity<PopoverState>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    el.on_key_down(move |ev, win, cx| {
+        if !ev.keystroke.modifiers.modified() && ev.keystroke.key.as_str() == "escape" {
+            pop.update(cx, |s, cx| s.dismiss(win, cx));
+            win.refresh();
+            cx.stop_propagation();
+            return;
+        }
+        let Some(mv) = roving_move_for_key(&ev.keystroke, RovingAxis::Vertical) else {
+            return;
+        };
+        let (cur, step) = match handles.iter().position(|h| h.is_focused(win)) {
+            Some(i) => (i, mv),
+            None if matches!(mv, RovingMove::Prev | RovingMove::Last) => (0, RovingMove::Last),
+            None => (0, RovingMove::First),
+        };
+        if let Some(ix) = roving_step_index(cur, handles.len(), |i| disabled[i], step, true) {
+            handles[ix].focus(win, cx);
+        }
+        cx.stop_propagation();
+    })
+}
+
+fn render_menu_content(
+    menu_id: &ElementId,
+    items: &[NorelMenuItem],
+    sc: Option<NorelScope>,
+    state: &PopoverState,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<PopoverState>,
+) -> impl IntoElement + use<> {
+    let (pop_focus, pop_entity) = (state.focus_handle(cx), cx.entity());
+    let p = scope::resolve_scoped_preset(sc.as_ref(), cx);
+    let tr = scope::scoped_backdrop(&p, sc.as_ref(), cx).is_translucent();
+    let m = resolve_menu_metrics(&p, tr);
+    let ring = focus_ring_box_shadows(&p.style, &p.feedback, FocusRingPlacement::Inset);
+    let reserve = items.iter().any(NorelMenuItem::has_leading);
+    let (mut nav_h, mut nav_dis, mut rows) = (Vec::new(), Vec::new(), Vec::new());
+    let env = (menu_id, m, ring.as_slice());
+    let opt = (reserve, sc, &pop_entity);
+    for (i, it) in items.iter().enumerate() {
+        rows.push(match &it.0 {
+            EntryKind::Action(d) => {
+                let k = (menu_id.clone(), format!("menu-focus-{i}"));
+                let h = use_keyed_focus_handle(k, false, window, cx);
+                nav_h.push(h.clone());
+                nav_dis.push(d.disabled);
+                render_action_row(i, d, &h, env, opt, window)
+            }
+            EntryKind::Separator => {
+                let d = div().w_full().my(px(4.0)).h(px(m.sep_h));
+                d.bg(m.sep).into_any_element()
+            }
+            EntryKind::Section(l) => {
+                let s = div().w_full().px(px(8.0)).pt(px(6.0)).pb(px(2.0));
+                let s = s.text_size(px(m.sizes.1)).font_weight(FontWeight::SEMIBOLD);
+                s.text_color(m.ink[1]).child(l.clone()).into_any_element()
+            }
+        });
+    }
+    if pop_focus.is_focused(window)
+        && let Some(h) = initial_menu_focus_index(items).and_then(|ix| nav_h.get(ix))
+    {
+        h.focus(window, cx);
+    }
+    let id = (menu_id.clone(), "menu");
+    let list = v_flex().id(id).w_full().gap(px(1.0)).children(rows);
+    let a11y = A11yProps {
+        role: Some(Role::Menu),
+        orientation: Some(Orientation::Vertical),
+        ..Default::default()
+    };
+    attach_menu_keys(a11y.apply(list), nav_h, nav_dis, pop_entity)
 }
 
 impl RenderOnce for NorelDropdownMenu {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (items, sc) = (Rc::new(self.items), self.scope);
-        let mut pop = NorelPopover::new(self.id)
-            .anchor(self.anchor)
-            .when_some(self.trigger, |p, tr| p.trigger(tr))
-            .when_some(sc, |p, s| p.scope(s))
-            .p(px(4.0))
-            .min_w(self.min_width);
-        pop.style().refine(&self.style);
-        pop.content(move |_, _, cx| {
-            let p = scope::resolve_scoped_preset(sc.as_ref(), cx);
-            let tr = scope::scoped_backdrop(&p, sc.as_ref(), cx).is_translucent();
-            let m = resolve_menu_metrics(&p, tr);
-            let reserve = items.iter().any(NorelMenuItem::has_leading);
-            let ctx = RowCtx {
-                m,
-                reserve,
-                scope: sc,
-                pop: cx.entity(),
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (items, sc, menu_id) = (Rc::new(self.items), self.scope, self.id.clone());
+        let st = window.use_keyed_state(self.id.clone(), cx, |_, cx| PopoverState::new(false, cx));
+        let open = st.read(cx).is_open();
+        let trigger = self.trigger.map(|tr| {
+            let a11y = A11yProps {
+                role: Some(Role::Group),
+                expanded: Some(open),
+                ..Default::default()
             };
-            let rows = items.iter().enumerate().map(|(i, it)| match &it.0 {
-                EntryKind::Action(d) => render_action_row(i, d, &ctx),
-                EntryKind::Separator => div()
-                    .w_full()
-                    .my(px(4.0))
-                    .h(px(m.sep_h))
-                    .bg(m.sep)
-                    .into_any_element(),
-                EntryKind::Section(l) => {
-                    let s = div().w_full().px(px(8.0)).pt(px(6.0)).pb(px(2.0));
-                    s.text_size(px(m.sizes.1))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(m.ink[1])
-                        .child(l.clone())
-                        .into_any_element()
-                }
-            });
-            v_flex().w_full().gap(px(1.0)).children(rows)
-        })
+            a11y.apply(div().id((menu_id.clone(), "trigger"))).child(tr)
+        });
+        let p = NorelPopover::new(self.id).anchor(self.anchor).p(px(4.0));
+        let mut pop = p
+            .min_w(self.min_width)
+            .when_some(trigger, |p, tr| p.trigger(tr))
+            .when_some(sc, |p, s| p.scope(s));
+        pop.style().refine(&self.style);
+        pop.content(move |st, w, cx| render_menu_content(&menu_id, &items, sc, st, w, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use norel_design::{
-        pal::PlatformCapabilities,
-        preset::{DesignConfig, PresetId as P},
-        spec::ThemeMode,
-    };
+    use super::{NorelMenuItem as I, *};
+    use norel_design::pal::PlatformCapabilities;
+    use norel_design::preset::{DesignConfig as Dc, PresetId as P};
+    use norel_design::spec::ThemeMode;
 
     #[test]
-    fn menu_item_and_dropdown_builders_preserve_defaults_and_options() {
-        let act = NorelMenuItem::action("Duplicate")
+    fn menu_builders_focus_and_metrics_cover_all_presets() {
+        let act = I::action("Duplicate")
             .icon(IconName::Copy)
-            .shortcut("Ctrl+D");
-        let act = act
-            .checked(true)
-            .danger(true)
-            .disabled(true)
-            .on_click(|_, _| {});
+            .shortcut("Ctrl+D")
+            .checked(true);
+        let act = act.danger(true).disabled(true).on_click(|_, _| {});
         assert!(act.has_leading());
-        let EntryKind::Action(ref d) = act.0 else {
-            panic!("expected Action");
-        };
-        assert!(d.label == "Duplicate" && d.shortcut.as_deref() == Some("Ctrl+D"));
-        assert!(matches!(d.icon, Some(IconName::Copy)) && d.checked && d.danger && d.disabled);
-        assert!(d.on_click.is_some());
-        let (sep, sec) = (
-            NorelMenuItem::separator(),
-            NorelMenuItem::section("Workspace"),
+        assert!(
+            matches!(&act.0, EntryKind::Action(d) if d.label == "Duplicate"
+            && d.shortcut.as_deref() == Some("Ctrl+D") && matches!(d.icon, Some(IconName::Copy))
+            && d.checked == Some(true) && d.danger && d.disabled && d.on_click.is_some())
         );
+        let (sep, sec) = (I::separator(), I::section("Workspace"));
         assert!(!sep.has_leading() && !sec.has_leading() && matches!(sep.0, EntryKind::Separator));
         assert!(matches!(sec.0, EntryKind::Section(ref s) if s.as_ref() == "Workspace"));
         let m = NorelDropdownMenu::new("ctx")
@@ -362,16 +421,22 @@ mod tests {
         assert!(m.min_width == px(DEFAULT_MENU_MIN_WIDTH_PX) && m.anchor == Anchor::TopRight);
         assert!(m.items.len() == 3 && m.trigger.is_some() && m.scope.is_some());
         assert_eq!(m.min_width(px(240.0)).min_width, px(240.0));
-    }
-
-    #[test]
-    fn menu_metrics_adapt_across_all_six_presets() {
+        let ch = [
+            I::section("P"),
+            I::action("Dis").checked(true).disabled(true),
+            I::action("A").checked(false),
+            I::separator(),
+            I::action("B").checked(true),
+        ];
+        assert_eq!(initial_menu_focus_index(&ch), Some(2));
+        let fb = [I::action("Off").disabled(true), I::action("On")];
+        assert_eq!(initial_menu_focus_index(&fb), Some(1));
+        assert_eq!(initial_menu_focus_index(&fb[..1]), None);
         let w = PlatformCapabilities::windows_runtime(26_100, false, true);
         for pid in P::ALL {
-            let p = DesignPreset::resolve(DesignConfig::for_preset(pid), w);
-            let m = resolve_menu_metrics(&p, false);
-            assert_eq!(m.row_r.abs() < 1e-6, pid == P::Swiss);
-            assert_eq!((m.sep_h - 2.0).abs() < 1e-6, pid == P::Swiss);
+            let mm = resolve_menu_metrics(&DesignPreset::resolve(Dc::for_preset(pid), w), false);
+            assert_eq!(mm.row_r.abs() < 1e-6, matches!(pid, P::Swiss | P::Terminal));
+            assert_eq!((mm.sep_h - 2.0).abs() < 1e-6, pid == P::Swiss);
         }
         let dk = resolve_menu_metrics(&DesignPreset::swiss(ThemeMode::Dark), true);
         assert!((dk.sep_h - 2.0).abs() < 1e-6);

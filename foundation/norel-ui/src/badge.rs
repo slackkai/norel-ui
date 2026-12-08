@@ -3,13 +3,19 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    App, ClickEvent, ElementId, IntoElement, ParentElement as _, Refineable as _, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AccessibleAction, App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Refineable as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Toggled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use norel_design::spec::NorelScope;
 
+use crate::a11y_focus::{
+    A11yProps, FocusRingPlacement, focus_ring_box_shadows, use_keyed_focus_handle,
+};
 use crate::badge_style::{badge_rim_overlay, render_chip_remove_button, resolve_badge_paint};
 use crate::feedback::NorelFeedbackLayer;
 use crate::scope::{control_scope, resolve_scoped_preset};
@@ -81,6 +87,18 @@ pub struct NorelBadge {
     style: StyleRefinement,
 }
 
+macro_rules! badge_setters {
+    ($($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $field:ident = $val:expr;)*) => {
+        $($(#[$m])* #[must_use] pub fn $f(mut self, $a: $t) -> Self { self.$field = $val; self })*
+    };
+}
+
+macro_rules! badge_variants {
+    ($($(#[$m:meta])* $f:ident => $v:ident;)*) => {
+        $($(#[$m])* #[must_use] pub fn $f(self) -> Self { self.variant(NorelBadgeVariant::$v) })*
+    };
+}
+
 impl NorelBadge {
     /// Creates a new neutral medium badge with `label`.
     #[must_use]
@@ -96,81 +114,38 @@ impl NorelBadge {
         }
     }
 
-    /// Sets the semantic [`NorelBadgeVariant`].
-    #[must_use]
-    pub fn variant(mut self, variant: NorelBadgeVariant) -> Self {
-        self.variant = variant;
-        self
+    badge_setters! {
+        /// Sets the semantic [`NorelBadgeVariant`].
+        variant(v: NorelBadgeVariant) => variant = v;
+        /// Sets the [`NorelBadgeSize`].
+        size(v: NorelBadgeSize) => size = v;
+        /// Enables or hides a leading semantic status dot / LED indicator.
+        dot(v: bool) => dot = v;
+        /// Sets an optional leading icon.
+        icon(v: IconName) => icon = Some(v);
+        /// Applies an explicit local [`NorelScope`] override.
+        scope(v: NorelScope) => scope = Some(v);
     }
 
-    /// Shorthand for `.variant(NorelBadgeVariant::Neutral)`.
-    #[must_use]
-    pub fn neutral(self) -> Self {
-        self.variant(NorelBadgeVariant::Neutral)
-    }
-
-    /// Shorthand for `.variant(NorelBadgeVariant::Primary)`.
-    #[must_use]
-    pub fn primary(self) -> Self {
-        self.variant(NorelBadgeVariant::Primary)
-    }
-
-    /// Shorthand for `.variant(NorelBadgeVariant::Success)`.
-    #[must_use]
-    pub fn success(self) -> Self {
-        self.variant(NorelBadgeVariant::Success)
-    }
-
-    /// Shorthand for `.variant(NorelBadgeVariant::Warning)`.
-    #[must_use]
-    pub fn warning(self) -> Self {
-        self.variant(NorelBadgeVariant::Warning)
-    }
-
-    /// Shorthand for `.variant(NorelBadgeVariant::Danger)`.
-    #[must_use]
-    pub fn danger(self) -> Self {
-        self.variant(NorelBadgeVariant::Danger)
-    }
-
-    /// Shorthand for `.variant(NorelBadgeVariant::Outline)`.
-    #[must_use]
-    pub fn outline(self) -> Self {
-        self.variant(NorelBadgeVariant::Outline)
-    }
-
-    /// Sets the [`NorelBadgeSize`].
-    #[must_use]
-    pub fn size(mut self, size: NorelBadgeSize) -> Self {
-        self.size = size;
-        self
+    badge_variants! {
+        /// Shorthand for `.variant(NorelBadgeVariant::Neutral)`.
+        neutral => Neutral;
+        /// Shorthand for `.variant(NorelBadgeVariant::Primary)`.
+        primary => Primary;
+        /// Shorthand for `.variant(NorelBadgeVariant::Success)`.
+        success => Success;
+        /// Shorthand for `.variant(NorelBadgeVariant::Warning)`.
+        warning => Warning;
+        /// Shorthand for `.variant(NorelBadgeVariant::Danger)`.
+        danger => Danger;
+        /// Shorthand for `.variant(NorelBadgeVariant::Outline)`.
+        outline => Outline;
     }
 
     /// Shorthand for `.size(NorelBadgeSize::Small)`.
     #[must_use]
     pub fn small(self) -> Self {
         self.size(NorelBadgeSize::Small)
-    }
-
-    /// Enables or hides a leading semantic status dot / LED indicator.
-    #[must_use]
-    pub fn dot(mut self, dot: bool) -> Self {
-        self.dot = dot;
-        self
-    }
-
-    /// Sets an optional leading icon.
-    #[must_use]
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    /// Applies an explicit local [`NorelScope`] override.
-    #[must_use]
-    pub fn scope(mut self, scope: NorelScope) -> Self {
-        self.scope = Some(scope);
-        self
     }
 }
 
@@ -185,6 +160,7 @@ impl Styled for NorelBadge {
 pub struct NorelChip {
     id: ElementId,
     label: SharedString,
+    aria_label: Option<SharedString>,
     icon: Option<IconName>,
     selected: bool,
     disabled: bool,
@@ -202,6 +178,7 @@ impl NorelChip {
         Self {
             id: id.into(),
             label: label.into(),
+            aria_label: None,
             icon: None,
             selected: false,
             disabled: false,
@@ -213,58 +190,32 @@ impl NorelChip {
         }
     }
 
-    /// Sets an optional leading icon.
-    #[must_use]
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    /// Marks this chip as toggled/selected.
-    #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// Disables chip click and removal interactions.
-    #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// Sets the semantic [`NorelBadgeVariant`].
-    #[must_use]
-    pub fn variant(mut self, variant: NorelBadgeVariant) -> Self {
-        self.variant = variant;
-        self
-    }
-
-    /// Applies an explicit local [`NorelScope`] override.
-    #[must_use]
-    pub fn scope(mut self, scope: NorelScope) -> Self {
-        self.scope = Some(scope);
-        self
+    badge_setters! {
+        /// Sets an optional leading icon.
+        icon(v: IconName) => icon = Some(v);
+        /// Marks this chip as toggled/selected.
+        selected(v: bool) => selected = v;
+        /// Disables chip click and removal interactions.
+        disabled(v: bool) => disabled = v;
+        /// Sets the semantic [`NorelBadgeVariant`].
+        variant(v: NorelBadgeVariant) => variant = v;
+        /// Sets an explicit accessible name (`aria-label`), overriding the label fallback.
+        aria_label(v: impl Into<SharedString>) => aria_label = Some(v.into());
+        /// Applies an explicit local [`NorelScope`] override.
+        scope(v: NorelScope) => scope = Some(v);
     }
 
     /// Registers an activation callback for selecting or toggling this chip.
     #[must_use]
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
         self
     }
 
     /// Registers a trailing remove (`×`) button callback isolated via `cx.stop_propagation()`.
     #[must_use]
-    pub fn on_remove(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_remove = Some(Rc::new(handler));
+    pub fn on_remove(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_remove = Some(Rc::new(f));
         self
     }
 }
@@ -330,7 +281,7 @@ impl RenderOnce for NorelBadge {
 }
 
 impl RenderOnce for NorelChip {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
         let scope = self.scope;
         let paint = resolve_badge_paint(
@@ -340,14 +291,51 @@ impl RenderOnce for NorelChip {
             &preset.style,
             control_scope(scope).as_ref(),
         );
-        let interactive = !self.disabled && self.on_click.is_some();
+        let clickable = !self.disabled && self.on_click.is_some();
+        let focusable = !self.disabled && (self.on_click.is_some() || self.on_remove.is_some());
+        let focus_handle = use_keyed_focus_handle((self.id.clone(), "chip"), focusable, window, cx);
+        let is_focused = focus_handle.is_focused(window);
+        let focus_ring = if focusable {
+            focus_ring_box_shadows(&preset.style, &preset.feedback, FocusRingPlacement::Outset)
+        } else {
+            Vec::new()
+        };
+        let toggled = (self.on_click.is_some() || self.selected).then_some(if self.selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        });
+        let a11y = A11yProps {
+            role: Some(Role::Button),
+            label: Some(self.aria_label.unwrap_or_else(|| self.label.clone())),
+            toggled,
+            ..A11yProps::default()
+        };
         let remove_id = ElementId::from((self.id.clone(), "chip-remove"));
+        let key_remove = (!self.disabled).then(|| self.on_remove.clone()).flatten();
 
         let mut layer = NorelFeedbackLayer::new(self.id)
             .corner_radius(px(paint.radius))
             .ripple_color(paint.fg)
-            .press_feedback(interactive)
+            .press_feedback(clickable)
+            .suppress_mouse_focus(true)
+            .focus_ring(focus_ring)
+            .a11y(a11y)
+            .a11y_disabled(self.disabled)
+            .when(focusable || is_focused, |t| {
+                t.track_focus_handle(focus_handle, focusable)
+            })
             .when_some(scope, |this, sc| this.scope(sc))
+            .when_some(key_remove, |this, cb| {
+                this.on_key_down(move |ev, win, cx| {
+                    if !ev.keystroke.modifiers.modified()
+                        && matches!(ev.keystroke.key.as_str(), "backspace" | "delete")
+                    {
+                        cb(&ClickEvent::default(), win, cx);
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .when_some(
                 (!self.disabled).then_some(self.on_click).flatten(),
                 |this, cb| this.on_click(move |ev, win, cx| cb(ev, win, cx)),
@@ -371,14 +359,16 @@ impl RenderOnce for NorelChip {
             .when(self.disabled, |d| d.cursor_not_allowed().opacity(0.48));
 
         layer.style().refine(&self.style);
+        let remove_label = self.label.clone();
         layer
             .when_some(self.icon, |d, ic| {
                 d.child(Icon::new(ic).size(px(13.0)).text_color(paint.fg))
             })
             .child(div().whitespace_nowrap().child(self.label))
             .when_some(self.on_remove, |d, cb| {
-                d.child(render_chip_remove_button(
+                d.child(render_accessible_chip_remove(
                     remove_id,
+                    &remove_label,
                     paint.fg,
                     paint.radius,
                     self.disabled,
@@ -389,6 +379,44 @@ impl RenderOnce for NorelChip {
                 d.child(badge_rim_overlay(paint.radius, rim))
             })
     }
+}
+
+fn render_accessible_chip_remove(
+    id: ElementId,
+    label: &SharedString,
+    fg: Hsla,
+    radius: f32,
+    disabled: bool,
+    cb: ChipClickHandler,
+) -> impl IntoElement {
+    let inner = render_chip_remove_button(
+        ElementId::from((id.clone(), "btn")),
+        fg,
+        radius,
+        disabled,
+        cb.clone(),
+    );
+    A11yProps {
+        role: Some(Role::Button),
+        label: Some(SharedString::from(format!("Remove {label}"))),
+        ..A11yProps::default()
+    }
+    .apply(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .tab_stop(false)
+            .when(!disabled, move |d| {
+                d.on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
+                    cb(&ClickEvent::default(), win, cx);
+                })
+            })
+            .child(inner),
+    )
+    .a11y_disabled(disabled)
 }
 
 #[cfg(test)]

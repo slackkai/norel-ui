@@ -12,6 +12,13 @@ use super::controls::{inspector_inset_box, render_segmented_row, section_title};
 use super::{CodeExportTab, InspectorAction, InspectorHandler, InspectorState};
 use crate::theme_ext::{color_with_alpha, rgba_hsla};
 
+const PRESET_ROW_IDS: [&str; 4] = [
+    "inspector-preset-r0",
+    "inspector-preset-r1",
+    "inspector-preset-r2",
+    "inspector-preset-r3",
+];
+
 pub(super) fn render_preset_section(
     state: &InspectorState,
     preset: &DesignPreset,
@@ -19,68 +26,30 @@ pub(super) fn render_preset_section(
     on_action: InspectorHandler,
 ) -> Div {
     let colors = &preset.style.colors;
-    let row0 = [
-        (
-            PresetId::Precision.label(),
-            state.config.preset == PresetId::Precision,
-            InspectorAction::SetPreset(PresetId::Precision),
-        ),
-        (
-            PresetId::Tonal.label(),
-            state.config.preset == PresetId::Tonal,
-            InspectorAction::SetPreset(PresetId::Tonal),
-        ),
-    ];
-    let row1 = [
-        (
-            PresetId::Paper.label(),
-            state.config.preset == PresetId::Paper,
-            InspectorAction::SetPreset(PresetId::Paper),
-        ),
-        (
-            PresetId::Atmosphere.label(),
-            state.config.preset == PresetId::Atmosphere,
-            InspectorAction::SetPreset(PresetId::Atmosphere),
-        ),
-    ];
-    let row2 = [
-        (
-            PresetId::Tactile.label(),
-            state.config.preset == PresetId::Tactile,
-            InspectorAction::SetPreset(PresetId::Tactile),
-        ),
-        (
-            PresetId::Swiss.label(),
-            state.config.preset == PresetId::Swiss,
-            InspectorAction::SetPreset(PresetId::Swiss),
-        ),
-    ];
+    let mut rows = v_flex().w_full().min_w(px(0.0)).gap(px(4.0));
+    for (row_ix, pair) in PresetId::ALL.chunks(2).enumerate() {
+        let items: Vec<(&'static str, bool, InspectorAction)> = pair
+            .iter()
+            .map(|&id| {
+                (
+                    id.label(),
+                    state.config.preset == id,
+                    InspectorAction::SetPreset(id),
+                )
+            })
+            .collect();
+        let row_id = PRESET_ROW_IDS
+            .get(row_ix)
+            .copied()
+            .unwrap_or("inspector-preset-row");
+        rows = rows.child(render_segmented_row(row_id, &items, on_action.clone()));
+    }
 
     v_flex()
         .gap(px(6.0))
         .min_w(px(0.0))
         .child(section_title("Preset", preset, serif_font))
-        .child(
-            v_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .gap(px(4.0))
-                .child(render_segmented_row(
-                    "inspector-preset-r0",
-                    &row0,
-                    on_action.clone(),
-                ))
-                .child(render_segmented_row(
-                    "inspector-preset-r1",
-                    &row1,
-                    on_action.clone(),
-                ))
-                .child(render_segmented_row(
-                    "inspector-preset-r2",
-                    &row2,
-                    on_action,
-                )),
-        )
+        .child(rows)
         .child(
             div()
                 .min_h(px(32.0))
@@ -305,6 +274,7 @@ fn render_export_drawer(
                         .ghost()
                         .xsmall()
                         .icon(IconName::Copy)
+                        .aria_label("Copy export")
                         .on_click(move |_, window, cx| {
                             copy_handler(InspectorAction::CopyExport, window, cx)
                         }),

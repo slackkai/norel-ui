@@ -97,7 +97,7 @@ pub fn render_controls_and_inputs(
         .gap(px(spacing.xl))
         .child(render_page_header(
             "Controls & Inputs",
-            "Adaptive 6-language NorelButton, NorelSwitch, NorelFeedbackLayer, Form Controls & Selection Kit, NorelInputFrame, and NorelTextareaFrame.",
+            "Adaptive 8-language NorelButton, NorelSwitch, NorelFeedbackLayer, Form Controls & Selection Kit, NorelInputFrame, and NorelTextareaFrame.",
             preset,
         ))
         .child(render_buttons_card(preset, state, mono_font, on_action.clone()))

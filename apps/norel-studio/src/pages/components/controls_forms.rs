@@ -111,6 +111,7 @@ fn render_segmented_and_stepper_row(
         .step(2.0)
         .precision(0)
         .suffix(" px")
+        .aria_label("Workspace step count")
         .on_change(move |next, window, cx| {
             step_handler(DemoAction::SetControlsStepper(next), window, cx)
         });

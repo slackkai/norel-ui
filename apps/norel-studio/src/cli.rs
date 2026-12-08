@@ -5,7 +5,16 @@ mod pages;
 
 pub use pages::{ComponentsPage, FoundationsPage, PatternsPage, StudioPage};
 
-use norel_design::{BackdropCapability, Density, DesignConfig, PresetId, SeedColor, ThemeMode};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use norel_design::{
+    BackdropCapability, ComponentRegistry, Density, DesignConfig, DesignContract, DesignPreset,
+    PlatformCapabilities, PresetId, SeedColor, ThemeMode,
+};
+
+use crate::inspector::CodeView;
 
 /// Default initial window width in logical pixels.
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.0;
@@ -18,6 +27,10 @@ pub struct StudioCliArgs {
     pub config: DesignConfig,
     pub page: StudioPage,
     pub inspector_open: bool,
+    pub open_export: bool,
+    pub export_view: CodeView,
+    pub export_registry: Option<PathBuf>,
+    pub export_contract: Option<PathBuf>,
     pub open_dialog: bool,
     pub open_sheet: bool,
     pub open_palette: bool,
@@ -33,6 +46,10 @@ impl Default for StudioCliArgs {
             config: DesignConfig::precision(),
             page: StudioPage::Patterns(PatternsPage::MiniWorkbench),
             inspector_open: true,
+            open_export: false,
+            export_view: CodeView::Rust,
+            export_registry: None,
+            export_contract: None,
             open_dialog: false,
             open_sheet: false,
             open_palette: false,
@@ -54,8 +71,7 @@ struct ExplicitOverrides {
 impl StudioCliArgs {
     /// Parses CLI options from `std::env::args().skip(1)`.
     pub fn parse_env() -> Result<Self, String> {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        Self::parse_iter(args)
+        Self::parse_iter(std::env::args().skip(1))
     }
 
     /// Parses CLI options from any iterator of string arguments.
@@ -68,10 +84,8 @@ impl StudioCliArgs {
         let mut parsed = Self::default();
         let mut overrides = ExplicitOverrides::default();
         let mut idx = 0;
-
         while idx < raw.len() {
-            let token = raw[idx].as_str();
-            let (flag, inline_val) = split_flag(token);
+            let (flag, inline_val) = split_flag(raw[idx].as_str());
             if matches!(flag, "-h" | "--help") {
                 parsed.show_help = true;
                 return Ok(parsed);
@@ -86,7 +100,6 @@ impl StudioCliArgs {
             )?;
             idx += 1;
         }
-
         let preset = parsed.config.preset;
         parsed.config.seed = overrides.seed.unwrap_or_else(|| preset.default_seed());
         parsed.config.mode = overrides.theme.unwrap_or_else(|| preset.default_mode());
@@ -102,13 +115,17 @@ impl StudioCliArgs {
         "Norel Studio — Native Design System Studio\n\n\
          USAGE:\n  norel-studio [OPTIONS]\n\n\
          OPTIONS:\n  \
-           --preset <precision|tonal|paper|atmosphere|tactile|swiss>   Design preset (default: precision)\n  \
-           --seed <indigo|cobalt|sage|terracotta|rose|signal|#RRGGBB>  Seed color (default: preset seed)\n  \
+           --preset <precision|tonal|paper|atmosphere|tactile|swiss|terminal|ceramic>  Design preset (default: precision)\n  \
+           --seed <indigo|cobalt|sage|terracotta|rose|signal|phosphor|celadon|#RRGGBB> Seed color (default: preset seed)\n  \
            --theme <light|dark|oled>                                   Appearance mode (default: preset mode)\n  \
            --backdrop <opaque|mica|mica-alt|acrylic|vibrancy>          Window backdrop (default: preset)\n  \
            --density <compact|standard|comfortable>                    Density override (default: preset)\n  \
            --page <colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge>  Initial page (default: workbench)\n  \
            --inspector <open|closed>                                   Right Inspector panel (default: open)\n  \
+           --open-export                                               Open right drawer on Code & Contract\n  \
+           --export-view <rust|props|toml|json>                        Initial Code & Contract view (default: rust)\n  \
+           --export-registry <path>                                    Headless export of ComponentRegistry JSON and exit 0\n  \
+           --export-contract <path>                                    Headless export of norel.toml for resolved preset and exit 0\n  \
            --open-dialog                                               Open NorelRoot dialog on startup\n  \
            --open-sheet                                                Open NorelRoot sheet on startup\n  \
            --open-palette                                              Open NorelCommandPalette on startup\n  \
@@ -116,6 +133,52 @@ impl StudioCliArgs {
            --width <px> / --height <px>                                Initial window size (default: 1200x760)\n  \
            -h, --help                                                  Print this help message"
     }
+}
+
+/// Executes headless `--export-registry` and/or `--export-contract` flags without opening a window.
+///
+/// Returns `None` when neither headless export flag was supplied so GUI boot proceeds normally.
+#[must_use]
+pub fn run_headless_exports(args: &StudioCliArgs) -> Option<ExitCode> {
+    if args.export_registry.is_none() && args.export_contract.is_none() {
+        return None;
+    }
+    if let Some(path) = &args.export_registry {
+        let json = match ComponentRegistry::builtin().to_json_pretty() {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("norel-studio: failed to serialize component registry: {err}");
+                return Some(ExitCode::FAILURE);
+            }
+        };
+        if let Err(err) = write_export_file(path, &json, "registry") {
+            eprintln!("norel-studio: {err}");
+            return Some(ExitCode::FAILURE);
+        }
+    }
+    if let Some(path) = &args.export_contract {
+        let preset =
+            DesignPreset::resolve(args.config.clone(), PlatformCapabilities::detect_baseline());
+        let toml = DesignContract::from_preset(&preset, "my-norel-app").to_toml();
+        if let Err(err) = write_export_file(path, &toml, "contract") {
+            eprintln!("norel-studio: {err}");
+            return Some(ExitCode::FAILURE);
+        }
+    }
+    Some(ExitCode::SUCCESS)
+}
+
+fn write_export_file(path: &Path, content: &str, kind: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+    }
+    fs::write(path, content)
+        .map_err(|e| format!("failed to write {kind} '{}': {e}", path.display()))?;
+    println!("{}", path.display());
+    Ok(())
 }
 
 fn apply_cli_flag(
@@ -128,78 +191,91 @@ fn apply_cli_flag(
 ) -> Result<(), String> {
     match flag {
         "--preset" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            parsed.config.preset = PresetId::parse_str(&val).ok_or_else(|| {
-                format!(
-                    "invalid --preset '{val}' (expected precision|tonal|paper|atmosphere|tactile|swiss)"
-                )
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.config.preset = PresetId::parse_str(&v).ok_or_else(|| {
+                format!("invalid --preset '{v}' (expected precision|tonal|paper|atmosphere|tactile|swiss|terminal|ceramic)")
             })?;
         }
         "--seed" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            let seed = SeedColor::parse_str(&val).ok_or_else(|| {
-                format!(
-                    "invalid --seed '{val}' (expected indigo|cobalt|sage|terracotta|rose|signal|#RRGGBB)"
-                )
-            })?;
-            overrides.seed = Some(seed);
+            let v = take_value(raw, idx, flag, inline_val)?;
+            overrides.seed = Some(SeedColor::parse_str(&v).ok_or_else(|| {
+                format!("invalid --seed '{v}' (expected indigo|cobalt|sage|terracotta|rose|signal|phosphor|celadon|#RRGGBB)")
+            })?);
         }
         "--theme" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            let mode = ThemeMode::parse_str(&val)
-                .ok_or_else(|| format!("invalid --theme '{val}' (expected light|dark|oled)"))?;
-            overrides.theme = Some(mode);
+            let v = take_value(raw, idx, flag, inline_val)?;
+            overrides.theme = Some(
+                ThemeMode::parse_str(&v)
+                    .ok_or_else(|| format!("invalid --theme '{v}' (expected light|dark|oled)"))?,
+            );
         }
         "--backdrop" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            let backdrop = BackdropCapability::parse_str(&val).ok_or_else(|| {
-                format!(
-                    "invalid --backdrop '{val}' (expected opaque|mica|mica-alt|acrylic|vibrancy)"
-                )
-            })?;
-            overrides.backdrop = Some(backdrop);
+            let v = take_value(raw, idx, flag, inline_val)?;
+            overrides.backdrop = Some(BackdropCapability::parse_str(&v).ok_or_else(|| {
+                format!("invalid --backdrop '{v}' (expected opaque|mica|mica-alt|acrylic|vibrancy)")
+            })?);
         }
         "--density" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            let density = Density::parse_str(&val).ok_or_else(|| {
-                format!("invalid --density '{val}' (expected compact|standard|comfortable)")
-            })?;
-            parsed.config.density = Some(density);
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.config.density = Some(Density::parse_str(&v).ok_or_else(|| {
+                format!("invalid --density '{v}' (expected compact|standard|comfortable)")
+            })?);
         }
         "--page" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            parsed.page = StudioPage::parse_slug(&val).ok_or_else(|| {
-                format!(
-                    "invalid --page '{val}' (expected colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge)"
-                )
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.page = StudioPage::parse_slug(&v).ok_or_else(|| {
+                format!("invalid --page '{v}' (expected colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge)")
             })?;
         }
+        _ => apply_window_and_export_flag(flag, inline_val, raw, idx, parsed)?,
+    }
+    Ok(())
+}
+
+fn apply_window_and_export_flag(
+    flag: &str,
+    inline_val: Option<&str>,
+    raw: &[String],
+    idx: &mut usize,
+    parsed: &mut StudioCliArgs,
+) -> Result<(), String> {
+    match flag {
         "--inspector" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            parsed.inspector_open = parse_inspector_state(&val)?;
+            parsed.inspector_open = parse_inspector_state(&take_value(raw, idx, flag, inline_val)?)?
+        }
+        "--open-export" => parsed.open_export = true,
+        "--export-view" => {
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.export_view = CodeView::parse_slug(&v).ok_or_else(|| {
+                format!("invalid --export-view '{v}' (expected rust|props|toml|json)")
+            })?;
+        }
+        "--export-registry" => {
+            parsed.export_registry = Some(PathBuf::from(take_value(raw, idx, flag, inline_val)?));
+        }
+        "--export-contract" => {
+            parsed.export_contract = Some(PathBuf::from(take_value(raw, idx, flag, inline_val)?));
         }
         "--open-dialog" => parsed.open_dialog = true,
         "--open-sheet" => parsed.open_sheet = true,
         "--open-palette" => parsed.open_palette = true,
         "--auto-exit-ms" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            let ms = val
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| format!("invalid --auto-exit-ms '{val}' (expected integer ms)"))?;
-            parsed.auto_exit_ms = Some(ms);
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.auto_exit_ms = Some(
+                v.trim()
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid --auto-exit-ms '{v}' (expected integer ms)"))?,
+            );
         }
         "--width" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            parsed.window_width = parse_dimension("--width", &val, 640.0, 3840.0)?;
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.window_width = parse_dimension("--width", &v, 640.0, 3840.0)?;
         }
         "--height" => {
-            let val = take_value(raw, idx, flag, inline_val)?;
-            parsed.window_height = parse_dimension("--height", &val, 480.0, 2160.0)?;
+            let v = take_value(raw, idx, flag, inline_val)?;
+            parsed.window_height = parse_dimension("--height", &v, 480.0, 2160.0)?;
         }
-        other => {
-            return Err(format!("unknown argument '{other}' (run with --help)"));
-        }
+        other => return Err(format!("unknown argument '{other}' (run with --help)")),
     }
     Ok(())
 }
@@ -221,13 +297,11 @@ fn take_value(
         return Ok(val.to_string());
     }
     let next = *idx + 1;
-    match args.get(next) {
-        Some(val) => {
-            *idx = next;
-            Ok(val.clone())
-        }
-        None => Err(format!("missing value for {flag}")),
-    }
+    let Some(val) = args.get(next) else {
+        return Err(format!("missing value for {flag}"));
+    };
+    *idx = next;
+    Ok(val.clone())
 }
 
 fn parse_inspector_state(raw: &str) -> Result<bool, String> {
@@ -245,7 +319,7 @@ fn parse_dimension(flag: &str, raw: &str, min: f32, max: f32) -> Result<f32, Str
         .trim()
         .parse::<f32>()
         .map_err(|_| format!("invalid {flag} '{raw}' (expected pixels)"))?;
-    if !px_val.is_finite() || px_val < min || px_val > max {
+    if !px_val.is_finite() || !(min..=max).contains(&px_val) {
         return Err(format!("{flag} must be between {min} and {max}"));
     }
     Ok(px_val)

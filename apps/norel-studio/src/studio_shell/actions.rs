@@ -8,7 +8,7 @@ use norel_ui::{NorelRoot, apply_design_preset};
 
 use super::StudioShell;
 use crate::cli::{PatternsPage, StudioPage};
-use crate::inspector::InspectorAction;
+use crate::inspector::{InspectorAction, sync_code_contract_for_page};
 use crate::overlays::{open_studio_dialog, open_studio_sheet};
 use crate::pages::DemoAction;
 
@@ -19,6 +19,7 @@ impl StudioShell {
         }
         self.active_page = page;
         self.page_transition_gen = self.page_transition_gen.saturating_add(1);
+        sync_code_contract_for_page(&mut self.inspector.code, page.meta().slug);
         cx.notify();
     }
 
@@ -85,6 +86,13 @@ impl StudioShell {
                     window,
                     cx,
                 );
+            }
+            InspectorAction::SetRightTab(_)
+            | InspectorAction::ToggleShowAllComponents
+            | InspectorAction::SelectCodeComponent(_)
+            | InspectorAction::SetCodeView(_)
+            | InspectorAction::CopyCodeContract => {
+                self.handle_code_contract_action(action, window, cx);
             }
             InspectorAction::ResetDefaults => self.reset_preset_defaults(window, cx),
             InspectorAction::ClosePanel => {

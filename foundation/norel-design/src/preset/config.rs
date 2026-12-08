@@ -9,7 +9,7 @@ use crate::spec::{Density, ReduceMotionMode, ThemeMode};
 /// Serializable user/application design configuration resolved into a [`super::DesignPreset`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignConfig {
-    /// Active design language preset (`Precision`, `Tonal`, `Paper`, `Atmosphere`, `Tactile`, or `Swiss`).
+    /// Active design language preset (`Precision`, `Tonal`, `Paper`, `Atmosphere`, `Tactile`, `Swiss`, `Terminal`, or `Ceramic`).
     pub preset: PresetId,
     /// Appearance mode (`Light`, `Dark`, or `Oled`).
     pub mode: ThemeMode,
@@ -60,6 +60,18 @@ impl DesignConfig {
         Self::for_preset(PresetId::Swiss)
     }
 
+    /// Default configuration for the `Terminal` preset (`Dark`, `Phosphor`, `Compact`).
+    #[must_use]
+    pub const fn terminal() -> Self {
+        Self::for_preset(PresetId::Terminal)
+    }
+
+    /// Default configuration for the `Ceramic` preset (`Light`, `Celadon`, `Comfortable`).
+    #[must_use]
+    pub const fn ceramic() -> Self {
+        Self::for_preset(PresetId::Ceramic)
+    }
+
     /// Builds the canonical default configuration for `preset`.
     #[must_use]
     pub const fn for_preset(preset: PresetId) -> Self {
@@ -107,6 +119,8 @@ impl DesignConfig {
             PresetId::Atmosphere => "PresetId::Atmosphere",
             PresetId::Tactile => "PresetId::Tactile",
             PresetId::Swiss => "PresetId::Swiss",
+            PresetId::Terminal => "PresetId::Terminal",
+            PresetId::Ceramic => "PresetId::Ceramic",
         };
         let seed_expr = match self.seed {
             SeedColor::Indigo => "SeedColor::Indigo".to_string(),
@@ -115,6 +129,8 @@ impl DesignConfig {
             SeedColor::Terracotta => "SeedColor::Terracotta".to_string(),
             SeedColor::Rose => "SeedColor::Rose".to_string(),
             SeedColor::Signal => "SeedColor::Signal".to_string(),
+            SeedColor::Phosphor => "SeedColor::Phosphor".to_string(),
+            SeedColor::Celadon => "SeedColor::Celadon".to_string(),
             SeedColor::Custom(c) => {
                 format!(
                     "SeedColor::Custom(RgbaColor::from_hex(0x{:06X}))",

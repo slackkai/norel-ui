@@ -1,5 +1,8 @@
 //! Norel Studio command palette registry (`CommandRegistry`) and pure command intent router.
 
+#[path = "commands_presets.rs"]
+mod presets;
+
 use norel_design::{
     BackdropCapability, CommandDescriptor, CommandId, CommandRegistry, Density, PresetId,
     SeedColor, ThemeMode,
@@ -19,6 +22,8 @@ pub enum StudioCommandIntent {
     SetSeed(SeedColor),
     SetDensity(Density),
     ToggleInspector,
+    ToggleCodeContract,
+    ShowNorelToml,
     ToggleSidebar,
     FocusNavSearch,
     CloseInspector,
@@ -27,17 +32,18 @@ pub enum StudioCommandIntent {
 }
 
 /// Builds the full Norel Studio [`CommandRegistry`] used for global keybinding registration
-/// and command search: standard suite actions + all 14 pages, 6 presets, 3 theme modes,
-/// backdrop materials, 6 curated seeds, and 3 densities with bilingual EN/中文 keywords.
+/// and command search: standard suite actions + all 14 pages, 8 presets, 3 theme modes,
+/// backdrop materials, 8 curated seeds, 3 densities, and Code & Contract commands.
 #[must_use]
 pub fn build_studio_command_registry() -> CommandRegistry {
     let mut registry = CommandRegistry::with_standard_commands();
     register_page_commands(&mut registry);
-    register_preset_commands(&mut registry);
+    presets::register_preset_commands(&mut registry);
     register_mode_commands(&mut registry);
     register_backdrop_commands(&mut registry);
     register_seed_commands(&mut registry);
     register_density_commands(&mut registry);
+    presets::register_code_contract_commands(&mut registry);
     registry
 }
 
@@ -62,6 +68,8 @@ pub fn resolve_studio_command(id: &CommandId) -> Option<StudioCommandIntent> {
         "norel.switch_preset" => Some(StudioCommandIntent::CyclePreset),
         "norel.cycle_theme" => Some(StudioCommandIntent::CycleThemeMode),
         "norel.toggle_inspector" => Some(StudioCommandIntent::ToggleInspector),
+        "studio.toggle_code_contract" => Some(StudioCommandIntent::ToggleCodeContract),
+        "studio.show_norel_toml" => Some(StudioCommandIntent::ShowNorelToml),
         "norel.toggle_sidebar" => Some(StudioCommandIntent::ToggleSidebar),
         "norel.reset_defaults" => Some(StudioCommandIntent::ResetPresetDefaults),
         _ => resolve_prefixed_command(raw),
@@ -116,110 +124,6 @@ fn register_page_commands(registry: &mut CommandRegistry) {
             )
             .with_description(format!("Open {} · {}", meta.section, meta.label))
             .with_keywords(keywords),
-        );
-    }
-}
-
-const PRESET_COMMAND_ENTRIES: [(PresetId, &str, &[&str]); 6] = [
-    (
-        PresetId::Precision,
-        "precision",
-        &[
-            "precision",
-            "preset",
-            "hairline",
-            "ide",
-            "精密",
-            "预设",
-            "设计语言",
-        ],
-    ),
-    (
-        PresetId::Tonal,
-        "tonal",
-        &[
-            "tonal",
-            "preset",
-            "material",
-            "hct",
-            "色阶",
-            "预设",
-            "设计语言",
-        ],
-    ),
-    (
-        PresetId::Paper,
-        "paper",
-        &[
-            "paper", "preset", "reading", "ink", "warm", "纸张", "阅读", "预设",
-        ],
-    ),
-    (
-        PresetId::Atmosphere,
-        "atmosphere",
-        &[
-            "atmosphere",
-            "preset",
-            "mica",
-            "acrylic",
-            "vibrancy",
-            "translucent",
-            "半透明",
-            "氛围",
-            "毛玻璃",
-            "预设",
-        ],
-    ),
-    (
-        PresetId::Tactile,
-        "tactile",
-        &[
-            "tactile",
-            "preset",
-            "hardware",
-            "braun",
-            "rams",
-            "anodized",
-            "keycap",
-            "硬件",
-            "工业",
-            "触感",
-            "键帽",
-            "预设",
-            "设计语言",
-        ],
-    ),
-    (
-        PresetId::Swiss,
-        "swiss",
-        &[
-            "swiss",
-            "preset",
-            "grid",
-            "brutalist",
-            "typographic",
-            "ink",
-            "offset",
-            "瑞士",
-            "网格",
-            "野兽派",
-            "平面",
-            "预设",
-            "设计语言",
-        ],
-    ),
-];
-
-fn register_preset_commands(registry: &mut CommandRegistry) {
-    for (preset, slug, keywords) in PRESET_COMMAND_ENTRIES {
-        registry.register(
-            CommandDescriptor::new(
-                format!("studio.preset.{slug}"),
-                format!("Preset: {}", preset.label()),
-                "Presets",
-            )
-            .with_description(preset.description())
-            .with_keywords(keywords.iter().copied()),
         );
     }
 }
@@ -303,6 +207,8 @@ fn register_seed_commands(registry: &mut CommandRegistry) {
             SeedColor::Terracotta => "赤陶",
             SeedColor::Rose => "玫瑰",
             SeedColor::Signal => "信号橙",
+            SeedColor::Phosphor => "磷光绿",
+            SeedColor::Celadon => "青瓷",
             SeedColor::Custom(_) => "自定义",
         };
         let hex = seed.color().to_hex_rgb();

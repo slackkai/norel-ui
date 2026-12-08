@@ -5,20 +5,23 @@ use std::rc::Rc;
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement, Refineable as _,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, Refineable as _,
+    RenderOnce, Role, SharedString, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use norel_design::spec::{ButtonStyle, NorelScope, SurfaceLevel};
 
+use crate::a11y_focus::{
+    A11yProps, FocusRingPlacement, element_id_fallback_label, focus_ring_box_shadows,
+    use_keyed_focus_handle,
+};
 use crate::button_style::{
-    ButtonPaintTokens, resolve_button_paint, resolve_button_radius, resolve_button_signature,
-    resolve_button_size,
+    attach_button_overlays, build_active_press_style, resolve_button_paint, resolve_button_radius,
+    resolve_button_signature, resolve_button_size,
 };
 use crate::feedback::NorelFeedbackLayer;
 use crate::scope::{control_scope, resolve_scoped_preset, scoped_surface_bg};
 use crate::stable_slot::NorelStableSlot;
-use crate::theme_bridge::color_with_alpha;
 
 type ButtonClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -74,6 +77,8 @@ pub struct NorelButton {
     button_style: Option<ButtonStyle>,
     disabled: bool,
     selected: bool,
+    tab_stop: Option<bool>,
+    aria_label: Option<SharedString>,
     scope: Option<NorelScope>,
     on_click: Option<ButtonClickHandler>,
     style: StyleRefinement,
@@ -95,6 +100,8 @@ impl NorelButton {
             button_style: None,
             disabled: false,
             selected: false,
+            tab_stop: None,
+            aria_label: None,
             scope: None,
             on_click: None,
             style: StyleRefinement::default(),
@@ -237,6 +244,20 @@ impl NorelButton {
         self
     }
 
+    /// Overrides whether this button participates in `Tab` focus order (defaults to `!disabled`).
+    #[must_use]
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = Some(tab_stop);
+        self
+    }
+
+    /// Sets an explicit accessible name (`aria-label`), overriding the label / id fallback.
+    #[must_use]
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
+        self
+    }
+
     /// Applies an explicit local [`NorelScope`] override.
     #[must_use]
     pub fn scope(mut self, scope: NorelScope) -> Self {
@@ -276,7 +297,7 @@ impl RenderOnce for NorelButton {
 
         let resolved_style = self.button_style.unwrap_or(preset.style.button_style);
         let signature = resolve_button_signature(resolved_style, scope.as_ref());
-        let radius = resolve_button_radius(resolved_style, scope.as_ref());
+        let radius = resolve_button_radius(resolved_style, &preset.style, scope.as_ref());
         let metrics = resolve_button_size(self.size, resolved_style, &preset, scope.as_ref());
         let paint = resolve_button_paint(
             resolved_style,
@@ -288,19 +309,28 @@ impl RenderOnce for NorelButton {
             translucent,
         );
 
-        let focus_handle = window
-            .use_keyed_state((self.id.clone(), "btn-focus"), cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
+        let tab_stop = !self.disabled && self.tab_stop.unwrap_or(true);
+        let focus_handle =
+            use_keyed_focus_handle((self.id.clone(), "btn-focus"), tab_stop, window, cx);
         let is_focused = focus_handle.is_focused(window);
-        let show_focus = is_focused && !self.disabled && preset.style.show_focus_ring;
-        let focus_ring = resolve_focus_ring(show_focus, scope, &preset);
+        let focus_ring = if !self.disabled {
+            focus_ring_box_shadows(&preset.style, &preset.feedback, FocusRingPlacement::Outset)
+        } else {
+            Vec::new()
+        };
+        let a11y = A11yProps {
+            role: Some(Role::Button),
+            label: Some(
+                self.aria_label
+                    .or_else(|| self.label.clone())
+                    .unwrap_or_else(|| element_id_fallback_label(&self.id)),
+            ),
+            selected: self.selected.then_some(true),
+            ..A11yProps::default()
+        };
         let icon_only = self.label.is_none()
             && self.children.is_empty()
             && (self.icon.is_some() || self.trailing_icon.is_some());
-
         let active_press = (!self.disabled)
             .then(|| build_active_press_style(&paint))
             .flatten();
@@ -311,10 +341,14 @@ impl RenderOnce for NorelButton {
             .spotlight_color(paint.spotlight_tint)
             .press_feedback(!self.disabled)
             .corner_radius(px(radius))
+            .suppress_mouse_focus(true)
+            .focus_ring(focus_ring)
+            .a11y(a11y)
+            .a11y_disabled(self.disabled)
             .when_some(active_press, |this, active| this.active_style(active))
             .when_some(scope, |this, sc| this.scope(sc))
             .when(!self.disabled || is_focused, |this| {
-                this.track_focus_handle(focus_handle, !self.disabled)
+                this.track_focus_handle(focus_handle, tab_stop)
             })
             .when_some(
                 (!self.disabled).then_some(self.on_click).flatten(),
@@ -342,98 +376,42 @@ impl RenderOnce for NorelButton {
             });
 
         layer.style().refine(&self.style);
-
-        let layer = layer
-            .when_some(self.icon, |this, ic| {
-                this.child(Icon::new(ic).size(px(metrics.icon_px)).text_color(paint.fg))
-            })
-            .when_some(self.label, |this, text| {
-                this.child(render_button_label(text, self.stable_candidates))
-            })
-            .children(self.children)
-            .when_some(self.trailing_icon, |this, ic| {
-                this.child(Icon::new(ic).size(px(metrics.icon_px)).text_color(paint.fg))
-            });
-        attach_button_overlays(
+        let layer = attach_button_contents(
             layer,
-            radius,
-            paint.specular_rim,
-            paint.bottom_rule,
-            focus_ring,
-        )
+            self.icon,
+            self.label,
+            self.stable_candidates,
+            self.children,
+            self.trailing_icon,
+            metrics.icon_px,
+            paint.fg,
+        );
+        attach_button_overlays(layer, radius, paint.specular_rim, paint.bottom_rule)
     }
 }
 
-fn attach_button_overlays(
+#[allow(clippy::too_many_arguments)]
+fn attach_button_contents(
     layer: NorelFeedbackLayer,
-    radius: f32,
-    specular_rim: Option<Hsla>,
-    bottom_rule: Option<Hsla>,
-    focus_ring: Option<(f32, Hsla)>,
+    icon: Option<IconName>,
+    label: Option<SharedString>,
+    candidates: Option<Vec<SharedString>>,
+    children: Vec<AnyElement>,
+    trailing_icon: Option<IconName>,
+    icon_px: f32,
+    fg: gpui_kit::Hsla,
 ) -> NorelFeedbackLayer {
     layer
-        .when_some(specular_rim, |this, rim| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(radius))
-                    .border_t_1()
-                    .border_color(rim),
-            )
+        .when_some(icon, |this, ic| {
+            this.child(Icon::new(ic).size(px(icon_px)).text_color(fg))
         })
-        .when_some(bottom_rule, |this, rule| {
-            this.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(2.0))
-                    .bg(rule),
-            )
+        .when_some(label, |this, text| {
+            this.child(render_button_label(text, candidates))
         })
-        .when_some(focus_ring, |this, (width, color)| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(radius))
-                    .border(px(width))
-                    .border_color(color),
-            )
+        .children(children)
+        .when_some(trailing_icon, |this, ic| {
+            this.child(Icon::new(ic).size(px(icon_px)).text_color(fg))
         })
-}
-
-fn resolve_focus_ring(
-    show_focus: bool,
-    scope: Option<NorelScope>,
-    preset: &norel_design::preset::DesignPreset,
-) -> Option<(f32, Hsla)> {
-    show_focus.then(|| {
-        let accent = scope
-            .and_then(|s| s.accent_override)
-            .unwrap_or(preset.style.colors.primary);
-        (
-            preset.feedback.focus_ring_width_px.max(1.5),
-            color_with_alpha(accent, 0.65),
-        )
-    })
-}
-
-fn build_active_press_style(paint: &ButtonPaintTokens) -> Option<StyleRefinement> {
-    let (dx, dy) = paint.active_press_offset?;
-    let mut s = StyleRefinement::default();
-    if dx.abs() > 0.01 {
-        s = s.left(px(dx));
-    }
-    if dy.abs() > 0.01 {
-        s = s.top(px(dy));
-    }
-    if let Some(sh) = &paint.active_shadows {
-        s = s.shadow(sh.clone());
-    }
-    Some(s)
 }
 
 fn render_button_label(text: SharedString, candidates: Option<Vec<SharedString>>) -> AnyElement {

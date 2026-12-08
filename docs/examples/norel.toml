@@ -1,0 +1,22 @@
+# norel.toml - Norel design contract (schema v1)
+[project]
+name = "atelier-notes"
+schema_version = 1
+
+[theme]
+preset = "ceramic"
+mode = "light"
+seed = "celadon"
+density = "comfortable"
+backdrop = "opaque"
+
+[accessibility]
+min_text_aa = 4.5
+min_text_aaa = 7.0
+min_data_contrast = 3.0
+require_focus_ring = true
+require_keyboard_nav = true
+
+[components]
+preferred_patterns = ["knowledge-pattern", "settings-pattern"]
+disallowed_components = []

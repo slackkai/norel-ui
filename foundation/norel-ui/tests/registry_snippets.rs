@@ -1,0 +1,278 @@
+#![forbid(unsafe_code)]
+
+use std::collections::HashSet;
+
+use norel_ui::gpui_kit::private::serde_json::{self, Value};
+use norel_ui::norel_design::{ComponentRegistry, RegistryCategory, STUDIO_PAGE_SLUGS};
+
+/// Registry IDs whose `ComponentEntry::example_rust` expressions are compile-checked verbatim
+/// in [`snippets`] and drift-guarded against this test file's source text.
+const SNIPPET_VERIFIED_IDS: &[&str] = &[
+    "button",
+    "switch",
+    "checkbox",
+    "radio-group",
+    "segmented-control",
+    "tabs",
+    "badge",
+    "chip",
+    "nav-rail",
+    "surface",
+    "callout",
+    "progress",
+    "dropdown-menu",
+    "smooth-scroll",
+    "expand",
+    "scope-box",
+    "settings-pattern",
+];
+
+#[allow(dead_code)]
+mod snippets {
+    use norel_ui::gpui_kit::component::IconName;
+    use norel_ui::gpui_kit::{
+        App, AppContext as _, Entity, IntoElement, ParentElement as _, Styled as _, Window, px,
+    };
+    use norel_ui::norel_design::{Density, NorelScope};
+    use norel_ui::{
+        NorelBadge, NorelButton, NorelCallout, NorelCheckbox, NorelChip, NorelDropdownMenu,
+        NorelExpand, NorelMenuItem, NorelNavItem, NorelNavRail, NorelProgress, NorelRadioGroup,
+        NorelRadioOption, NorelScopeBox, NorelSegmentItem, NorelSegmentedControl,
+        NorelSmoothScroll, NorelSurface, NorelSwitch, NorelTabItem, NorelTabs, ScrollbarVisibility,
+        SettingsPattern,
+    };
+
+    fn button() -> impl IntoElement {
+        NorelButton::new("save-btn")
+            .label("Save changes")
+            .primary()
+            .on_click(|_, _, _| {})
+    }
+
+    fn switch() -> impl IntoElement {
+        NorelSwitch::new("autosave")
+            .label("Auto-save drafts")
+            .checked(true)
+            .on_change(|_next, _, _, _| {})
+    }
+
+    fn checkbox() -> impl IntoElement {
+        NorelCheckbox::new("accept-terms")
+            .label("Accept terms")
+            .checked(true)
+            .on_change(|_next, _, _, _| {})
+    }
+
+    fn radio_group() -> impl IntoElement {
+        NorelRadioGroup::new(
+            "density",
+            vec![
+                NorelRadioOption::new("compact", "Compact"),
+                NorelRadioOption::new("standard", "Standard"),
+            ],
+            "standard",
+        )
+    }
+
+    fn segmented_control() -> impl IntoElement {
+        NorelSegmentedControl::new(
+            "view-mode",
+            vec![
+                NorelSegmentItem::new("grid", "Grid"),
+                NorelSegmentItem::new("list", "List"),
+            ],
+            "grid",
+        )
+    }
+
+    fn tabs() -> impl IntoElement {
+        NorelTabs::new(
+            "doc-tabs",
+            vec![
+                NorelTabItem::new("overview", "Overview"),
+                NorelTabItem::new("tokens", "Tokens"),
+            ],
+            "overview",
+        )
+    }
+
+    fn badge() -> impl IntoElement {
+        NorelBadge::new("Healthy").success().dot(true)
+    }
+
+    fn chip() -> impl IntoElement {
+        NorelChip::new("filter-rust", "Rust")
+            .selected(true)
+            .on_click(|_, _, _| {})
+    }
+
+    fn nav_rail() -> impl IntoElement {
+        NorelNavRail::new(
+            "main-nav",
+            vec![
+                NorelNavItem::new("home", "Home", IconName::LayoutDashboard),
+                NorelNavItem::new("settings", "Settings", IconName::Settings),
+            ],
+            "home",
+        )
+    }
+
+    fn surface() -> impl IntoElement {
+        NorelSurface::panel().p(px(16.0)).child("Card body")
+    }
+
+    fn callout() -> impl IntoElement {
+        NorelCallout::info("tip", "Design contract ready")
+            .description("All 8 presets pass WCAG contrast.")
+    }
+
+    fn progress() -> impl IntoElement {
+        NorelProgress::linear(0.72)
+            .label("Indexing workspace")
+            .show_value(true)
+    }
+
+    fn dropdown_menu() -> impl IntoElement {
+        NorelDropdownMenu::new("file-menu")
+            .trigger(NorelButton::new("file-btn").label("File"))
+            .item(NorelMenuItem::action("Save").shortcut("Ctrl+S"))
+            .item(NorelMenuItem::separator())
+            .item(NorelMenuItem::action("Delete").danger(true))
+    }
+
+    fn smooth_scroll() -> impl IntoElement {
+        NorelSmoothScroll::new("feed-scroll")
+            .scrollbar_visibility(ScrollbarVisibility::Auto)
+            .child("Scrollable content")
+    }
+
+    fn expand() -> impl IntoElement {
+        NorelExpand::new("details-expand", true)
+            .child(NorelSurface::panel().p(px(12.0)).child("Details"))
+    }
+
+    fn scope_box() -> impl IntoElement {
+        NorelScopeBox::new(NorelScope::new().with_density(Density::Compact))
+            .p(px(12.0))
+            .child_with_scope(|sc| NorelSwitch::new("s").scope(sc))
+    }
+
+    fn settings_pattern(window: &mut Window, cx: &mut App) -> Entity<SettingsPattern> {
+        cx.new(|cx| SettingsPattern::new(window, cx))
+    }
+}
+
+/// Drops whitespace outside double-quoted string literals so `rustfmt` line-wrapping
+/// does not cause false drift while string literal contents stay exact.
+fn normalize_ws(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in src.chars() {
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+        } else if ch == '"' {
+            in_string = true;
+            out.push(ch);
+        } else if !ch.is_whitespace() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+#[test]
+fn registry_metadata_json_export_and_compositions_are_valid() {
+    let reg = ComponentRegistry::builtin();
+    assert_eq!(reg.schema_version, 1);
+    assert_eq!(reg.len(), 53);
+    assert!(!reg.is_empty());
+
+    let mut seen_ids = HashSet::with_capacity(reg.len());
+    for entry in &reg.components {
+        assert!(seen_ids.insert(entry.id), "duplicate id: {}", entry.id);
+        assert!(
+            entry.module_path.starts_with("norel_ui::"),
+            "{}: invalid module_path {}",
+            entry.id,
+            entry.module_path
+        );
+        assert!(
+            entry.studio_page_slug.is_empty()
+                || STUDIO_PAGE_SLUGS.contains(&entry.studio_page_slug),
+            "{}: unknown studio_page_slug {}",
+            entry.id,
+            entry.studio_page_slug
+        );
+        let mut comp_seen = HashSet::new();
+        for &target in entry.recommended_compositions {
+            assert_ne!(
+                target, entry.id,
+                "{}: self-reference in compositions",
+                entry.id
+            );
+            assert!(
+                reg.find(target).is_some(),
+                "{}: unknown composition target {target}",
+                entry.id
+            );
+            assert!(
+                comp_seen.insert(target),
+                "{}: duplicate composition target {target}",
+                entry.id
+            );
+        }
+    }
+
+    for cat in RegistryCategory::ALL {
+        assert!(!reg.by_category(cat).is_empty(), "empty category {cat:?}");
+    }
+
+    let Ok(json) = reg.to_json_pretty() else {
+        panic!("ComponentRegistry::to_json_pretty failed");
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&json) else {
+        panic!("exported registry JSON failed to parse");
+    };
+    assert_eq!(parsed["schema_version"].as_u64(), Some(1));
+    let Some(components) = parsed["components"].as_array() else {
+        panic!("registry JSON missing components array");
+    };
+    assert_eq!(components.len(), 53);
+}
+
+#[test]
+fn verified_snippets_match_registry_verbatim() {
+    assert!(
+        SNIPPET_VERIFIED_IDS.len() >= 17,
+        "expected at least 17 compile-verified snippets"
+    );
+
+    let reg = ComponentRegistry::builtin();
+    let self_norm = normalize_ws(include_str!("registry_snippets.rs"));
+    let mut unique_verified = HashSet::with_capacity(SNIPPET_VERIFIED_IDS.len());
+
+    for &id in SNIPPET_VERIFIED_IDS {
+        assert!(unique_verified.insert(id), "duplicate verified id: {id}");
+        let Some(entry) = reg.find(id) else {
+            panic!("SNIPPET_VERIFIED_IDS references unknown registry entry `{id}`");
+        };
+        let snippet_norm = normalize_ws(entry.example_rust);
+        assert!(
+            !snippet_norm.is_empty(),
+            "registry entry `{id}` has empty example_rust"
+        );
+        assert!(
+            self_norm.contains(&snippet_norm),
+            "registry snippet drift detected for `{id}`:\n  expected snippet:\n{}\n",
+            entry.example_rust
+        );
+    }
+}

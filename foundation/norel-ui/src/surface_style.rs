@@ -1,4 +1,4 @@
-//! Pure 6-paradigm visual token resolution for [`crate::surface::NorelSurface`].
+//! Pure 8-language, 6-card-paradigm visual token resolution for [`crate::surface::NorelSurface`].
 //!
 //! Supports `HairlineBox`, `BorderlessTonal`, `EditorialRule`, `SpecularGlass`,
 //! `BeveledChassis` (Tactile), and `HardOffsetCard` (Swiss).
@@ -186,6 +186,7 @@ fn resolve_card_shadows(
         return vec![hard_offset_box_shadow(3.0, border_color)];
     }
     if effective_bs == BorderStyle::BeveledChassis
+        || style.card_shadow == ShadowElevation::SoftSculpted
         || matches!(
             card_style,
             CardStyle::BorderlessTonal | CardStyle::SpecularGlass | CardStyle::BeveledChassis
@@ -322,104 +323,5 @@ pub(crate) fn resolve_surface_visual(
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui_kit::{point, px};
-    use norel_design::pal::PlatformCapabilities;
-    use norel_design::preset::{DesignPreset, SeedColor};
-    use norel_design::spec::ThemeMode;
-
-    use super::*;
-
-    fn sample(
-        preset: &DesignPreset,
-        backdrop: BackdropCapability,
-        rim: Option<bool>,
-    ) -> SurfaceVisual {
-        resolve_surface_visual(
-            &preset.style,
-            &preset.feedback,
-            SurfaceRequest {
-                level: SurfaceLevel::Default,
-                is_card: true,
-                card_style_override: None,
-                specular_rim_override: rim,
-                scope: NorelScope::new(),
-                backdrop,
-            },
-        )
-    }
-
-    #[test]
-    fn card_style_precedence_and_six_presets_match_contract() {
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let prec = DesignPreset::precision(ThemeMode::Dark);
-        let tonal = DesignPreset::tonal(ThemeMode::Dark, SeedColor::Indigo);
-        let paper = DesignPreset::paper(ThemeMode::Light);
-        let atmo = DesignPreset::atmosphere(ThemeMode::Dark, win11);
-        let tactile = DesignPreset::tactile(ThemeMode::Light);
-        let swiss = DesignPreset::swiss(ThemeMode::Light);
-
-        let policy_sc = NorelScope::new().with_surface_policy(SurfacePolicy::TonalElevation);
-        let card_sc = policy_sc.with_card_style(CardStyle::EditorialRule);
-        for (inst, sc, want) in [
-            (None, NorelScope::new(), CardStyle::HairlineBox),
-            (None, policy_sc, CardStyle::BorderlessTonal),
-            (None, card_sc, CardStyle::EditorialRule),
-            (
-                Some(CardStyle::HardOffsetCard),
-                card_sc,
-                CardStyle::HardOffsetCard,
-            ),
-        ] {
-            assert_eq!(resolve_card_style(inst, &sc, &prec.style), want);
-        }
-
-        for (preset, border, rad, has_shadow, has_rim, has_bevel) in [
-            (&prec, BorderKind::Full1, 6.0_f32, false, false, false),
-            (&tonal, BorderKind::None, 20.0, true, false, false),
-            (&paper, BorderKind::TopBottomOnly, 2.0, false, false, false),
-            (&atmo, BorderKind::Full1, 14.0, true, true, false),
-            (&tactile, BorderKind::Full1, 8.0, true, true, true),
-            (&swiss, BorderKind::Full2, 0.0, true, false, false),
-        ] {
-            let v = sample(preset, BackdropCapability::Opaque, None);
-            assert_eq!(
-                (
-                    v.border_kind,
-                    !v.shadows.is_empty(),
-                    v.specular_rim_color.is_some(),
-                    v.bottom_bevel_color.is_some(),
-                ),
-                (border, has_shadow, has_rim, has_bevel)
-            );
-            assert!((v.radius - rad).abs() < 1e-4 && v.bg.a == 255);
-        }
-
-        let vs = sample(&swiss, BackdropCapability::Opaque, None);
-        assert_eq!(vs.shadows[0].offset, point(px(3.0), px(3.0)));
-        assert_eq!(vs.shadows[0].blur_radius, px(0.0));
-
-        let va_mica = sample(&atmo, BackdropCapability::Mica, None);
-        assert!(va_mica.bg.a < 255 && va_mica.specular_rim_color.is_some());
-        assert!(
-            sample(&atmo, BackdropCapability::Mica, Some(false))
-                .specular_rim_color
-                .is_none()
-        );
-        let hard_mica = resolve_surface_visual(
-            &atmo.style,
-            &atmo.feedback,
-            SurfaceRequest {
-                level: SurfaceLevel::Default,
-                is_card: true,
-                card_style_override: Some(CardStyle::HardOffsetCard),
-                specular_rim_override: None,
-                scope: NorelScope::new(),
-                backdrop: BackdropCapability::Mica,
-            },
-        );
-        assert!(
-            hard_mica.bg.a == 255 && hard_mica.hover_bg.a == 255 && !hard_mica.shadows.is_empty()
-        );
-    }
-}
+#[path = "surface_style_tests.rs"]
+mod tests;

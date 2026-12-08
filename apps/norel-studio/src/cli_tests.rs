@@ -1,6 +1,16 @@
-use norel_design::{BackdropCapability, Density, PresetId, RgbaColor, SeedColor, ThemeMode};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{self, ExitCode};
 
-use super::{ComponentsPage, FoundationsPage, PatternsPage, StudioCliArgs, StudioPage};
+use norel_design::{
+    BackdropCapability, ComponentRegistry, Density, DesignContract, PlatformCapabilities, PresetId,
+    RgbaColor, SeedColor, ThemeMode,
+};
+
+use super::{
+    ComponentsPage, FoundationsPage, PatternsPage, StudioCliArgs, StudioPage, run_headless_exports,
+};
+use crate::inspector::CodeView;
 
 #[test]
 fn defaults_match_precision_workbench() {
@@ -19,6 +29,11 @@ fn defaults_match_precision_workbench() {
         assert!(!args.open_sheet);
         assert!(!args.open_palette);
         assert_eq!(args.auto_exit_ms, None);
+        assert!(!args.open_export);
+        assert_eq!(args.export_view, CodeView::Rust);
+        assert_eq!(args.export_registry, None);
+        assert_eq!(args.export_contract, None);
+        assert_eq!(run_headless_exports(&args), None);
     }
 }
 
@@ -99,6 +114,102 @@ fn tactile_swiss_and_signal_seed_parse_with_preset_defaults() {
     assert!(help.contains("tactile"));
     assert!(help.contains("swiss"));
     assert!(help.contains("signal"));
+    assert!(help.contains("terminal"));
+    assert!(help.contains("ceramic"));
+    assert!(help.contains("phosphor"));
+    assert!(help.contains("celadon"));
+    assert!(help.contains("--open-export"));
+    assert!(help.contains("--export-view"));
+    assert!(help.contains("--export-registry"));
+    assert!(help.contains("--export-contract"));
+}
+
+#[test]
+fn terminal_ceramic_and_slice4_seeds_parse_with_preset_defaults() {
+    let terminal = StudioCliArgs::parse_iter(["--preset", "terminal"]);
+    assert!(terminal.is_ok());
+    if let Ok(args) = terminal {
+        assert_eq!(args.config.preset, PresetId::Terminal);
+        assert_eq!(args.config.seed, SeedColor::Phosphor);
+        assert_eq!(args.config.mode, ThemeMode::Dark);
+        assert_eq!(args.config.requested_backdrop, BackdropCapability::Opaque);
+        assert_eq!(args.config.effective_density(), Density::Compact);
+    }
+
+    let ceramic = StudioCliArgs::parse_iter(["--preset", "ceramic"]);
+    assert!(ceramic.is_ok());
+    if let Ok(args) = ceramic {
+        assert_eq!(args.config.preset, PresetId::Ceramic);
+        assert_eq!(args.config.seed, SeedColor::Celadon);
+        assert_eq!(args.config.mode, ThemeMode::Light);
+        assert_eq!(args.config.requested_backdrop, BackdropCapability::Opaque);
+        assert_eq!(args.config.effective_density(), Density::Comfortable);
+    }
+
+    let custom = StudioCliArgs::parse_iter([
+        "--preset=terminal",
+        "--seed=celadon",
+        "--theme=light",
+        "--open-export",
+        "--export-view=toml",
+    ]);
+    assert!(custom.is_ok());
+    if let Ok(args) = custom {
+        assert_eq!(args.config.preset, PresetId::Terminal);
+        assert_eq!(args.config.seed, SeedColor::Celadon);
+        assert_eq!(args.config.mode, ThemeMode::Light);
+        assert!(args.open_export);
+        assert_eq!(args.export_view, CodeView::Toml);
+    }
+}
+
+#[test]
+fn headless_exports_write_registry_json_and_contract_toml() {
+    let dir = std::env::temp_dir().join(format!("norel-studio-s4-cli-test-{}", process::id()));
+    let reg_path = dir.join("nested").join("registry.json");
+    let contract_path = dir.join("nested").join("norel.toml");
+
+    let parsed = StudioCliArgs::parse_iter([
+        "--preset",
+        "terminal",
+        "--theme",
+        "dark",
+        "--export-registry",
+        &reg_path.to_string_lossy(),
+        "--export-contract",
+        &contract_path.to_string_lossy(),
+    ]);
+    assert!(parsed.is_ok());
+    if let Ok(args) = parsed {
+        assert_eq!(args.export_registry, Some(PathBuf::from(&reg_path)));
+        assert_eq!(args.export_contract, Some(PathBuf::from(&contract_path)));
+        assert_eq!(run_headless_exports(&args), Some(ExitCode::SUCCESS));
+
+        let reg_raw = fs::read_to_string(&reg_path);
+        assert!(reg_raw.is_ok());
+        let expected_reg = ComponentRegistry::builtin().to_json_pretty();
+        assert!(expected_reg.is_ok());
+        if let (Ok(got), Ok(expected)) = (reg_raw, expected_reg) {
+            assert_eq!(got, expected);
+        }
+
+        let toml_raw = fs::read_to_string(&contract_path);
+        assert!(toml_raw.is_ok());
+        if let Ok(raw) = toml_raw {
+            let parsed_contract = DesignContract::from_toml(&raw);
+            assert!(parsed_contract.is_ok());
+            if let Ok(contract) = parsed_contract {
+                assert_eq!(contract.theme.preset, PresetId::Terminal);
+                assert_eq!(contract.theme.seed, SeedColor::Phosphor);
+                assert!(
+                    contract
+                        .validate(PlatformCapabilities::detect_baseline())
+                        .passed()
+                );
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -158,6 +269,9 @@ fn rejects_invalid_values() {
     assert!(StudioCliArgs::parse_iter(["--auto-exit-ms", "abc"]).is_err());
     assert!(StudioCliArgs::parse_iter(["--preset"]).is_err());
     assert!(StudioCliArgs::parse_iter(["--backdrop"]).is_err());
+    assert!(StudioCliArgs::parse_iter(["--export-view", "xml"]).is_err());
+    assert!(StudioCliArgs::parse_iter(["--export-registry"]).is_err());
+    assert!(StudioCliArgs::parse_iter(["--export-contract"]).is_err());
 }
 
 #[test]

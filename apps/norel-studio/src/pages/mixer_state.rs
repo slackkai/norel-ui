@@ -92,6 +92,8 @@ mod tests {
     #[test]
     fn cross_mixed_presets_across_modes_pass_contrast_audit() {
         let caps = PlatformCapabilities::detect_baseline();
+        assert_eq!(PresetId::ALL.len(), 8);
+        let mut combos = 0usize;
         for base in PresetId::ALL {
             for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Oled] {
                 let mixer = CustomMixerState {
@@ -110,7 +112,47 @@ mod tests {
                     "failed contrast for {base:?} / {mode:?}: {:?}",
                     report.issues
                 );
+                combos += 1;
             }
+        }
+        assert_eq!(combos, 24);
+    }
+
+    #[test]
+    fn terminal_and_ceramic_mixer_presets_preserve_language_identity() {
+        use norel_design::{ShadowElevation, ShellLayoutKind};
+
+        let caps = PlatformCapabilities::detect_baseline();
+        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Oled] {
+            let terminal = CustomMixerState {
+                base_preset: PresetId::Terminal,
+                card_style: CardStyle::HairlineBox,
+                button_style: ButtonStyle::SharpOutlined,
+                interaction_signature: InteractionSignature::MechanicalCrisp,
+                serif_headings: false,
+                mode,
+                ..CustomMixerState::default()
+            }
+            .build_preset(caps);
+            assert_eq!(terminal.display_name(), "Custom Terminal");
+            assert!(terminal.style.use_mono_ui);
+            assert!(terminal.validate_contrast().is_all_pass());
+
+            let ceramic = CustomMixerState {
+                base_preset: PresetId::Ceramic,
+                card_style: CardStyle::BorderlessTonal,
+                button_style: ButtonStyle::RaisedKeycap,
+                interaction_signature: InteractionSignature::PhysicalDetent,
+                serif_headings: false,
+                mode,
+                ..CustomMixerState::default()
+            }
+            .build_preset(caps);
+            assert_eq!(ceramic.display_name(), "Custom Ceramic");
+            assert_eq!(ceramic.style.shell_layout, ShellLayoutKind::FloatingIsland);
+            assert_eq!(ceramic.style.card_shadow, ShadowElevation::SoftSculpted);
+            assert_eq!(ceramic.style.overlay_shadow, ShadowElevation::SoftSculpted);
+            assert!(ceramic.validate_contrast().is_all_pass());
         }
     }
 }

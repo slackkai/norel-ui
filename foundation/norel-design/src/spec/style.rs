@@ -10,6 +10,7 @@ use crate::spec::data_palette::{DataPalette, NamedPalette};
 use crate::spec::differentiation::{
     BorderStyle, ButtonStyle, CardStyle, InputStyle, ShellLayoutKind, SwitchStyle,
 };
+pub use crate::spec::elevation::ShadowElevation;
 
 /// Global appearance mode including pure-black OLED support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -271,11 +272,11 @@ pub struct RadiusTokens {
     pub lg: f32,
     /// Large hero panels or floating sheets.
     pub xl: f32,
-    /// Default card container corner radius (`6px` Precision / `20px` Tonal / `2px` Paper / `14px` Atmosphere / `8px` Tactile / `0px` Swiss).
+    /// Default card container corner radius (`6px` Precision / `20px` Tonal / `2px` Paper / `14px` Atmosphere / `8px` Tactile / `0px` Swiss / `2px` Terminal / `16px` Ceramic).
     pub card: f32,
-    /// Default button corner radius (`4px` Precision / `999px` pill Tonal / `4px` Paper / `10px` Atmosphere / `6px` Tactile / `0px` Swiss).
+    /// Default button corner radius (`4px` Precision / `999px` pill Tonal / `4px` Paper / `10px` Atmosphere / `6px` Tactile / `0px` Swiss / `2px` Terminal / `12px` Ceramic).
     pub button: f32,
-    /// Full pill rounding (`999px`).
+    /// Full pill rounding (`999px`; `2px` chamfered block cursor in `Terminal`).
     pub pill: f32,
 }
 
@@ -330,30 +331,6 @@ pub struct TypographyTokens {
     pub heading_line_height: f32,
 }
 
-/// Discrete shadow elevation depth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShadowElevation {
-    /// No drop shadow (flat hairline design).
-    None,
-    /// Soft ambient lift for tonal cards.
-    Subtle,
-    /// Standard elevated popovers / dropdowns.
-    Medium,
-    /// High floating modals, dialogs, and command palettes.
-    Floating,
-    /// Zero-blur crisp offset block shadow (`offset(3px, 3px), blur 0px`) for `Swiss` / neo-brutalism.
-    HardOffset,
-}
-
-impl ShadowElevation {
-    /// Returns `true` when any shadow is drawn.
-    #[must_use]
-    pub const fn is_enabled(self) -> bool {
-        !matches!(self, Self::None)
-    }
-}
-
 /// Complete resolved visual style specification for a [`crate::preset::DesignPreset`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct StyleSpec {
@@ -401,9 +378,12 @@ pub struct StyleSpec {
     pub border_style: BorderStyle,
     /// `true` ONLY for `Paper` (renders page headings, titlebar, and TOC headers in serif).
     pub use_serif_headings: bool,
-    /// Luminous top/outer rim highlight color (`Atmosphere` glass & `Tactile` aluminum bevel).
+    /// `true` ONLY for `Terminal`: every UI label/heading/nav/button/badge/tab renders in the monospace stack.
+    #[serde(default)]
+    pub use_mono_ui: bool,
+    /// Luminous top/outer rim highlight color (`Atmosphere` glass, `Tactile` bevel, `Ceramic` glaze).
     pub specular_rim_color: RgbaColor,
-    /// Effective 1px luminous top specular rim alpha (`0.0` flat; `Atmosphere` & `Tactile`).
+    /// Effective 1px luminous top specular rim alpha (`0.0` flat; `Atmosphere`, `Tactile`, `Ceramic`).
     pub specular_rim_alpha: f32,
 }
 

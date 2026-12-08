@@ -49,6 +49,8 @@ impl StudioShell {
             StudioCommandIntent::SetSeed(seed) => self.set_seed(seed, true, window, cx),
             StudioCommandIntent::SetDensity(density) => self.set_density(density, window, cx),
             StudioCommandIntent::ToggleInspector => self.toggle_inspector(cx),
+            StudioCommandIntent::ToggleCodeContract => self.toggle_code_contract(cx),
+            StudioCommandIntent::ShowNorelToml => self.open_norel_toml_view(cx),
             StudioCommandIntent::ToggleSidebar => self.toggle_sidebar(window, cx),
             StudioCommandIntent::FocusNavSearch => self.focus_nav_search(window, cx),
             StudioCommandIntent::CloseInspector => {

@@ -7,14 +7,13 @@ use std::rc::Rc;
 use gpui_kit::component::Icon;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::color::RgbaColor;
 use norel_design::spec::{InteractionSignature, NorelScope, ShadowElevation, SurfaceLevel};
 
 use crate::feedback::NorelFeedbackLayer;
-use crate::nav_rail::NorelNavItem;
+use crate::nav_rail::{NavItemMeta, NorelNavItem, nav_item_a11y, wire_nav_item};
 use crate::nav_rail_items::{NavSelectHandler, NavStackCtx, render_caps_section};
 use crate::nav_rail_motion::{
     NavBoundsBook, PRECISION_BAR_WIDTH, request_glide_frame, slot_bounds_observer,
@@ -73,9 +72,10 @@ pub(crate) fn build_editorial_stack(
         show_settled_bar: ctx.gliding.is_none(),
     };
 
-    let mut rows = Vec::with_capacity(items.len() + 4);
+    let total = items.len();
+    let mut rows = Vec::with_capacity(total + 4);
     let mut last_section: Option<SharedString> = None;
-    for (ix, item) in items.into_iter().enumerate() {
+    for (ix, (item, handle)) in items.into_iter().zip(ctx.focus_handles).enumerate() {
         if !ctx.compact
             && let Some(sec) = &item.section
             && last_section.as_ref() != Some(sec)
@@ -98,16 +98,10 @@ pub(crate) fn build_editorial_stack(
             last_section = Some(sec.clone());
         }
         let selected = item.id == *ctx.active_id;
+        let meta = ctx.item_meta(ix, total, selected, handle);
         rows.push(
-            render_editorial_item(
-                ctx.rail_id,
-                item,
-                selected,
-                &palette,
-                &ctx.book,
-                ctx.on_select,
-            )
-            .into_any_element(),
+            render_editorial_item(ctx.rail_id, item, meta, &palette, &ctx.book, ctx.on_select)
+                .into_any_element(),
         );
     }
 
@@ -137,17 +131,17 @@ pub(crate) fn build_editorial_stack(
 fn render_editorial_item(
     rail_id: &ElementId,
     item: NorelNavItem,
-    selected: bool,
+    meta: NavItemMeta<'_>,
     p: &EditorialRowPalette,
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> impl IntoElement + use<> {
-    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
+    let (item_id, obs_id, label) = (item.id.clone(), item.id.clone(), item.label.clone());
     let (fg, hover_wash, underline_ink) = (p.fg, p.hover_wash, p.underline_ink);
-    let serif_font = p.serif_font.clone();
+    let (serif_font, selected) = (p.serif_font.clone(), meta.selected);
 
-    div()
-        .id((rail_id.clone(), item.id.clone()))
+    let row = div()
+        .id((rail_id.clone(), item.id))
         .relative()
         .flex_shrink_0()
         .flex()
@@ -212,13 +206,8 @@ fn render_editorial_item(
                             .child(item.label),
                     ),
             )
-        })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            if let Some(cb) = &handler {
-                cb(&item_id, window, cx);
-            }
-        })
+        });
+    wire_nav_item(row, item_id, label, meta, Vec::new(), on_select)
 }
 
 #[derive(Clone)]
@@ -281,9 +270,10 @@ pub(crate) fn build_glass_stack(
     cx: &App,
 ) -> AnyElement {
     let palette = build_glass_palette(&ctx, cx);
-    let mut rows = Vec::with_capacity(items.len() + 4);
+    let total = items.len();
+    let mut rows = Vec::with_capacity(total + 4);
     let mut last_section: Option<SharedString> = None;
-    for (ix, item) in items.into_iter().enumerate() {
+    for (ix, (item, handle)) in items.into_iter().zip(ctx.focus_handles).enumerate() {
         if !ctx.compact
             && let Some(sec) = &item.section
             && last_section.as_ref() != Some(sec)
@@ -292,10 +282,11 @@ pub(crate) fn build_glass_stack(
             last_section = Some(sec.clone());
         }
         let selected = item.id == *ctx.active_id;
+        let meta = ctx.item_meta(ix, total, selected, handle);
         rows.push(if selected {
-            render_glass_selected(ctx.rail_id, item, &palette, &ctx.book, ctx.on_select)
+            render_glass_selected(ctx.rail_id, item, meta, &palette, &ctx.book, ctx.on_select)
         } else {
-            render_glass_unselected(ctx.rail_id, item, &palette, &ctx.book, ctx.on_select)
+            render_glass_unselected(ctx.rail_id, item, meta, &palette, &ctx.book, ctx.on_select)
         });
     }
 
@@ -349,14 +340,20 @@ fn truncated_label(label: SharedString) -> impl IntoElement {
 fn render_glass_selected(
     rail_id: &ElementId,
     item: NorelNavItem,
+    meta: NavItemMeta<'_>,
     p: &GlassRowPalette,
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> AnyElement {
-    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
+    let (item_id, obs_id, label) = (item.id.clone(), item.id.clone(), item.label.clone());
     let inner_r = (f32::from(p.row_radius) - 1.0).max(0.0);
-    div()
-        .id((rail_id.clone(), item.id.clone()))
+    let base_shadows = if p.show_settled_pill {
+        p.active_shadows.clone()
+    } else {
+        Vec::new()
+    };
+    let row = div()
+        .id((rail_id.clone(), item.id))
         .relative()
         .flex_shrink_0()
         .flex()
@@ -382,27 +379,25 @@ fn render_glass_selected(
         .when(!p.compact, |this| this.child(truncated_label(item.label)))
         .when(p.show_settled_pill, |this| {
             this.child(specular_rim_overlay(inner_r, p.specular_rim))
-        })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            if let Some(cb) = &handler {
-                cb(&item_id, window, cx);
-            }
-        })
-        .into_any_element()
+        });
+    wire_nav_item(row, item_id, label, meta, base_shadows, on_select).into_any_element()
 }
 
 fn render_glass_unselected(
     rail_id: &ElementId,
     item: NorelNavItem,
+    meta: NavItemMeta<'_>,
     p: &GlassRowPalette,
     book: &Rc<RefCell<NavBoundsBook>>,
     on_select: &Option<NavSelectHandler>,
 ) -> AnyElement {
-    let (item_id, obs_id, handler) = (item.id.clone(), item.id.clone(), on_select.clone());
-    let mut layer = NorelFeedbackLayer::new((rail_id.clone(), item.id.clone()))
+    let (item_id, obs_id, label) = (item.id.clone(), item.id.clone(), item.label.clone());
+    let mut layer = NorelFeedbackLayer::new((rail_id.clone(), item.id))
         .signature(p.spotlight_signature)
         .corner_radius(p.row_radius)
+        .track_focus_handle(meta.handle.clone(), meta.is_stop)
+        .focus_ring(meta.ring.to_vec())
+        .a11y(nav_item_a11y(label, false, meta.ix, meta.total))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -420,7 +415,7 @@ fn render_glass_unselected(
     if let Some(sc) = p.scope {
         layer = layer.scope(sc);
     }
-    if let Some(cb) = handler {
+    if let Some(cb) = on_select.clone() {
         layer = layer.on_click(move |_, window, cx| cb(&item_id, window, cx));
     }
     layer.into_any_element()

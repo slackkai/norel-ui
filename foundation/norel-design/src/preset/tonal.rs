@@ -60,6 +60,7 @@ pub(crate) fn resolve_tonal(config: DesignConfig, caps: PlatformCapabilities) ->
         switch_style: SwitchStyle::MaterialElastic,
         border_style: BorderStyle::None,
         use_serif_headings: false,
+        use_mono_ui: false,
         specular_rim_color: RgbaColor::from_hex(0xFF_FF_FF),
         specular_rim_alpha: 0.0,
     };

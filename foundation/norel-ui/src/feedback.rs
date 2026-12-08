@@ -11,14 +11,17 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, ClickEvent, Corners, ElementId, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, Refineable as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, Corners, ElementId, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Pixels, Refineable as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use norel_design::color::RgbaColor;
 use norel_design::spec::{FeedbackSpec, InteractionSignature, NorelScope};
+
+use crate::a11y_focus::{A11yProps, FocusRingExt as _, SuppressMouseFocusExt as _};
 
 use crate::feedback_geom::CornerRadii;
 use crate::feedback_layers::{
@@ -100,6 +103,7 @@ pub const fn resolve_interaction_signature(
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type KeyDownHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(Default)]
 struct FeedbackProps {
@@ -110,8 +114,13 @@ struct FeedbackProps {
     corner_radii: Option<Corners<Pixels>>,
     scope: Option<NorelScope>,
     focus_handle: Option<(FocusHandle, bool)>,
+    suppress_mouse_focus: bool,
+    focus_ring: Option<Vec<BoxShadow>>,
+    a11y: Option<A11yProps>,
+    a11y_disabled: bool,
     active_style: Option<StyleRefinement>,
     on_click: Option<ClickHandler>,
+    on_key_down: Option<KeyDownHandler>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
@@ -126,8 +135,8 @@ pub struct NorelFeedbackLayer {
 }
 
 macro_rules! fb_setters {
-    ($($(#[$m:meta])* $f:ident($a:ident: $t:ty) => $b:expr;)*) => {
-        $($(#[$m])* #[must_use] pub fn $f(mut self, $a: $t) -> Self { $b(&mut self, $a); self })*
+    ($($(#[$m:meta])* $v:vis $f:ident($a:ident: $t:ty) => $b:expr;)*) => {
+        $($(#[$m])* #[must_use] $v fn $f(mut self, $a: $t) -> Self { $b(&mut self, $a); self })*
     };
 }
 
@@ -145,21 +154,28 @@ impl NorelFeedbackLayer {
     fb_setters! {
         /// Instance-level override for [`InteractionSignature`]
         /// (`instance.signature -> instance.ripple -> NorelScope -> Preset.feedback.signature`).
-        signature(v: InteractionSignature) => |s: &mut Self, v| s.p.signature_override = Some(v);
+        pub signature(v: InteractionSignature) => |s: &mut Self, v| s.p.signature_override = Some(v);
         /// Instance-level override for click-origin Ink Ripples.
-        ripple(v: bool) => |s: &mut Self, v| s.p.ripple_override = Some(v);
+        pub ripple(v: bool) => |s: &mut Self, v| s.p.ripple_override = Some(v);
         /// Instance-level override for the Ink Ripple / state-layer tint color.
-        ripple_color(v: Hsla) => |s: &mut Self, v| s.p.ripple_color = Some(v);
+        pub ripple_color(v: Hsla) => |s: &mut Self, v| s.p.ripple_color = Some(v);
         /// Instance-level override for the `SpecularSpotlight` glow color.
-        spotlight_color(v: Hsla) => |s: &mut Self, v| s.p.spotlight_color = Some(v);
+        pub spotlight_color(v: Hsla) => |s: &mut Self, v| s.p.spotlight_color = Some(v);
         /// Enables or disables hover/active state-layer and signature feedback (enabled by default).
-        press_feedback(v: bool) => |s: &mut Self, v| s.press_feedback = v;
+        pub press_feedback(v: bool) => |s: &mut Self, v| s.press_feedback = v;
         /// Uniform corner radius hint matching the wrapped card/control.
-        corner_radius(v: Pixels) => |s: &mut Self, v| s.p.corner_radii = Some(Corners::all(v));
+        pub corner_radius(v: Pixels) => |s: &mut Self, v| s.p.corner_radii = Some(Corners::all(v));
         /// Per-corner radii hint matching asymmetric cards, top-rounded tabs, or split pills.
-        corner_radii(v: Corners<Pixels>) => |s: &mut Self, v| s.p.corner_radii = Some(v);
+        pub corner_radii(v: Corners<Pixels>) => |s: &mut Self, v| s.p.corner_radii = Some(v);
         /// Applies an explicit local [`NorelScope`] override.
-        scope(v: NorelScope) => |s: &mut Self, v| s.p.scope = Some(v);
+        pub scope(v: NorelScope) => |s: &mut Self, v| s.p.scope = Some(v);
+        /// Attaches a keyboard-only focus ring applied via `.focus_visible(..)`.
+        pub focus_ring(v: Vec<BoxShadow>) => |s: &mut Self, v| s.p.focus_ring = Some(v);
+        /// Attaches AccessKit semantics applied to the root interactive element.
+        pub a11y(v: A11yProps) => |s: &mut Self, v| s.p.a11y = Some(v);
+        pub(crate) suppress_mouse_focus(v: bool) => |s: &mut Self, v| s.p.suppress_mouse_focus = v;
+        pub(crate) a11y_disabled(v: bool) => |s: &mut Self, v| s.p.a11y_disabled = v;
+        pub(crate) active_style(v: StyleRefinement) => |s: &mut Self, v| s.p.active_style = Some(v);
     }
 
     /// Optional click handler; pointer-down ripple capture never swallows clicks to children.
@@ -172,13 +188,16 @@ impl NorelFeedbackLayer {
         self
     }
 
-    pub(crate) fn track_focus_handle(mut self, handle: FocusHandle, tab_stop: bool) -> Self {
-        self.p.focus_handle = Some((handle, tab_stop));
+    pub(crate) fn on_key_down(
+        mut self,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.p.on_key_down = Some(Rc::new(handler));
         self
     }
 
-    pub(crate) fn active_style(mut self, style: StyleRefinement) -> Self {
-        self.p.active_style = Some(style);
+    pub(crate) fn track_focus_handle(mut self, handle: FocusHandle, tab_stop: bool) -> Self {
+        self.p.focus_handle = Some((handle, tab_stop));
         self
     }
 }
@@ -223,6 +242,7 @@ impl RenderOnce for NorelFeedbackLayer {
         );
         let grp = SharedString::from(format!("norel-fb-{:?}", self.id));
 
+        let base_shadows = p.style.box_shadow.clone().unwrap_or_default();
         let mut root = div()
             .id(self.id.clone())
             .relative()
@@ -230,6 +250,10 @@ impl RenderOnce for NorelFeedbackLayer {
             .when_some(geom.outer_corners, apply_corners)
             .when_some(p.focus_handle, |t, (h, tab)| {
                 t.track_focus(&h.tab_index(0).tab_stop(tab))
+            })
+            .when(p.suppress_mouse_focus, |t| t.suppress_mouse_focus())
+            .when_some(p.focus_ring, |t, ring| {
+                t.norel_focus_ring(base_shadows, ring)
             })
             .when(self.press_feedback, |t| {
                 t.group(grp.clone()).cursor_pointer()
@@ -243,7 +267,13 @@ impl RenderOnce for NorelFeedbackLayer {
                     })
                 },
             )
+            .when_some(p.on_key_down, |t, cb| {
+                t.on_key_down(move |e, w, cx| cb(e, w, cx))
+            })
             .when_some(p.on_click, |t, cb| t.on_click(move |e, w, cx| cb(e, w, cx)));
+        if let Some(a11y) = p.a11y {
+            root = a11y.apply(root);
+        }
 
         let (h_bg, p_bg) = (
             state_tint.alpha(fb.hover_opacity),
@@ -278,6 +308,7 @@ impl RenderOnce for NorelFeedbackLayer {
         root.children(p.children)
             .when_some(state_layer, |t, el| t.child(el))
             .when_some(effect_layer, |t, el| t.child(el))
+            .a11y_disabled(p.a11y_disabled)
     }
 }
 
@@ -405,45 +436,5 @@ fn attach_signature_effect(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn style_corner_radii_fallback_and_border_inset_math_match_contract() {
-        let (rem, st) = (px(16.0), StyleRefinement::default);
-        let all = |r: f32| Some(Corners::all(px(r)));
-        let res = |e, s, sc| resolve_feedback_geometry(e, &s, sc, rem);
-        assert!(extract_style_corner_radii(&st(), rem).is_none());
-
-        let g = res(None, st().rounded(px(10.0)).border_2(), None);
-        assert!(g.outer_corners == all(10.0) && g.inner_corners == all(8.0));
-        assert!(g.inner_radii == CornerRadii::uniform(8.0) && g.has_resting_border);
-
-        let asym = st()
-            .rounded_tl(px(12.0))
-            .rounded_tr(px(12.0))
-            .rounded_br(px(1.0))
-            .border_b_1();
-        let ag = res(None, asym, None);
-        assert!(ag.has_resting_border);
-        assert_eq!(
-            ag.inner_radii,
-            CornerRadii {
-                top_left: 12.0,
-                top_right: 12.0,
-                bottom_right: 0.0,
-                bottom_left: 0.0
-            }
-        );
-
-        let sc20 = NorelScope::new().with_radius(20.0);
-        let exp = res(all(6.0), st().rounded(px(14.0)).border_0(), Some(&sc20));
-        assert!(exp.outer_corners == all(6.0) && exp.inner_corners == all(6.0));
-        assert!(!exp.has_resting_border);
-
-        let sc4 = NorelScope::new().with_radius(4.0);
-        let sc = res(None, st().border_1(), Some(&sc4));
-        assert!(sc.outer_corners == all(4.0) && sc.inner_corners == all(3.0));
-        assert!(sc.has_resting_border);
-    }
-}
+#[path = "feedback_tests.rs"]
+mod tests;

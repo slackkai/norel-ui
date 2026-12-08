@@ -90,7 +90,7 @@ impl HelloNorelView {
             .collect();
         let tabs = vec![
             NorelTabItem::new("overview", "Overview").icon(IconName::LayoutDashboard),
-            NorelTabItem::new("tokens", "Tokens").badge("6x3"),
+            NorelTabItem::new("tokens", "Tokens").badge("8x3"),
             NorelTabItem::new("keys", "Shortcuts"),
         ];
         let (ws, wt, wd, wp) = (
@@ -220,7 +220,7 @@ impl Render for HelloNorelView {
                 v.dark_mode = !v.dark_mode;
                 v.apply_preset(active_design_preset(cx).id, w, cx);
             }))
-            .child(NorelTitlebar::new("Hello Norel").subtitle("Zero-Boilerplate 6-Language Demo"))
+            .child(NorelTitlebar::new("Hello Norel").subtitle("Zero-Boilerplate 8-Language Demo"))
             .child(body.p(px(20.0)).child(self.render_card(cx)))
     }
 }

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::color::RgbaColor;
 use crate::keymap::CommandRegistry;
 use crate::pal::BackdropFallbackReason;
 use crate::spec::{
@@ -309,7 +310,7 @@ fn atmosphere_light_oled_opaque_and_density_contracts_hold() {
 }
 
 #[test]
-fn all_six_presets_have_pairwise_distinct_structural_profiles() {
+fn all_eight_presets_have_pairwise_distinct_structural_profiles() {
     let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
     let presets: Vec<DesignPreset> = PresetId::ALL
         .into_iter()
@@ -324,6 +325,7 @@ fn all_six_presets_have_pairwise_distinct_structural_profiles() {
     let switches: HashSet<_> = presets.iter().map(|p| p.style.switch_style).collect();
     let sigs: HashSet<_> = presets.iter().map(|p| p.feedback.signature).collect();
 
+    assert_eq!(presets.len(), 8);
     assert_eq!(
         [layouts.len(), navs.len(), cards.len(), buttons.len()],
         [6; 4]
@@ -336,6 +338,22 @@ fn all_six_presets_have_pairwise_distinct_structural_profiles() {
             .count(),
         1
     );
+    assert_eq!(presets.iter().filter(|p| p.style.use_mono_ui).count(), 1);
+    let tuples: HashSet<_> = presets
+        .iter()
+        .map(|p| {
+            (
+                p.style.shell_layout,
+                p.interaction.nav_style,
+                p.style.card_style,
+                p.style.button_style,
+                p.style.card_shadow,
+                p.style.use_serif_headings,
+                p.style.use_mono_ui,
+            )
+        })
+        .collect();
+    assert_eq!(tuples.len(), 8);
 }
 
 #[test]

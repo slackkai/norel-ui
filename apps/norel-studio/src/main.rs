@@ -18,7 +18,7 @@ mod pages;
 mod studio_shell;
 mod theme_ext;
 
-use std::process;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, px, size};
@@ -28,22 +28,26 @@ use norel_ui::{
     init_norel_ui,
 };
 
-use crate::cli::StudioCliArgs;
+use crate::cli::{StudioCliArgs, run_headless_exports};
 use crate::commands::build_studio_command_registry;
-use crate::studio_shell::StudioShell;
+use crate::studio_shell::{StudioShell, bind_studio_slice4_keys};
 
-fn main() {
+fn main() -> ExitCode {
     let args = match StudioCliArgs::parse_env() {
         Ok(args) => args,
         Err(err) => {
             eprintln!("norel-studio: {err}");
-            process::exit(2);
+            return ExitCode::from(2);
         }
     };
 
     if args.show_help {
         println!("{}", StudioCliArgs::help_text());
-        return;
+        return ExitCode::SUCCESS;
+    }
+
+    if let Some(code) = run_headless_exports(&args) {
+        return code;
     }
 
     let caps = detect_host_capabilities();
@@ -59,7 +63,9 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             init_norel_ui(cx, initial_config, caps);
-            bind_standard_norel_keys(&build_studio_command_registry(), cx);
+            let registry = build_studio_command_registry();
+            bind_standard_norel_keys(&registry, cx);
+            bind_studio_slice4_keys(&registry, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -115,4 +121,6 @@ fn main() {
                 .detach();
             }
         });
+
+    ExitCode::SUCCESS
 }

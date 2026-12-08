@@ -13,8 +13,11 @@ use super::controls::section_title;
 use super::{InspectorAction, InspectorHandler, InspectorState};
 use crate::theme_ext::rgba_hsla;
 
-/// Renders all 6 curated seed swatches (`Indigo`, `Cobalt`, `Sage`, `Terracotta`, `Rose`, `Signal`)
-/// plus live Custom `#RRGGBB` hex seed input & preview.
+const SEED_SWATCH_SIZE_PX: f32 = 24.0;
+const SEED_SWATCH_GAP_PX: f32 = 6.0;
+
+/// Renders all 8 curated seed swatches (`Indigo`, `Cobalt`, `Sage`, `Terracotta`, `Rose`, `Signal`,
+/// `Phosphor`, `Celadon`) on a single crisp `234px` row plus live Custom `#RRGGBB` input below.
 pub(super) fn render_seed_section(
     state: &InspectorState,
     preset: &DesignPreset,
@@ -31,7 +34,7 @@ pub(super) fn render_seed_section(
         .w_full()
         .justify_between()
         .items_center()
-        .gap(px(6.0));
+        .gap(px(SEED_SWATCH_GAP_PX));
     for (seed_ix, seed) in SeedColor::BUILTIN.into_iter().enumerate() {
         let selected = active_seed == seed;
         let handler = on_action.clone();
@@ -46,8 +49,8 @@ pub(super) fn render_seed_section(
         swatches = swatches.child(
             div()
                 .id(("inspector-seed", seed_ix))
-                .w(px(26.0))
-                .h(px(26.0))
+                .w(px(SEED_SWATCH_SIZE_PX))
+                .h(px(SEED_SWATCH_SIZE_PX))
                 .flex_shrink_0()
                 .rounded(px(outer_r))
                 .border_2()
@@ -121,8 +124,8 @@ fn render_custom_seed_input_row(
     let check_color = contrast_check_color(active_color);
 
     let swatch_preview = div()
-        .w(px(26.0))
-        .h(px(26.0))
+        .w(px(SEED_SWATCH_SIZE_PX))
+        .h(px(SEED_SWATCH_SIZE_PX))
         .flex_shrink_0()
         .rounded(px(outer_r.min(10.0)))
         .border_2()
@@ -173,7 +176,7 @@ fn render_custom_seed_input_row(
 
 const fn swatch_radii(card_style: CardStyle) -> (f32, f32) {
     match card_style {
-        CardStyle::BorderlessTonal => (13.0, 10.0),
+        CardStyle::BorderlessTonal => (12.0, 9.0),
         CardStyle::SpecularGlass => (9.0, 7.0),
         CardStyle::BeveledChassis => (6.0, 4.0),
         CardStyle::HardOffsetCard => (0.0, 0.0),
@@ -187,5 +190,26 @@ fn contrast_check_color(bg: RgbaColor) -> Hsla {
         rgba_hsla(white)
     } else {
         rgba_hsla(RgbaColor::from_hex(0x11_13_18))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eight_curated_seed_swatches_fit_single_row_inside_narrow_inspector() {
+        let count = SeedColor::BUILTIN.len();
+        assert_eq!(count, 8);
+        assert!(SeedColor::BUILTIN.contains(&SeedColor::Phosphor));
+        assert!(SeedColor::BUILTIN.contains(&SeedColor::Celadon));
+        assert_eq!(SeedColor::Phosphor.color().to_hex_rgb(), "#16A34A");
+        assert_eq!(SeedColor::Celadon.color().to_hex_rgb(), "#2E8B7A");
+
+        let row_width = count as f32 * SEED_SWATCH_SIZE_PX
+            + (count.saturating_sub(1)) as f32 * SEED_SWATCH_GAP_PX;
+        assert!((row_width - 234.0).abs() < 1e-6);
+        // Narrow 272px Inspector minus 24px horizontal body padding and 2px outer island borders = 246px.
+        assert!(row_width <= 246.0);
     }
 }

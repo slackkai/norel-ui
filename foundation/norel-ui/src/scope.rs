@@ -1,8 +1,8 @@
 //! Honest local [`NorelScope`] resolution and [`NorelScopeBox`] subtree host.
 
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window,
+    AnyElement, App, IntoElement, ParentElement, Refineable as _, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window,
 };
 use norel_design::color::RgbaColor;
 use norel_design::pal::BackdropCapability;
@@ -12,7 +12,8 @@ use norel_design::spec::{BorderStyle, NorelScope, SurfaceLevel};
 use crate::surface::paint_surface_container;
 use crate::surface_style::{SurfaceRequest, SurfaceVisual, resolve_surface_visual};
 use crate::theme_bridge::{
-    active_backdrop_status, active_design_preset, norel_serif_font, norel_ui_font, rgba_to_hsla,
+    active_backdrop_status, active_design_preset, norel_mono_font, norel_sans_font,
+    norel_serif_font, rgba_to_hsla,
 };
 
 /// Resolves the effective [`DesignPreset`] for a component carrying an optional [`NorelScope`].
@@ -37,13 +38,23 @@ pub fn scoped_surface_bg(
     resolve_scoped_bg((preset, &g), scope, level, active_backdrop_status(cx).0)
 }
 
-/// Resolves heading font honoring `preset.style.use_serif_headings`.
+/// Resolves the effective UI font for `preset` (`mono` when `use_mono_ui`, else `sans`).
+#[must_use]
+pub fn scoped_ui_font(preset: &DesignPreset, cx: &App) -> SharedString {
+    if preset.style.use_mono_ui {
+        norel_mono_font(cx)
+    } else {
+        norel_sans_font(cx)
+    }
+}
+
+/// Resolves heading font honoring `use_serif_headings` and `use_mono_ui`.
 #[must_use]
 pub fn scoped_heading_font(preset: &DesignPreset, cx: &App) -> SharedString {
     if preset.style.use_serif_headings {
         norel_serif_font(cx)
     } else {
-        norel_ui_font(cx)
+        scoped_ui_font(preset, cx)
     }
 }
 
@@ -164,6 +175,14 @@ fn scope_box_visual(
     v
 }
 
+fn scope_box_font_override(
+    p: &DesignPreset,
+    s: &NorelScope,
+    resolve_ui: impl FnOnce(&DesignPreset) -> SharedString,
+) -> Option<SharedString> {
+    s.use_mono_ui.map(|_| resolve_ui(p))
+}
+
 impl RenderOnce for NorelScopeBox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let preset = resolve_scoped_preset(Some(&self.scope), cx);
@@ -172,7 +191,12 @@ impl RenderOnce for NorelScopeBox {
         let bd = scoped_backdrop(&preset, Some(&self.scope), cx);
         let visual = scope_box_visual(&preset, bg, self.scope, level, self.framed, bd);
         let fg = rgba_to_hsla(preset.style.colors.on_surface);
-        paint_surface_container(visual, fg, false, self.style, self.children)
+        let mut style = StyleRefinement::default();
+        if let Some(f) = scope_box_font_override(&preset, &self.scope, |p| scoped_ui_font(p, cx)) {
+            style = style.font_family(f);
+        }
+        style.refine(&self.style);
+        paint_surface_container(visual, fg, false, style, self.children)
     }
 }
 
@@ -180,14 +204,22 @@ impl RenderOnce for NorelScopeBox {
 mod tests {
     use super::*;
     use crate::surface_style::BorderKind;
+    use crate::theme_fonts::select_ui_font;
     use gpui_kit::{div, point, px};
     use norel_design::{pal::PlatformCapabilities, preset::SeedColor, spec::ThemeMode as M};
+
+    fn nested_vis(p: &DesignPreset, host: &DesignPreset, framed: bool) -> SurfaceVisual {
+        let (c, op) = (SurfaceLevel::Canvas, BackdropCapability::Opaque);
+        let s = NorelScope::from_preset(p);
+        let e = s.apply_to_preset(host);
+        let bg = resolve_scoped_bg((&e, host), Some(&s), c, op);
+        scope_box_visual(&e, bg, s, c, framed, op)
+    }
 
     #[test]
     fn scope_box_honors_border_styles_and_cross_mode_opacity() {
         let w = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let (c, op) = (SurfaceLevel::Canvas, BackdropCapability::Opaque);
-        let mica = BackdropCapability::Mica;
+        let (c, mica) = (SurfaceLevel::Canvas, BackdropCapability::Mica);
         let atmo = DesignPreset::atmosphere(M::Dark, w);
         let paper = DesignPreset::paper(M::Light);
         let tac = DesignPreset::tactile(M::Dark);
@@ -198,12 +230,7 @@ mod tests {
         let tbg = resolve_scoped_bg((&tsc.apply_to_preset(&atmo), &atmo), Some(&tsc), c, mica);
         assert!(tbg.a == 255 && tbg == tac.style.colors.surfaces.surface);
         assert!(resolve_scoped_bg((&atmo, &atmo), None, c, mica).a < 255);
-        let vis = |p: &DesignPreset, f| {
-            let s = NorelScope::from_preset(p);
-            let e = s.apply_to_preset(&paper);
-            let bg = resolve_scoped_bg((&e, &paper), Some(&s), c, op);
-            scope_box_visual(&e, bg, s, c, f, op)
-        };
+        let vis = |p, f| nested_vis(p, &paper, f);
         let (vs, vt, vp) = (vis(&swiss, true), vis(&tac, true), vis(&paper, true));
         let (vpr, vto, vu) = (vis(&prec, true), vis(&tonal, true), vis(&swiss, false));
         assert!(vs.border_kind == BorderKind::Full2 && vs.bg.a == 255 && vs.radius == 0.0);
@@ -220,5 +247,32 @@ mod tests {
                 div()
             });
         assert!(host.level == SurfaceLevel::Default && !host.framed && host.children.len() == 1);
+    }
+
+    #[test]
+    fn nested_terminal_and_ceramic_scopes_switch_mono_font_and_shadows() {
+        let sans = SharedString::from(".SystemUIFont");
+        let mono = SharedString::from("Consolas");
+        let font_of = |p: &DesignPreset, s: &NorelScope| {
+            scope_box_font_override(p, s, |r| select_ui_font(r.style.use_mono_ui, &sans, &mono))
+        };
+        let term = DesignPreset::terminal(M::Dark);
+        let cer = DesignPreset::ceramic(M::Light);
+        let tsc = NorelScope::from_preset(&term);
+        let csc = NorelScope::from_preset(&cer);
+        let (t_in_c, c_in_t) = (tsc.apply_to_preset(&cer), csc.apply_to_preset(&term));
+        assert!(tsc.use_mono_ui == Some(true) && t_in_c.style.use_mono_ui);
+        assert!(csc.use_mono_ui == Some(false) && !c_in_t.style.use_mono_ui);
+        assert_eq!(font_of(&t_in_c, &tsc), Some(mono.clone()));
+        assert_eq!(font_of(&c_in_t, &csc), Some(sans.clone()));
+        let (tv, cv) = (nested_vis(&term, &cer, true), nested_vis(&cer, &term, true));
+        assert!(tv.border_kind == BorderKind::Full1 && tv.shadows.is_empty());
+        assert!(
+            cv.border_kind == BorderKind::Full1 && cv.shadows.len() == 3 && cv.shadows[2].inset
+        );
+        let partial = NorelScope::new().with_border(true);
+        let unmono = NorelScope::new().with_mono_ui(false);
+        assert!(font_of(&partial.apply_to_preset(&term), &partial).is_none());
+        assert_eq!(font_of(&unmono.apply_to_preset(&term), &unmono), Some(sans));
     }
 }

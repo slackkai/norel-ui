@@ -1,14 +1,18 @@
 //! Complete 8-dimension [`DesignPreset`] definitions (`Precision`, `Tonal`, `Paper`,
-//! `Atmosphere`, `Tactile`, and `Swiss`), curated [`SeedColor`] palettes, and [`DesignConfig`].
+//! `Atmosphere`, `Tactile`, `Swiss`, `Terminal`, and `Ceramic`), curated [`SeedColor`] palettes,
+//! and [`DesignConfig`].
 
 mod atmosphere;
 pub mod builder;
+mod ceramic;
 mod config;
 pub mod contrast;
 mod paper;
 mod precision;
+mod seed;
 mod swiss;
 mod tactile;
+mod terminal;
 mod tonal;
 
 use serde::{Deserialize, Serialize};
@@ -16,8 +20,8 @@ use serde::{Deserialize, Serialize};
 pub use builder::DesignPresetBuilder;
 pub use config::DesignConfig;
 pub use contrast::{ContrastIssue, ContrastReport};
+pub use seed::SeedColor;
 
-use crate::color::RgbaColor;
 use crate::pal::{BackdropCapability, PlatformCapabilities, PlatformKind};
 use crate::spec::{Density, FeedbackSpec, InteractionPolicy, MotionSpec, StyleSpec, ThemeMode};
 
@@ -38,20 +42,26 @@ pub enum PresetId {
     Tactile,
     /// International Typographic Style / Swiss Grid / bold neo-brutalist language.
     Swiss,
+    /// Monospace command studio with phosphor-tinted slate, 0-2px chamfers, and reverse-video index nav.
+    Terminal,
+    /// Warm matte stoneware islands, sculpted soft shadows with glaze highlight, and 16px pebble radii.
+    Ceramic,
 }
 
 impl PresetId {
     /// All built-in presets in display order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Precision,
         Self::Tonal,
         Self::Paper,
         Self::Atmosphere,
         Self::Tactile,
         Self::Swiss,
+        Self::Terminal,
+        Self::Ceramic,
     ];
 
-    /// Cycles `Precision -> Tonal -> Paper -> Atmosphere -> Tactile -> Swiss -> Precision`.
+    /// Cycles `Precision -> Tonal -> Paper -> Atmosphere -> Tactile -> Swiss -> Terminal -> Ceramic -> Precision`.
     #[must_use]
     pub const fn cycle(self) -> Self {
         match self {
@@ -60,7 +70,9 @@ impl PresetId {
             Self::Paper => Self::Atmosphere,
             Self::Atmosphere => Self::Tactile,
             Self::Tactile => Self::Swiss,
-            Self::Swiss => Self::Precision,
+            Self::Swiss => Self::Terminal,
+            Self::Terminal => Self::Ceramic,
+            Self::Ceramic => Self::Precision,
         }
     }
 
@@ -74,6 +86,23 @@ impl PresetId {
             Self::Atmosphere => "Atmosphere",
             Self::Tactile => "Tactile",
             Self::Swiss => "Swiss",
+            Self::Terminal => "Terminal",
+            Self::Ceramic => "Ceramic",
+        }
+    }
+
+    /// Canonical lowercase machine slug matching serde serialization.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Precision => "precision",
+            Self::Tonal => "tonal",
+            Self::Paper => "paper",
+            Self::Atmosphere => "atmosphere",
+            Self::Tactile => "tactile",
+            Self::Swiss => "swiss",
+            Self::Terminal => "terminal",
+            Self::Ceramic => "ceramic",
         }
     }
 
@@ -99,6 +128,12 @@ impl PresetId {
             Self::Swiss => {
                 "0px Swiss grid, 2px solid ink rules, hard offset shadows, bold display hierarchy"
             }
+            Self::Terminal => {
+                "Monospace command studio, phosphor-tinted slate, 0-2px chamfers, reverse-video index nav, instant crisp feedback"
+            }
+            Self::Ceramic => {
+                "Warm matte stoneware islands, sculpted soft shadows with glaze highlight, 16px pebble radii, pressed-glaze keys"
+            }
         }
     }
 
@@ -106,9 +141,9 @@ impl PresetId {
     #[must_use]
     pub const fn default_density(self) -> Density {
         match self {
-            Self::Precision => Density::Compact,
+            Self::Precision | Self::Terminal => Density::Compact,
             Self::Tonal | Self::Atmosphere | Self::Tactile | Self::Swiss => Density::Standard,
-            Self::Paper => Density::Comfortable,
+            Self::Paper | Self::Ceramic => Density::Comfortable,
         }
     }
 
@@ -122,15 +157,17 @@ impl PresetId {
             Self::Atmosphere => SeedColor::Sage,
             Self::Tactile => SeedColor::Signal,
             Self::Swiss => SeedColor::Rose,
+            Self::Terminal => SeedColor::Phosphor,
+            Self::Ceramic => SeedColor::Celadon,
         }
     }
 
-    /// Default appearance mode (`Paper | Tactile | Swiss => Light`, others `=> Dark`).
+    /// Default appearance mode (`Paper | Tactile | Swiss | Ceramic => Light`, others `=> Dark`).
     #[must_use]
     pub const fn default_mode(self) -> ThemeMode {
         match self {
-            Self::Paper | Self::Tactile | Self::Swiss => ThemeMode::Light,
-            Self::Precision | Self::Tonal | Self::Atmosphere => ThemeMode::Dark,
+            Self::Paper | Self::Tactile | Self::Swiss | Self::Ceramic => ThemeMode::Light,
+            Self::Precision | Self::Tonal | Self::Atmosphere | Self::Terminal => ThemeMode::Dark,
         }
     }
 
@@ -143,13 +180,17 @@ impl PresetId {
                 PlatformKind::MacOs => BackdropCapability::Vibrancy,
                 PlatformKind::Linux | PlatformKind::Android => BackdropCapability::Opaque,
             },
-            Self::Precision | Self::Tonal | Self::Paper | Self::Tactile | Self::Swiss => {
-                BackdropCapability::Opaque
-            }
+            Self::Precision
+            | Self::Tonal
+            | Self::Paper
+            | Self::Tactile
+            | Self::Swiss
+            | Self::Terminal
+            | Self::Ceramic => BackdropCapability::Opaque,
         }
     }
 
-    /// Parses `"precision"`, `"tonal"`, `"paper"`, `"atmosphere"`, `"tactile"`, or `"swiss"` case-insensitively.
+    /// Parses any built-in preset slug case-insensitively.
     #[must_use]
     pub fn parse_str(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -159,96 +200,9 @@ impl PresetId {
             "atmosphere" => Some(Self::Atmosphere),
             "tactile" => Some(Self::Tactile),
             "swiss" => Some(Self::Swiss),
+            "terminal" => Some(Self::Terminal),
+            "ceramic" => Some(Self::Ceramic),
             _ => None,
-        }
-    }
-}
-
-/// Curated HCT seed colors plus an escape hatch for custom brand colors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SeedColor {
-    /// Material You Indigo (`#6750A4`).
-    Indigo,
-    /// Crisp Cobalt (`#386AE0`).
-    #[default]
-    Cobalt,
-    /// Natural Sage (`#386A50`).
-    Sage,
-    /// Warm Terracotta (`#9C4527`).
-    Terracotta,
-    /// Muted Rose (`#984061`).
-    Rose,
-    /// Industrial signal orange (`#E85D04`, Braun / Teenage Engineering accent).
-    Signal,
-    /// Custom user-specified seed color.
-    Custom(RgbaColor),
-}
-
-impl SeedColor {
-    /// The 6 curated built-in seed colors.
-    pub const BUILTIN: [Self; 6] = [
-        Self::Indigo,
-        Self::Cobalt,
-        Self::Sage,
-        Self::Terracotta,
-        Self::Rose,
-        Self::Signal,
-    ];
-
-    /// Underlying sRGBA seed color.
-    #[must_use]
-    pub const fn color(self) -> RgbaColor {
-        match self {
-            Self::Indigo => RgbaColor::from_hex(0x67_50_A4),
-            Self::Cobalt => RgbaColor::from_hex(0x38_6A_E0),
-            Self::Sage => RgbaColor::from_hex(0x38_6A_50),
-            Self::Terracotta => RgbaColor::from_hex(0x9C_45_27),
-            Self::Rose => RgbaColor::from_hex(0x98_40_61),
-            Self::Signal => RgbaColor::from_hex(0xE8_5D_04),
-            Self::Custom(c) => c,
-        }
-    }
-
-    /// Human-readable display label.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Indigo => "Indigo",
-            Self::Cobalt => "Cobalt",
-            Self::Sage => "Sage",
-            Self::Terracotta => "Terracotta",
-            Self::Rose => "Rose",
-            Self::Signal => "Signal",
-            Self::Custom(_) => "Custom",
-        }
-    }
-
-    /// CLI/config slug (`"indigo"`, `"cobalt"`, `"sage"`, `"terracotta"`, `"rose"`, `"signal"`, `"custom"`).
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Indigo => "indigo",
-            Self::Cobalt => "cobalt",
-            Self::Sage => "sage",
-            Self::Terracotta => "terracotta",
-            Self::Rose => "rose",
-            Self::Signal => "signal",
-            Self::Custom(_) => "custom",
-        }
-    }
-
-    /// Parses a built-in slug or `#RRGGBB` hex string (for CLI `--seed`).
-    #[must_use]
-    pub fn parse_str(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "indigo" => Some(Self::Indigo),
-            "cobalt" => Some(Self::Cobalt),
-            "sage" => Some(Self::Sage),
-            "terracotta" => Some(Self::Terracotta),
-            "rose" => Some(Self::Rose),
-            "signal" => Some(Self::Signal),
-            _ => RgbaColor::from_hex_str(raw).ok().map(Self::Custom),
         }
     }
 }
@@ -290,6 +244,8 @@ impl DesignPreset {
             PresetId::Atmosphere => atmosphere::resolve_atmosphere(config, caps),
             PresetId::Tactile => tactile::resolve_tactile(config, caps),
             PresetId::Swiss => swiss::resolve_swiss(config, caps),
+            PresetId::Terminal => terminal::resolve_terminal(config, caps),
+            PresetId::Ceramic => ceramic::resolve_ceramic(config, caps),
         }
     }
 
@@ -353,6 +309,22 @@ impl DesignPreset {
         Self::resolve_current(config)
     }
 
+    /// Convenience constructor for the `Terminal` preset in `mode`.
+    #[must_use]
+    pub fn terminal(mode: ThemeMode) -> Self {
+        let mut config = DesignConfig::terminal();
+        config.mode = mode;
+        Self::resolve_current(config)
+    }
+
+    /// Convenience constructor for the `Ceramic` preset in `mode`.
+    #[must_use]
+    pub fn ceramic(mode: ThemeMode) -> Self {
+        let mut config = DesignConfig::ceramic();
+        config.mode = mode;
+        Self::resolve_current(config)
+    }
+
     /// Display name for UI chrome (`custom_name` if present, otherwise `self.id.label()`).
     #[must_use]
     pub fn display_name(&self) -> &str {
@@ -361,12 +333,12 @@ impl DesignPreset {
             .unwrap_or_else(|| self.id.label())
     }
 
-    /// Lowercase machine slug (`custom_slug` if present, otherwise `self.id.label().to_ascii_lowercase()`).
+    /// Lowercase machine slug (`custom_slug` if present, otherwise `self.id.slug()`).
     #[must_use]
     pub fn slug(&self) -> String {
         self.custom_slug
             .clone()
-            .unwrap_or_else(|| self.id.label().to_ascii_lowercase())
+            .unwrap_or_else(|| self.id.slug().to_owned())
     }
 
     /// Returns `true` when this preset carries a custom display name or custom slug.
@@ -404,5 +376,7 @@ mod tests;
 mod tests_slice2;
 #[cfg(test)]
 mod tests_slice3;
+#[cfg(test)]
+mod tests_slice4;
 #[cfg(test)]
 mod tests_wcag;
