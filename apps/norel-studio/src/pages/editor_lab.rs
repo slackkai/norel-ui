@@ -1,4 +1,8 @@
-//! Independent retained documents in a single responsive editor frame.
+//! Independent retained documents in a single responsive editor frame with native file open/save
+//! dialogs and external file drag-and-drop.
+
+use std::path::PathBuf;
+
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AnyView, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
@@ -8,172 +12,93 @@ use gpui_kit::{
 };
 use norel_ui::{
     CodeEditorEvent, CodeLanguage, NorelButton, NorelButtonSize, NorelCodeEditor,
-    NorelDropdownMenu, NorelMenuItem, NorelTabItem, NorelTabs, NorelTooltip, TabStyle,
-    active_design_preset, rgba_to_hsla as hs,
+    NorelDropdownMenu, NorelFileDropZone, NorelMenuItem, NorelTabItem, NorelTabs, NorelTooltip,
+    TabStyle, active_design_preset, rgba_to_hsla as hs,
 };
 
-const SAMPLES: &[(&str, &str)] = &[
-    (
-        "main.rs",
-        r#"// A small, searchable index of source documents.
-#[derive(Debug)]
-struct Document {
-    title: String,
-    lines: usize,
-}
+use super::editor_lab_io::SAMPLES;
 
-impl Document {
-    fn summary(&self) -> String {
-        format!("{} · {} lines", self.title, self.lines)
-    }
-}
-
-fn main() {
-    let doc = Document {
-        title: "编辑器示例 🦀".into(),
-        lines: 21,
-    };
-    println!("{}", doc.summary());
-}
-
-#[derive(Default)]
-struct Index {
-    entries: Vec<Document>,
-}
-
-impl Index {
-    fn add(&mut self, document: Document) {
-        self.entries.push(document);
-    }
-
-    fn total_lines(&self) -> usize {
-        self.entries.iter().map(|doc| doc.lines).sum()
-    }
-
-    fn find(&self, query: &str) -> Vec<&Document> {
-        let term = query.to_lowercase();
-
-        self.entries
-            .iter()
-            .filter(|doc| doc.title.to_lowercase().contains(&term))
-            .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_title_without_case() {
-        let mut index = Index::default();
-        index.add(Document {
-            title: "Editor notes".into(),
-            lines: 12,
-        });
-
-        assert_eq!(index.find("EDITOR").len(), 1);
-        assert_eq!(index.total_lines(), 12);
-    }
-}
-"#,
-    ),
-    (
-        "model.ts",
-        r#"/* Each tab has an independent history.
-   Try Alt + Up or Down to move a line. */
-interface Document {
-  title: string;
-  lines: number;
-}
-
-export function titles(docs: Document[]): string[] {
-  return docs.filter(doc => doc.lines > 0)
-             .map(doc => doc.title);
-}
-"#,
-    ),
-    (
-        "stats.py",
-        r#"def word_counts(lines: list[str]) -> dict[str, int]:
-    """Count words in a document.
-    Whitespace is ignored.
-    """
-    counts = {}
-    for line in lines:
-        for word in line.split():
-            counts[word] = counts.get(word, 0) + 1
-    return counts
-
-print(word_counts(["one two", "two three"]))
-"#,
-    ),
-    (
-        "theme.json",
-        r#"{
-  "name": "Slate",
-  "enabled": true,
-  "editor": {
-    "tabSize": 2,
-    "wrap": false,
-    "font": "Cascadia Mono"
-  }
-}
-"#,
-    ),
-];
-
-struct Buffer {
-    editor: Entity<NorelCodeEditor>,
-    tools: AnyView,
-    modified: bool,
+pub(super) struct Buffer {
+    pub(super) id: SharedString,
+    pub(super) name: SharedString,
+    pub(super) path: Option<PathBuf>,
+    pub(super) editor: Entity<NorelCodeEditor>,
+    pub(super) tools: AnyView,
+    pub(super) modified: bool,
     _events: Subscription,
 }
 
 pub(super) struct EditorLab {
-    active: usize,
-    buffers: Vec<Buffer>,
+    pub(super) active: usize,
+    pub(super) buffers: Vec<Buffer>,
     compact: bool,
+    next_id: usize,
 }
 
 impl EditorLab {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let buffers = SAMPLES
-            .iter()
-            .enumerate()
-            .map(|(i, &(file, source))| {
-                let editor = cx.new(|cx| {
-                    NorelCodeEditor::new(source, CodeLanguage::detect(file), w, cx)
-                        .framed(false)
-                        .status_label("In memory")
-                });
-                let tools = NorelCodeEditor::toolbar(&editor, cx);
-                let events = cx.subscribe(&editor, move |this: &mut Self, editor, event, cx| {
-                    match event {
-                        CodeEditorEvent::SaveRequested(snapshot) => {
-                            editor.update(cx, |e, cx| e.mark_saved(snapshot.clone(), cx));
-                        }
-                        CodeEditorEvent::Changed => {}
-                        _ => return,
-                    }
-                    let modified = editor.read(cx).modified();
-                    if this.buffers[i].modified != modified {
-                        this.buffers[i].modified = modified;
-                        cx.notify();
-                    }
-                });
-                Buffer {
-                    editor,
-                    tools,
-                    modified: false,
-                    _events: events,
-                }
-            })
-            .collect();
-        Self {
+        let mut lab = Self {
             active: 0,
-            buffers,
+            buffers: Vec::with_capacity(SAMPLES.len()),
             compact: false,
+            next_id: 0,
+        };
+        for &(file, source) in SAMPLES {
+            let buffer = lab.make_buffer(file.into(), None, source.into(), "In memory", w, cx);
+            lab.buffers.push(buffer);
+        }
+        lab
+    }
+
+    pub(super) fn make_buffer(
+        &mut self,
+        name: SharedString,
+        path: Option<PathBuf>,
+        source: SharedString,
+        status: impl Into<SharedString>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Buffer {
+        let id: SharedString = format!("buf-{}", self.next_id).into();
+        self.next_id += 1;
+        let lang = CodeLanguage::detect(name.as_ref());
+        let status = status.into();
+        let editor = cx.new(|cx| {
+            NorelCodeEditor::new(source, lang, w, cx)
+                .framed(false)
+                .status_label(status)
+        });
+        let tools = NorelCodeEditor::toolbar(&editor, cx);
+        let editor_id = editor.entity_id();
+        let events = cx.subscribe_in(&editor, w, move |this: &mut Self, editor, event, w, cx| {
+            let Some(index) = this
+                .buffers
+                .iter()
+                .position(|buf| buf.editor.entity_id() == editor_id)
+            else {
+                return;
+            };
+            match event {
+                CodeEditorEvent::SaveRequested(snapshot) => {
+                    this.handle_save_requested(index, editor, snapshot, w, cx);
+                }
+                CodeEditorEvent::Changed => {}
+                _ => return,
+            }
+            let modified = editor.read(cx).modified();
+            if this.buffers[index].modified != modified {
+                this.buffers[index].modified = modified;
+                cx.notify();
+            }
+        });
+        Buffer {
+            id,
+            name,
+            path,
+            editor,
+            tools,
+            modified: false,
+            _events: events,
         }
     }
 
@@ -181,14 +106,14 @@ impl EditorLab {
         self.buffers[self.active].editor.clone()
     }
 
-    fn switch(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn switch(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.active = index;
         w.focus(&self.buffers[index].editor.focus_handle(cx), cx);
         cx.notify();
     }
 
     fn tabs(&self, cx: &Context<Self>) -> AnyElement {
-        let file = SAMPLES[self.active].0;
+        let current = &self.buffers[self.active];
         let glyph = |i: usize| {
             if self.buffers[i].modified {
                 IconName::Asterisk
@@ -197,9 +122,9 @@ impl EditorLab {
             }
         };
         if self.compact {
-            let items = SAMPLES.iter().enumerate().map(|(i, &(name, _))| {
+            let items = self.buffers.iter().enumerate().map(|(i, buf)| {
                 let weak = cx.weak_entity();
-                NorelMenuItem::action(name)
+                NorelMenuItem::action(buf.name.clone())
                     .icon(glyph(i))
                     .checked(self.active == i)
                     .on_click(move |w, cx| {
@@ -211,29 +136,64 @@ impl EditorLab {
                     NorelButton::new("current-file")
                         .small()
                         .ghost()
-                        .label(file)
+                        .label(current.name.clone())
                         .icon(glyph(self.active))
                         .trailing_icon(IconName::ChevronDown),
                 )
                 .items(items)
                 .into_any_element();
         }
-        let tabs = SAMPLES
+        let tabs = self
+            .buffers
             .iter()
             .enumerate()
-            .map(|(i, &(name, _))| NorelTabItem::new(name, name).icon(glyph(i)))
+            .map(|(i, buf)| NorelTabItem::new(buf.id.clone(), buf.name.clone()).icon(glyph(i)))
             .collect();
-        NorelTabs::new("editor-buffers", tabs, file)
+        NorelTabs::new("editor-buffers", tabs, current.id.clone())
             .tab_style(TabStyle::Underline)
             .size(NorelButtonSize::Medium)
             .flex_nowrap()
             .border_b_0()
             .on_select(cx.listener(|this, key: &SharedString, w, cx| {
-                if let Some(index) = SAMPLES.iter().position(|(s, _)| *s == key.as_str()) {
+                if let Some(index) = this.buffers.iter().position(|b| b.id == *key) {
                     this.switch(index, w, cx);
                 }
             }))
             .into_any_element()
+    }
+
+    fn file_actions(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        h_flex()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                div()
+                    .id("editor-open-tip")
+                    .tooltip(|w, cx| {
+                        NorelTooltip::new("Open local file (or drop onto editor)").build(w, cx)
+                    })
+                    .child(
+                        NorelButton::new("editor-open-file")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::FolderOpen)
+                            .aria_label("Open file")
+                            .on_click(cx.listener(|this, _, w, cx| this.prompt_open_file(w, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("editor-save-tip")
+                    .tooltip(|w, cx| NorelTooltip::new("Save file as...").build(w, cx))
+                    .child(
+                        NorelButton::new("editor-save-as")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::HardDrive)
+                            .aria_label("Save file as")
+                            .on_click(cx.listener(|this, _, w, cx| this.prompt_save_as(w, cx))),
+                    ),
+            )
     }
 
     fn lock(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -289,18 +249,11 @@ impl EditorLab {
         self.switch(next, w, cx);
         cx.stop_propagation();
     }
-}
 
-impl Render for EditorLab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let st = active_design_preset(cx).style;
-        let c = &st.colors;
-        let buffer = &self.buffers[self.active];
+    fn measure_breakpoint(&self, threshold: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let current = self.compact;
-        let threshold = (st.typography.body_px * 53.).max(680.);
         let weak = cx.weak_entity();
-        // Observe the actual pane, not the window. Do no work while the breakpoint is stable.
-        let measure = canvas(
+        canvas(
             move |bounds, w, cx| {
                 let compact = bounds.size.width < px(threshold);
                 if compact != current {
@@ -317,7 +270,17 @@ impl Render for EditorLab {
             |_, _, _, _| {},
         )
         .absolute()
-        .size_full();
+        .size_full()
+    }
+}
+
+impl Render for EditorLab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = active_design_preset(cx).style;
+        let c = &st.colors;
+        let buffer = &self.buffers[self.active];
+        let threshold = (st.typography.body_px * 53.).max(680.);
+        let drop_weak = cx.weak_entity();
 
         let border_style = st.border_style;
         let bold = border_style == norel_design::spec::BorderStyle::BoldInk;
@@ -347,7 +310,7 @@ impl Render for EditorLab {
                 !bold && border_style != norel_design::spec::BorderStyle::None,
                 |el| el.border_b_1().border_color(rule_color),
             )
-            .child(measure)
+            .child(self.measure_breakpoint(threshold, cx))
             .child(
                 div()
                     .flex_1()
@@ -355,6 +318,7 @@ impl Render for EditorLab {
                     .overflow_hidden()
                     .child(self.tabs(cx)),
             )
+            .child(self.file_actions(cx))
             .child(self.lock(cx))
             .child(buffer.tools.clone());
         let frame = v_flex()
@@ -384,6 +348,15 @@ impl Render for EditorLab {
                             .child(buffer.editor.clone()),
                     ),
             );
-        div().size_full().p(px(st.spacing.sm)).child(frame)
+        div().size_full().p(px(st.spacing.sm)).child(
+            NorelFileDropZone::new("editor-lab-drop")
+                .size_full()
+                .on_drop_paths(move |paths, w, cx| {
+                    let _ = drop_weak.update(cx, |this, cx| {
+                        this.open_files_from_disk(paths, w, cx);
+                    });
+                })
+                .child(frame),
+        )
     }
 }

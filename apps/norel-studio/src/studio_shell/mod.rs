@@ -29,7 +29,7 @@ use norel_ui::{
     CloseActivePane, CyclePreset, CycleThemeMode, FocusSearch, NorelDrawerReveal, NorelInputFrame,
     NorelNavItem, NorelNavRail, OpenCommandPalette, ResetPresetDefaults, ToggleInspector,
     ToggleSidebar, active_backdrop_status, active_design_preset, active_surface_bg,
-    norel_mono_font, norel_serif_font, norel_ui_font,
+    detect_runtime_capabilities, norel_mono_font, norel_serif_font, norel_ui_font,
 };
 
 use crate::cli::{StudioCliArgs, StudioPage};
@@ -100,8 +100,13 @@ impl StudioShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.inspector.capabilities.system_reduce_motion = cx.reduce_motion();
+        self.inspector.capabilities = detect_runtime_capabilities(cx);
         self.apply_config(window, cx);
+        let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
+            this.inspector.capabilities = detect_runtime_capabilities(cx);
+            this.apply_config(window, cx);
+        });
+        self.subscriptions.push(appearance_sub);
         if window.focused(cx).is_none() {
             self.focus_handle.focus(window, cx);
         }

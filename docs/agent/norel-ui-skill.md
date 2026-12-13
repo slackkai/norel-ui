@@ -68,10 +68,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let preset = contract.to_preset(caps);
     NorelApp::new(contract.project.name.clone())
         .custom_preset(preset)
+        .persist_window_state(contract.project.name.clone())
         .run(|_, _| AppView);
     Ok(())
 }
 ```
+
+### Desktop Production Infrastructure (`norel_ui::desktop`)
+
+- **Window state persistence**: `.persist_window_state(app_id)` (or `.persist_window_state_at(path)` / `WindowStateStore` + `track_window_state`) restores windowed/maximized/fullscreen geometry safely across monitor disconnects with zero resize disk I/O.
+- **Live OS theme following**: `.follow_system_theme(SystemThemePolicy::FollowSystem | FollowSystemPreferOled | Manual)` (or `watch_system_theme` / `watch_system_theme_with`) tracks OS dark/light flips and reconciles Windows Mica polarity, High Contrast, and Reduced Motion automatically.
+- **Native file dialogs & drops**: use `NorelFileDialog::{open_file, open_files, open_folder, save_file, reveal_in_explorer}` for native OS prompts and `NorelFileDropZone::new("id").extensions(["rs", "md"]).on_drop_paths(...)` for token-driven external file drag-and-drop.
 
 ---
 

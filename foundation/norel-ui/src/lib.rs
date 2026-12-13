@@ -55,6 +55,7 @@ mod data_primitives_style;
 pub mod data_views;
 pub mod datetime;
 mod datetime_style;
+pub mod desktop;
 pub mod diff_view;
 pub mod divider;
 pub mod dock_skin;
@@ -148,6 +149,13 @@ pub use data_primitives::{
 };
 pub use data_views::{NorelTableFrame, NorelTreeFrame};
 pub use datetime::{NorelCalendarFrame, NorelDatePicker, NorelTimeField};
+pub use desktop::{
+    FileDialogError, NorelFileDialog, NorelFileDropZone, SystemThemePolicy,
+    WINDOW_STATE_SCHEMA_VERSION, WindowPlacement, WindowStateError, WindowStateSnapshot,
+    WindowStateStore, apply_system_appearance, collect_display_bounds, filter_dropped_paths,
+    resolve_mode_for_appearance, resolve_preset_for_appearance, track_window_state,
+    watch_system_theme, watch_system_theme_with,
+};
 pub use diff_view::{DEFAULT_DIFF_BODY_HEIGHT_PX, NorelDiffFrame};
 pub use divider::{DividerOrientation, DividerStyle, NorelDivider};
 pub use dock_skin::{NorelDockFrame, NorelDockHandle, NorelDockSettings, NorelDockSkin};

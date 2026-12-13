@@ -4,6 +4,7 @@ pub mod components;
 mod demo_state;
 mod desktop_state;
 mod editor_lab;
+mod editor_lab_io;
 pub mod foundations;
 mod graph_lab;
 mod markdown_lab;

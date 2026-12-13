@@ -74,6 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     NorelApp::new(contract.project.name.clone())
         .custom_preset(contract.to_preset(caps))
+        .persist_window_state(contract.project.name.clone())
         .run(move |window, cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);

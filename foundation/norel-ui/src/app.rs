@@ -2,21 +2,26 @@
 //! 6-channel theme projection, standard keybindings, frameless chrome, [`NorelRoot`], and live
 //! runtime backdrop polarity reconciliation.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AppContext as _, Application, Context, Pixels, Platform, Render, SharedString, Size, Window,
-    px, size,
+    App, AppContext as _, Application, Context, Pixels, Platform, Render, SharedString, Size,
+    Window, WindowOptions, px, size,
 };
 use norel_design::keymap::CommandRegistry;
 use norel_design::pal::{BackdropCapability, PlatformCapabilities};
 use norel_design::preset::{DesignConfig, DesignPreset, PresetId, SeedColor};
 use norel_design::spec::{Density, ThemeMode};
 
-use crate::backdrop::{detect_host_capabilities, detect_runtime_capabilities};
+use crate::backdrop::detect_host_capabilities;
+use crate::desktop::{
+    SystemThemePolicy, WindowStateStore, apply_system_appearance, collect_display_bounds,
+    track_window_state, watch_system_theme,
+};
 use crate::keymap_bridge::bind_standard_norel_keys;
 use crate::root::NorelRoot;
-use crate::theme_bridge::{active_design_preset, apply_design_preset, init_norel_ui};
+use crate::theme_bridge::{apply_design_preset, init_norel_ui};
 use crate::titlebar::frameless_window_options;
 
 /// Default initial desktop window width and height in logical pixels.
@@ -32,6 +37,13 @@ macro_rules! config_setters {
     };
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WindowPersistence {
+    Disabled,
+    AppId(String),
+    Path(PathBuf),
+}
+
 /// Zero-boilerplate Norel desktop application launcher.
 #[derive(Debug, Clone)]
 pub struct NorelApp {
@@ -42,6 +54,8 @@ pub struct NorelApp {
     min_size: Option<Size<Pixels>>,
     command_registry: Option<CommandRegistry>,
     quit_when_last_window_closed: bool,
+    window_persistence: WindowPersistence,
+    system_theme_policy: SystemThemePolicy,
 }
 
 impl NorelApp {
@@ -56,6 +70,8 @@ impl NorelApp {
             min_size: None,
             command_registry: None,
             quit_when_last_window_closed: true,
+            window_persistence: WindowPersistence::Disabled,
+            system_theme_policy: SystemThemePolicy::Manual,
         }
     }
 
@@ -78,6 +94,23 @@ impl NorelApp {
         keymap(registry: CommandRegistry) => |s: &mut Self, r| s.command_registry = Some(r);
         /// Controls whether closing the last open window quits the app (default `true`).
         quit_when_last_window_closed(quit: bool) => |s: &mut Self, q| s.quit_when_last_window_closed = q;
+        /// Controls live OS light/dark appearance following (default [`SystemThemePolicy::Manual`]).
+        follow_system_theme(policy: SystemThemePolicy) => |s: &mut Self, p| s.system_theme_policy = p;
+    }
+
+    /// Persists and restores window placement/geometry under the platform config directory for
+    /// `app_id` (`%APPDATA%\<app_id>\config\window-state.json` on Windows).
+    #[must_use]
+    pub fn persist_window_state(mut self, app_id: impl Into<String>) -> Self {
+        self.window_persistence = WindowPersistence::AppId(app_id.into());
+        self
+    }
+
+    /// Persists and restores window placement/geometry at an explicit JSON file `path`.
+    #[must_use]
+    pub fn persist_window_state_at(mut self, path: impl Into<PathBuf>) -> Self {
+        self.window_persistence = WindowPersistence::Path(path.into());
+        self
     }
 
     /// Sets the initial window dimensions in logical pixels.
@@ -100,6 +133,14 @@ impl NorelApp {
             px(DEFAULT_MIN_WINDOW_HEIGHT_PX).min(self.window_size.height),
         );
         self.min_size.unwrap_or(def)
+    }
+
+    fn resolve_window_store(&self) -> Option<WindowStateStore> {
+        match &self.window_persistence {
+            WindowPersistence::Disabled => None,
+            WindowPersistence::AppId(app_id) => WindowStateStore::for_app(app_id).ok(),
+            WindowPersistence::Path(path) => Some(WindowStateStore::at_path(path.clone())),
+        }
     }
 
     fn resolve_initial_preset(&self, caps: PlatformCapabilities) -> DesignPreset {
@@ -141,6 +182,8 @@ impl NorelApp {
         let caps = detect_host_capabilities();
         let initial_preset = self.resolve_initial_preset(caps);
         let min_size = self.effective_min_size();
+        let window_store = self.resolve_window_store();
+        let theme_policy = self.system_theme_policy;
         let (cfg, custom, title, win_size) = (
             self.config,
             self.custom_preset,
@@ -153,8 +196,8 @@ impl NorelApp {
         let quit_on_close = self.quit_when_last_window_closed;
 
         app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
-            init_norel_ui(cx, cfg.clone(), caps);
-            if let Some(preset) = custom.clone() {
+            init_norel_ui(cx, cfg, caps);
+            if let Some(preset) = custom {
                 apply_design_preset(preset, None, cx);
             }
             bind_standard_norel_keys(&reg, cx);
@@ -167,9 +210,14 @@ impl NorelApp {
                 .detach();
             }
 
-            let mut opts = frameless_window_options(title, &initial_preset, win_size, cx);
-            opts.window_min_size = Some(min_size);
-            let is_custom = custom.is_some();
+            let opts = build_window_options(
+                title,
+                &initial_preset,
+                win_size,
+                min_size,
+                window_store.as_ref(),
+                cx,
+            );
             let open_task = cx.open_window(opts, move |window, cx| {
                 let view = cx.new(|cx| build_root(window, cx));
                 NorelRoot::wrap(view, window, cx)
@@ -178,16 +226,7 @@ impl NorelApp {
                 Ok(handle) => {
                     cx.update(|cx| {
                         let _ = handle.update(cx, |_, window, cx| {
-                            window.defer(cx, move |window, cx| {
-                                let live_caps = detect_runtime_capabilities(cx);
-                                let mut live = if is_custom {
-                                    active_design_preset(cx)
-                                } else {
-                                    DesignPreset::resolve(cfg, live_caps)
-                                };
-                                live.capabilities = live_caps;
-                                apply_design_preset(live, Some(window), cx);
-                            });
+                            attach_desktop_lifecycle(window_store, theme_policy, window, cx);
                         });
                         cx.activate(true);
                     });
@@ -200,6 +239,40 @@ impl NorelApp {
             .detach();
         });
     }
+}
+
+fn build_window_options(
+    title: SharedString,
+    initial_preset: &DesignPreset,
+    win_size: Size<Pixels>,
+    min_size: Size<Pixels>,
+    window_store: Option<&WindowStateStore>,
+    cx: &App,
+) -> WindowOptions {
+    let mut opts = frameless_window_options(title, initial_preset, win_size, cx);
+    opts.window_min_size = Some(min_size);
+    if let Some(store) = window_store
+        && let Ok(Some(snapshot)) = store.load()
+    {
+        let displays = collect_display_bounds(cx);
+        opts.window_bounds = Some(snapshot.resolve_window_bounds(min_size, &displays));
+    }
+    opts
+}
+
+fn attach_desktop_lifecycle(
+    window_store: Option<WindowStateStore>,
+    theme_policy: SystemThemePolicy,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(store) = window_store {
+        track_window_state(store, window, cx).detach();
+    }
+    watch_system_theme(window, theme_policy).detach();
+    window.defer(cx, move |window, cx| {
+        let _ = apply_system_appearance(theme_policy, window, cx);
+    });
 }
 
 #[cfg(test)]
@@ -234,7 +307,9 @@ mod tests {
             .window_size(px(1280.0), px(820.0))
             .min_size(px(640.0), px(480.0))
             .keymap(reg)
-            .quit_when_last_window_closed(false);
+            .quit_when_last_window_closed(false)
+            .persist_window_state("NorelTestApp")
+            .follow_system_theme(SystemThemePolicy::FollowSystem);
         assert!(cfg.config.preset == PresetId::Paper && cfg.config.mode == ThemeMode::Dark);
         assert!(
             cfg.config.seed == SeedColor::Signal && cfg.config.density == Some(Density::Compact)
@@ -242,6 +317,16 @@ mod tests {
         assert!(
             cfg.effective_min_size() == size(px(640.0), px(480.0))
                 && !cfg.quit_when_last_window_closed
+        );
+        assert_eq!(cfg.system_theme_policy, SystemThemePolicy::FollowSystem);
+        assert_eq!(
+            cfg.window_persistence,
+            WindowPersistence::AppId("NorelTestApp".into())
+        );
+        let explicit = NorelApp::new("Path").persist_window_state_at("custom-window.json");
+        assert_eq!(
+            explicit.resolve_window_store(),
+            Some(WindowStateStore::at_path("custom-window.json"))
         );
         assert!(cfg.command_registry.as_ref().is_some_and(|r| r.len() >= 9));
 
