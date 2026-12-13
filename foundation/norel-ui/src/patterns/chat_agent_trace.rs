@@ -18,7 +18,12 @@ use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
 use crate::theme_bridge::{color_with_alpha, norel_mono_font, rgba_to_hsla};
 
+fn scoped_key(thread_id: u64, msg_id: u64) -> u64 {
+    thread_id.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ msg_id
+}
+
 pub(super) fn render_trace_section(
+    thread_id: u64,
     msg: &ChatMessage,
     preset: &DesignPreset,
     cx: &mut Context<ChatAgentPattern>,
@@ -26,6 +31,7 @@ pub(super) fn render_trace_section(
     let colors = &preset.style.colors;
     let mono = norel_mono_font(cx);
     let (msg_id, expanded) = (msg.id, msg.trace_expanded);
+    let key = scoped_key(thread_id, msg_id);
     let step_rows: Vec<AnyElement> = msg
         .tool_steps
         .iter()
@@ -44,7 +50,7 @@ pub(super) fn render_trace_section(
         .flex_col()
         .gap(px(6.0))
         .child(
-            NorelFeedbackLayer::new(("chat-trace-toggle", msg_id))
+            NorelFeedbackLayer::new(("chat-trace-toggle", key))
                 .corner_radius(px(preset.style.radius.md))
                 .w_full()
                 .px(px(10.0))
@@ -101,7 +107,7 @@ pub(super) fn render_trace_section(
                 ),
         )
         .child(
-            NorelExpand::new(("chat-trace-expand", msg_id), expanded).child(
+            NorelExpand::new(("chat-trace-expand", key), expanded).child(
                 NorelSurface::new(SurfaceLevel::Low)
                     .w_full()
                     .p(px(10.0))
@@ -201,6 +207,7 @@ fn render_trace_step(
 }
 
 pub(super) fn render_code_snippet(
+    thread_id: u64,
     msg_id: u64,
     snippet: &CodeSnippet,
     copied: bool,
@@ -209,6 +216,7 @@ pub(super) fn render_code_snippet(
 ) -> AnyElement {
     let colors = &preset.style.colors;
     let mono = norel_mono_font(cx);
+    let key = scoped_key(thread_id, msg_id);
 
     NorelSurface::new(SurfaceLevel::Lowest)
         .w_full()
@@ -257,7 +265,7 @@ pub(super) fn render_code_snippet(
                         ),
                 )
                 .child(
-                    Button::new(("chat-copy-snippet", msg_id))
+                    Button::new(("chat-copy-snippet", key))
                         .xsmall()
                         .outline()
                         .icon(if copied {

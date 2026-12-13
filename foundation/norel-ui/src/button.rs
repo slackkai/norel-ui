@@ -375,6 +375,7 @@ impl RenderOnce for NorelButton {
                 this.cursor_not_allowed().opacity(0.48)
             });
 
+        let icon_fg = self.style.text.color.unwrap_or(paint.fg);
         layer.style().refine(&self.style);
         let layer = attach_button_contents(
             layer,
@@ -384,7 +385,7 @@ impl RenderOnce for NorelButton {
             self.children,
             self.trailing_icon,
             metrics.icon_px,
-            paint.fg,
+            icon_fg,
         );
         attach_button_overlays(layer, radius, paint.specular_rim, paint.bottom_rule)
     }

@@ -31,4 +31,4 @@ backend-gpui-pre = [
 [dependencies]
 gpui-kit.workspace = true
 norel-design.workspace = true
-norel-ui.workspace = true
+norel-ui = { workspace = true, features = ["demo-data"] }

@@ -31,6 +31,13 @@ pub struct StudioCliArgs {
     pub export_view: CodeView,
     pub export_registry: Option<PathBuf>,
     pub export_contract: Option<PathBuf>,
+    pub check_workspace: bool,
+    pub check_renderers: bool,
+    pub bench_interaction: Option<crate::bench::Scenario>,
+    pub bench_out: Option<PathBuf>,
+    pub bench_quick: bool,
+    pub bench_lite: bool,
+    pub visual_state: Option<crate::bench::Visual>,
     pub open_dialog: bool,
     pub open_sheet: bool,
     pub open_palette: bool,
@@ -50,6 +57,13 @@ impl Default for StudioCliArgs {
             export_view: CodeView::Rust,
             export_registry: None,
             export_contract: None,
+            check_workspace: false,
+            check_renderers: false,
+            bench_interaction: None,
+            bench_out: None,
+            bench_quick: false,
+            bench_lite: false,
+            visual_state: None,
             open_dialog: false,
             open_sheet: false,
             open_palette: false,
@@ -106,7 +120,39 @@ impl StudioCliArgs {
         parsed.config.requested_backdrop = overrides
             .backdrop
             .unwrap_or_else(|| preset.default_backdrop());
+        if let Some(visual) = parsed.visual_state {
+            parsed.page = visual.page();
+        }
+        parsed.validate_bench()?;
         Ok(parsed)
+    }
+
+    fn validate_bench(&self) -> Result<(), String> {
+        let replay = self.bench_interaction.is_some()
+            || self.bench_out.is_some()
+            || self.bench_quick
+            || self.bench_lite;
+        if !replay && self.visual_state.is_none() {
+            return Ok(());
+        }
+        if replay && (self.bench_interaction.is_none() || self.bench_out.is_none()) {
+            return Err("provide both --bench-interaction and --bench-out".into());
+        }
+        if self.check_workspace
+            || self.check_renderers
+            || self.export_contract.is_some()
+            || self.export_registry.is_some()
+            || (replay && (self.auto_exit_ms.is_some() || self.visual_state.is_some()))
+            || self.open_export
+            || self.open_palette
+            || self.open_sheet
+            || self.open_dialog
+        {
+            return Err(
+                "visual capture and interaction replay each need an exclusive window".into(),
+            );
+        }
+        Ok(())
     }
 
     /// Returns concise CLI usage help text.
@@ -120,12 +166,18 @@ impl StudioCliArgs {
            --theme <light|dark|oled>                                   Appearance mode (default: preset mode)\n  \
            --backdrop <opaque|mica|mica-alt|acrylic|vibrancy>          Window backdrop (default: preset)\n  \
            --density <compact|standard|comfortable>                    Density override (default: preset)\n  \
-           --page <colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge>  Initial page (default: workbench)\n  \
+           --page <colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge|workspace|markdown|graph|editor>  Initial page (default: workbench)\n  \
            --inspector <open|closed>                                   Right Inspector panel (default: open)\n  \
            --open-export                                               Open right drawer on Code & Contract\n  \
            --export-view <rust|props|toml|json>                        Initial Code & Contract view (default: rust)\n  \
            --export-registry <path>                                    Headless export of ComponentRegistry JSON and exit 0\n  \
            --export-contract <path>                                    Headless export of norel.toml for resolved preset and exit 0\n  \
+           --visual-state <E0|E1|E2|G0|G-Wire>                        Stage a deterministic Studio screenshot\n  \
+           --bench-interaction <S1|C1|G1> --bench-out <new.csv>        Replay scroll, caret or drag and record GPUI paints\n  \
+           --bench-lite                                                Skip detailed geometry sampling\n  \
+           --bench-quick                                               Short diagnostic replay (3 seconds)\n  \
+           --check-renderers                                           Verify native canvas, Markdown and editor input and exit\n  \
+           --check-workspace                                           Run native workspace lifecycle checks and exit\n  \
            --open-dialog                                               Open NorelRoot dialog on startup\n  \
            --open-sheet                                                Open NorelRoot sheet on startup\n  \
            --open-palette                                              Open NorelCommandPalette on startup\n  \
@@ -224,7 +276,7 @@ fn apply_cli_flag(
         "--page" => {
             let v = take_value(raw, idx, flag, inline_val)?;
             parsed.page = StudioPage::parse_slug(&v).ok_or_else(|| {
-                format!("invalid --page '{v}' (expected colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge)")
+                format!("invalid --page '{v}' (expected colors|materials|typography|motion|controls|navigation|lists|overlays|layout|workbench|settings|files|chat|knowledge|workspace|markdown|graph|editor)")
             })?;
         }
         _ => apply_window_and_export_flag(flag, inline_val, raw, idx, parsed)?,
@@ -256,6 +308,23 @@ fn apply_window_and_export_flag(
         "--export-contract" => {
             parsed.export_contract = Some(PathBuf::from(take_value(raw, idx, flag, inline_val)?));
         }
+        "--visual-state" => {
+            parsed.visual_state = Some(crate::bench::Visual::parse(&take_value(
+                raw, idx, flag, inline_val,
+            )?)?)
+        }
+        "--bench-interaction" => {
+            parsed.bench_interaction = Some(crate::bench::Scenario::parse(&take_value(
+                raw, idx, flag, inline_val,
+            )?)?)
+        }
+        "--bench-out" => {
+            parsed.bench_out = Some(PathBuf::from(take_value(raw, idx, flag, inline_val)?))
+        }
+        "--bench-quick" => parsed.bench_quick = true,
+        "--bench-lite" => parsed.bench_lite = true,
+        "--check-renderers" => parsed.check_renderers = true,
+        "--check-workspace" => parsed.check_workspace = true,
         "--open-dialog" => parsed.open_dialog = true,
         "--open-sheet" => parsed.open_sheet = true,
         "--open-palette" => parsed.open_palette = true,

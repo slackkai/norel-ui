@@ -1,0 +1,22 @@
+use norel_ui::NorelSurface;
+use norel_ui::gpui_kit::component::v_flex;
+use norel_ui::gpui_kit::{
+    Context, IntoElement, ParentElement as _, Render, Styled as _, Window, px,
+};
+
+pub struct Content;
+
+impl Content {
+    pub fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
+        Self
+    }
+}
+
+impl Render for Content {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .p(px(16.))
+            .child(NorelSurface::panel().p(px(16.)).child("Ready"))
+    }
+}

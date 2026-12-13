@@ -84,7 +84,7 @@ impl StudioShell {
             nav_query: String::new(),
             custom_seed_input: None,
             syncing_custom_seed_input: false,
-            patterns: LazyPatterns::default(),
+            patterns: LazyPatterns::with_visual(args.visual_state),
             demo: StudioDemoState::new(),
             subscriptions: Vec::new(),
         }
@@ -102,7 +102,9 @@ impl StudioShell {
     ) {
         self.inspector.capabilities.system_reduce_motion = cx.reduce_motion();
         self.apply_config(window, cx);
-        self.focus_handle.focus(window, cx);
+        if window.focused(cx).is_none() {
+            self.focus_handle.focus(window, cx);
+        }
 
         if open_dialog {
             self.trigger_dialog(window, cx);

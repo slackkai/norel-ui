@@ -50,14 +50,22 @@ pub struct FileBrowserPattern {
 }
 
 impl FileBrowserPattern {
-    /// Creates a new [`FileBrowserPattern`] seeded with the built-in ~200-entry demo tree.
+    /// Legacy demo when demo-data is enabled, otherwise an empty host view.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::demo(window, cx)
+        #[cfg(any(feature = "demo-data", test))]
+        {
+            Self::demo(window, cx)
+        }
+        #[cfg(not(any(feature = "demo-data", test)))]
+        {
+            Self::with_model(FileBrowserModel::from_nodes(Vec::new()), window, cx)
+        }
     }
 
     /// Creates a demo [`FileBrowserPattern`] seeded with the deterministic ~200-entry tree.
     #[must_use]
+    #[cfg(any(feature = "demo-data", test))]
     pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with_model(FileBrowserModel::new(), window, cx)
     }
@@ -71,6 +79,7 @@ impl FileBrowserPattern {
     ) -> Self {
         let filter_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .default_value(model.filter_query().to_owned())
                 .placeholder("Filter files by name, path, or kind (.rs, .wgsl, patterns)...")
         });
         let sub = cx.subscribe(&filter_input, |this, state, event: &InputEvent, cx| {
@@ -110,6 +119,23 @@ impl FileBrowserPattern {
         &self.model
     }
 
+    /// Refresh host data without replacing subscriptions or replaying selection events.
+    pub fn set_model(
+        &mut self,
+        model: FileBrowserModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev_selected = self.model.selected_id();
+        self.model = model;
+        let query = self.model.filter_query().to_owned();
+        if self.filter_input.read(cx).value().as_str() != query {
+            self.filter_input
+                .update(cx, |state, cx| state.set_value(query, window, cx));
+        }
+        self.sync_preview_fade(prev_selected);
+        cx.notify();
+    }
     /// Number of currently visible rows in the virtualized workspace file list.
     #[must_use]
     pub fn visible_count(&self) -> usize {
@@ -172,42 +198,6 @@ impl FileBrowserPattern {
             cb(&node, window, cx);
         }
         cx.notify();
-    }
-
-    fn render_preview_toggle(
-        &self,
-        narrow: bool,
-        ctrl_size: Size,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        if narrow {
-            Button::new("fb-open-sheet-preview")
-                .with_size(ctrl_size)
-                .outline()
-                .icon(IconName::PanelRightOpen)
-                .label("Preview")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    open_file_preview_sheet(this.model.selected_node().cloned(), window, cx);
-                }))
-        } else {
-            let open = self.preview_open;
-            Button::new("fb-toggle-preview")
-                .with_size(ctrl_size)
-                .outline()
-                .icon(if open {
-                    IconName::PanelRightClose
-                } else {
-                    IconName::PanelRightOpen
-                })
-                .child(NorelStableSlot::label(
-                    if open { "Hide Preview" } else { "Show Preview" },
-                    ["Hide Preview", "Show Preview"],
-                ))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_open = !this.preview_open;
-                    cx.notify();
-                }))
-        }
     }
 
     fn render_toolbar(
@@ -432,3 +422,6 @@ impl Render for FileBrowserPattern {
             )
     }
 }
+
+#[path = "file_browser_toggle.rs"]
+mod toggle;

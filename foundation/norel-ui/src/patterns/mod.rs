@@ -4,19 +4,26 @@
 mod chat_agent;
 mod chat_agent_composer;
 mod chat_agent_data;
+mod chat_stream;
+mod file_nodes;
+pub use chat_stream::{ChatStream, ChatSubmission};
+#[cfg(any(feature = "demo-data", test))]
 mod chat_agent_seed;
 mod chat_agent_sidebar;
 mod chat_agent_trace;
 mod chat_agent_view;
 mod file_browser;
+#[cfg(any(feature = "demo-data", test))]
 mod file_browser_catalog;
 mod file_browser_data;
 mod file_browser_preview;
 mod file_browser_rows;
+#[cfg(any(feature = "demo-data", test))]
 mod file_browser_seed;
 mod knowledge;
 mod knowledge_data;
 mod knowledge_panels;
+#[cfg(any(feature = "demo-data", test))]
 mod knowledge_seed;
 mod knowledge_toc;
 mod knowledge_view;
@@ -24,6 +31,7 @@ mod mini_workbench;
 mod mini_workbench_data;
 mod mini_workbench_inspector;
 mod mini_workbench_list;
+#[cfg(any(feature = "demo-data", test))]
 mod mini_workbench_overlays;
 mod mini_workbench_toolbar;
 mod pattern_chrome;
@@ -47,7 +55,7 @@ pub use knowledge_data::{
     CalloutTone, ChecklistItem, KnowledgeDoc, KnowledgeMode, KnowledgeModel, MarkdownBlock,
     TocHeading,
 };
-pub use mini_workbench::MiniWorkbench;
+pub use mini_workbench::{DiagnosticLabels, MiniWorkbench};
 pub use mini_workbench_data::{DiagnosticEntry, EventSeverity, FilterTab, WorkbenchChannel};
 pub use pattern_chrome::{
     CONTENT_FADE_MS, CONTENT_SETTLE_PX, PatternChromeMetrics, PatternCorners, PatternEdge,

@@ -282,6 +282,7 @@ fn render_tab(
                 .xsmall()
                 .ghost()
                 .icon(IconName::Close)
+                .text_color(fg)
                 .tab_stop(false)
                 .aria_label("Close panel")
                 .on_click(move |_, w, cx| {

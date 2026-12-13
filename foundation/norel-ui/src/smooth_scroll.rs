@@ -14,10 +14,10 @@ use std::time::Instant;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
 use gpui_kit::component::v_flex;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    Refineable as _, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, SpringState,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, Modifiers,
+    ParentElement, Refineable as _, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle,
+    SpringState, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use norel_design::spec::{BorderStyle, SpringSpec, StyleSpec};
 
@@ -33,7 +33,7 @@ const fn ss(position: f32, velocity: f32) -> SpringState {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct SmoothScrollState {
+pub(crate) struct SmoothScrollState {
     depth: SpringState,
     target_depth: f32,
     last_written_y: f32,
@@ -42,7 +42,7 @@ struct SmoothScrollState {
 }
 
 impl SmoothScrollState {
-    fn at(actual_y: f32, now: Instant) -> Self {
+    pub(crate) fn at(actual_y: f32, now: Instant) -> Self {
         let d = (-actual_y).max(0.0);
         Self {
             depth: ss(d, 0.0),
@@ -51,6 +51,19 @@ impl SmoothScrollState {
             active: false,
             updated_at: now,
         }
+    }
+
+    pub(crate) fn target_y(&self) -> Option<f32> {
+        self.active.then_some(-self.target_depth)
+    }
+
+    /// Editors follow a wheel reversal immediately, even in the middle of a long glide.
+    /// A pending glide at its destination still owns subsequent ticks in that direction.
+    pub(crate) fn editor_wheel(&mut self, y: f32, max: f32, dy: f32, now: Instant) -> bool {
+        if self.active && (self.target_depth + y) * dy > 0. {
+            *self = Self::at(y, now);
+        }
+        self.accumulate_wheel(y, max, dy, now) || self.active
     }
 
     fn accumulate_wheel(&mut self, actual_y: f32, max_y: f32, delta_y: f32, now: Instant) -> bool {
@@ -71,7 +84,7 @@ impl SmoothScrollState {
         true
     }
 
-    fn step(
+    pub(crate) fn step(
         &mut self,
         actual_y: f32,
         max_y: f32,
@@ -310,6 +323,23 @@ fn split_scroll_styles(mut inner: StyleRefinement) -> (StyleRefinement, StyleRef
     (outer, inner)
 }
 
+fn should_smooth_wheel(
+    dx: f32,
+    dy: f32,
+    modifiers: Modifiers,
+    reduce_motion: bool,
+    window_active: bool,
+) -> bool {
+    !reduce_motion
+        && window_active
+        && !modifiers.shift
+        && !modifiers.control
+        && !modifiers.platform
+        && !modifiers.alt
+        && dy.abs() >= dx.abs()
+        && dy != 0.0
+}
+
 fn tick_canvas(h: ScrollHandle, st: Entity<SmoothScrollState>, ms: Option<u32>) -> AnyElement {
     canvas(
         move |_, win, cx| {
@@ -365,7 +395,15 @@ impl RenderOnce for NorelSmoothScroll {
             .on_scroll(move |ev: &ScrollEvent, win, cx| {
                 let (y, t) = (f32::from(wh.offset().y), cx.background_executor().now());
                 match ev.delta {
-                    ScrollDelta::Lines(l) if !cx.reduce_motion() && win.is_window_active() => {
+                    ScrollDelta::Lines(l)
+                        if should_smooth_wheel(
+                            l.x,
+                            l.y,
+                            ev.modifiers,
+                            cx.reduce_motion(),
+                            win.is_window_active(),
+                        ) =>
+                    {
                         let dy = f32::from(win.line_height() * l.y);
                         let max_y = f32::from(wh.max_offset().y).max(0.0);
                         if ws.update(cx, |s, _| s.accumulate_wheel(y, max_y, dy, t)) {

@@ -1,4 +1,4 @@
-//! Shared GPUI color conversion, density sizing, and 6-language typographic helpers for Studio.
+//! Shared GPUI color conversion, density sizing, and 8-language typographic helpers for Studio.
 
 use gpui_kit::component::{IconName, Size, h_flex, v_flex};
 use gpui_kit::{
@@ -22,7 +22,7 @@ pub const fn control_size(density: Density) -> Size {
     }
 }
 
-/// Cycles through all 6 built-in Norel [`PresetId`] variants in canonical display order.
+/// Cycles through all 8 built-in Norel [`PresetId`] variants in canonical display order.
 #[must_use]
 pub const fn next_preset(current: PresetId) -> PresetId {
     current.cycle()
@@ -67,11 +67,15 @@ pub const fn page_icon(page: StudioPage) -> IconName {
         StudioPage::Patterns(PatternsPage::Settings) => IconName::Settings,
         StudioPage::Patterns(PatternsPage::Files) => IconName::FolderOpen,
         StudioPage::Patterns(PatternsPage::Chat) => IconName::Bot,
+        StudioPage::Patterns(PatternsPage::Editor) => IconName::SquareTerminal,
+        StudioPage::Patterns(PatternsPage::Graph) => IconName::Network,
+        StudioPage::Patterns(PatternsPage::Markdown) => IconName::FileText,
+        StudioPage::Patterns(PatternsPage::Workspace) => IconName::PanelRight,
         StudioPage::Patterns(PatternsPage::Knowledge) => IconName::BookOpen,
     }
 }
 
-/// Adaptive Studio page header morphing across all 6 [`ShellLayoutKind`] worlds: editorial serif
+/// Adaptive Studio page header morphing across all 8 presets' [`ShellLayoutKind`] worlds: editorial serif
 /// rules on `Paper`, machined anodized header seams on `Tactile`, bold `2px` ink rules and
 /// extra-bold geometric headings on `Swiss`, and crisp sans headers across `Precision`, `Tonal`,
 /// and `Atmosphere`.
@@ -174,7 +178,7 @@ pub fn render_page_header(title: &str, subtitle: &str, preset: &DesignPreset) ->
     }
 }
 
-/// Adaptive section label morphing typographic accent and font family across all 6 design presets.
+/// Adaptive section label morphing typographic accent and font family across all 8 design presets.
 pub struct SectionLabel {
     label: SharedString,
     caption_px: f32,

@@ -8,7 +8,7 @@ Authoritative quick-start for building desktop applications with `norel-design` 
 
 ```text
 Your Desktop App (uses norel.toml + NorelApp)
-  -> norel-ui      (GPUI adaptation: NorelApp, NorelRoot, 6-channel Theme sync, 63 components/patterns)
+  -> norel-ui      (GPUI adaptation: NorelApp, NorelRoot, 6-channel Theme sync, 69 components/patterns)
   -> norel-design  (Zero-UI pure-Rust kernel: 8 presets, HCT color math, tokens, ComponentRegistry, DesignContract)
 ```
 
@@ -17,6 +17,16 @@ Your Desktop App (uses norel.toml + NorelApp)
 - **Override precedence**: Global `DesignPreset` -> Local `NorelScope` (`NorelScopeBox` + `.scope(sc)`) -> Preset component defaults -> Instance / GPUI `Styled` overrides.
 
 ---
+
+## Starting a host project
+
+Run `cargo run -p norel -- init ../my-tool --layout workspace --preset precision` from the checkout. Omit `--layout workspace` for a single content view or use `--layout graph` for the node editor. From the generated directory run `cargo run -- --check` and `cargo run`. Keep the local path to the Norel checkout in sync (zero `[patch.crates-io]` overrides).
+
+Create views once. Use `NorelPanel` with unique keys, seed a dock, then retain `NorelWorkspace::attach` in the host. The host stores validated layout JSON separately from its documents. Use `with_entries` or `with_model` for real data. See the [host API guide](../modules/10-slice5-workspace.md) for streaming and settings confirmation.
+
+For [source editing](../modules/12-slice7-code-editor.md), retain one `Entity<NorelCodeEditor>` per buffer. Pick a mode with `CodeLanguage::detect(path)`. Use `NorelCodeEditor::toolbar`, `framed(false)`, `set_zoom_percent`, `set_folded`/`fold_at_cursor`, and `find` as needed. Handle `CodeEditorEvent::SaveRequested(snapshot)` and call `mark_saved` with the same snapshot on success. Use `load` only to replace a document and reset its history.
+
+For [documents and graphs](../modules/11-slice6-rendering.md), use `NorelMarkdown::from_state` to stream into a retained `MarkdownState`. Route external links and images through host handlers. For a custom surface keep `CanvasViewport` on the host and pass `CanvasInput` to its `handle` method (use `.decoration(...)` for passive full-viewport layers). Use `NorelNodeEditor` for port editing. Store the `GraphDocument` on `GraphEvent::Changed` and handle execution outside the UI library.
 
 ## 2. Minimal `NorelApp` + `norel.toml` Boot
 
@@ -82,17 +92,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 4. Component Registry & Studio CLI Workflow
 
-`ComponentRegistry::builtin()` exposes all **63** public `norel_ui` components, overlays, motion/layout primitives, patterns, and app-shell facades as static pure-Rust metadata:
+`ComponentRegistry::builtin()` exposes all **69** public `norel_ui` components, overlays, motion/layout primitives, patterns, and app-shell facades as static pure-Rust metadata:
 
 | Group | Registry IDs (category · Studio page) |
 | --- | --- |
+| Code editor (Slice 7) | `code-editor` (Inputs) on `editor` |
+| Documents and graphs (Slice 6) | `markdown` (DataDisplay) on `markdown`, `canvas` and `node-editor` (MotionLayout) on `graph` |
+| Workspace (Slice 5) | `panel` and `workspace` (MotionLayout) on `workspace` |
 | Heavy desktop (Slice 4B) | `rating` (Controls), `calendar-frame`, `date-picker`, `time-field`, `color-picker` (Inputs) · `controls`; `pagination` (Navigation), `diff-frame`, `accordion` (DataDisplay) · `lists`; `hover-card` (Overlays) · `overlays`; `dock-skin` (MotionLayout, `NorelDockSkin` + `NorelDockFrame`) · `layout` |
 
 - **Query in Rust**:
   - `ComponentRegistry::builtin().search("tab")` — ranked case-insensitive lookup (`id` exact > prefix > `name` > metadata).
   - `.find("button")`, `.by_category(RegistryCategory::Patterns)`, `.for_studio_page("controls")`.
 - **Headless CLI export (exit 0, no window)**:
-  - `cargo run -p norel-studio -- --export-registry target/registry.json` — dumps all 63 entries (props, `a11y_role`, `keyboard_nav`, `supports_scope`, `recommended_compositions`, `example_rust`).
+  - `cargo run -p norel-studio -- --export-registry target/registry.json` — dumps all 69 entries (props, `a11y_role`, `keyboard_nav`, `supports_scope`, `recommended_compositions`, `example_rust`).
   - `cargo run -p norel-studio -- --export-contract norel.toml --preset ceramic` — generates canonical schema v1 `norel.toml`.
 - **Interactive inspection**: `cargo run -p norel-studio -- --open-export --export-view rust|props|toml|json` (or `Ctrl/Cmd+Shift+E` in Studio for the `Code & Contract` drawer).
 - **Composition workflow**: start from one of the 5 `Patterns` (`mini-workbench`, `settings-pattern`, `file-browser-pattern`, `chat-agent-pattern`, `knowledge-pattern`), follow `recommended_compositions`, and build from verbatim `example_rust` expressions.
@@ -152,4 +165,5 @@ Run this loop after every contract or UI edit until every gate passes with zero 
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
    cargo test -p norel-ui --no-default-features --features backend-gpui-pre
+   cargo check -p norel-studio --no-default-features --features backend-gpui-pre
    ```

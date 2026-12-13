@@ -6,115 +6,7 @@ use gpui_kit::SharedString;
 use super::file_browser_catalog::{TIMESTAMPS, WORKSPACE_GROUPS};
 use super::file_browser_data::{FileKind, FileNode};
 
-impl FileNode {
-    /// Convenience constructor for a caller-supplied folder node.
-    #[must_use]
-    pub fn folder(
-        id: usize,
-        parent: Option<usize>,
-        name: impl Into<SharedString>,
-        full_path: impl Into<SharedString>,
-    ) -> Self {
-        Self {
-            id,
-            parent,
-            name: name.into(),
-            full_path: full_path.into(),
-            is_dir: true,
-            kind: FileKind::Folder,
-            size_bytes: 0,
-            size_label: SharedString::from("—"),
-            modified_order: 0,
-            modified_label: SharedString::from("—"),
-            line_count: 0,
-            child_count: 0,
-            snippet: SharedString::from("// Directory container"),
-            children: Vec::new(),
-        }
-    }
-
-    /// Convenience constructor for a caller-supplied file node.
-    #[must_use]
-    pub fn file(
-        id: usize,
-        parent: Option<usize>,
-        name: impl Into<SharedString>,
-        full_path: impl Into<SharedString>,
-        size_bytes: u64,
-        modified_label: impl Into<SharedString>,
-        snippet: impl Into<SharedString>,
-    ) -> Self {
-        let name = name.into();
-        let kind = FileKind::from_filename(name.as_ref());
-        let snippet = snippet.into();
-        let line_count = snippet.lines().count().max(1) as u32;
-        Self {
-            id,
-            parent,
-            name,
-            full_path: full_path.into(),
-            is_dir: false,
-            kind,
-            size_bytes,
-            size_label: format_size(size_bytes),
-            modified_order: id as u32,
-            modified_label: modified_label.into(),
-            line_count,
-            child_count: 0,
-            snippet,
-            children: Vec::new(),
-        }
-    }
-}
-
-pub(super) fn normalize_custom_nodes(mut nodes: Vec<FileNode>) -> Vec<FileNode> {
-    if nodes.is_empty() {
-        nodes.push(FileNode::folder(0, None, "workspace", "workspace"));
-    } else if !(nodes[0].is_dir && nodes[0].parent.is_none()) {
-        let mut shifted = Vec::with_capacity(nodes.len() + 1);
-        shifted.push(FileNode::folder(0, None, "workspace", "workspace"));
-        for mut node in nodes {
-            node.id = node.id.saturating_add(1);
-            node.parent = Some(node.parent.map_or(0, |p| p.saturating_add(1)));
-            for child in &mut node.children {
-                *child = child.saturating_add(1);
-            }
-            shifted.push(node);
-        }
-        nodes = shifted;
-    }
-    let len = nodes.len();
-    for (ix, node) in nodes.iter_mut().enumerate() {
-        node.id = ix;
-        node.children.retain(|&c| c < len && c != ix);
-    }
-    for ix in 0..len {
-        if let Some(parent) = nodes[ix].parent
-            && parent < len
-            && parent != ix
-            && !nodes[parent].children.contains(&ix)
-        {
-            nodes[parent].children.push(ix);
-        }
-    }
-    for id in (0..len).rev() {
-        if !nodes[id].is_dir {
-            continue;
-        }
-        let kids = nodes[id].children.clone();
-        nodes[id].child_count = kids.len();
-        if nodes[id].size_bytes == 0 && !kids.is_empty() {
-            let total: u64 = kids
-                .iter()
-                .map(|&cid| nodes[cid].size_bytes)
-                .fold(0, u64::saturating_add);
-            nodes[id].size_bytes = total;
-            nodes[id].size_label = format_size(total);
-        }
-    }
-    nodes
-}
-
+use super::file_nodes::format_size;
 pub(super) fn build_workspace_nodes() -> Vec<FileNode> {
     let mut nodes = vec![make_dir_node(0, None, "workspace", "workspace")];
     for &(dir_path, files) in WORKSPACE_GROUPS {
@@ -238,16 +130,6 @@ pub(super) fn finalize_directory_aggregates(nodes: &mut [FileNode]) {
         nodes[id].modified_order = max_mod;
         nodes[id].modified_label =
             SharedString::from(TIMESTAMPS[(max_mod as usize).min(TIMESTAMPS.len() - 1)]);
-    }
-}
-
-pub(super) fn format_size(bytes: u64) -> SharedString {
-    if bytes < 1024 {
-        SharedString::from(format!("{bytes} B"))
-    } else if bytes < 1024 * 1024 {
-        SharedString::from(format!("{:.1} KB", bytes as f64 / 1024.0))
-    } else {
-        SharedString::from(format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0)))
     }
 }
 

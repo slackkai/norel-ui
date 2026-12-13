@@ -48,6 +48,7 @@ pub(super) fn render_list_pane(
                     visible_ix,
                     entry_ix,
                     entry,
+                    this.labels_for(entry),
                     selected,
                     row_h,
                     &preset_snapshot,
@@ -169,6 +170,7 @@ fn render_virtual_row(
     visible_ix: usize,
     entry_ix: usize,
     entry: DiagnosticEntry,
+    labels: super::DiagnosticLabels,
     selected: bool,
     row_height: f32,
     preset: &DesignPreset,
@@ -195,7 +197,7 @@ fn render_virtual_row(
     let (sev_bg, sev_fg) = severity_colors(entry.severity, preset);
 
     div()
-        .id(("wb-row", entry.seq as usize))
+        .id(("wb-row", entry_ix))
         .h(px(row_height))
         .w_full()
         .min_w(px(0.0))
@@ -232,10 +234,10 @@ fn render_virtual_row(
             88.0,
             mono_font.clone(),
             muted,
-            entry.module(),
+            labels.module,
             MonoCellStyle::Clipped,
         ))
-        .child(render_message_cell(entry.message(), fg))
+        .child(render_message_cell(labels.message, fg))
         .child(render_mono_cell(
             52.0,
             mono_font.clone(),
@@ -292,7 +294,7 @@ fn render_mono_cell(
     cell.whitespace_nowrap().child(text)
 }
 
-fn render_message_cell(message: &'static str, fg: gpui_kit::Hsla) -> impl IntoElement {
+fn render_message_cell(message: SharedString, fg: gpui_kit::Hsla) -> impl IntoElement {
     div()
         .flex_1()
         .min_w(px(0.0))

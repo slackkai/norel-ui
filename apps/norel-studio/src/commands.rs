@@ -32,7 +32,7 @@ pub enum StudioCommandIntent {
 }
 
 /// Builds the full Norel Studio [`CommandRegistry`] used for global keybinding registration
-/// and command search: standard suite actions + all 14 pages, 8 presets, 3 theme modes,
+/// and command search: standard suite actions + all 18 pages, 8 presets, 3 theme modes,
 /// backdrop materials, 8 curated seeds, 3 densities, and Code & Contract commands.
 #[must_use]
 pub fn build_studio_command_registry() -> CommandRegistry {
@@ -305,6 +305,10 @@ const fn page_cjk_keywords(page: StudioPage) -> &'static [&'static str] {
         StudioPage::Patterns(PatternsPage::Settings) => &["设置", "偏好"],
         StudioPage::Patterns(PatternsPage::Files) => &["文件", "浏览器", "目录"],
         StudioPage::Patterns(PatternsPage::Chat) => &["对话", "聊天", "智能体"],
+        StudioPage::Patterns(PatternsPage::Editor) => &["代码", "编辑器", "语法高亮", "查找替换"],
+        StudioPage::Patterns(PatternsPage::Graph) => &["节点", "画布", "工作流", "连线"],
+        StudioPage::Patterns(PatternsPage::Markdown) => &["富文本", "预览", "文档"],
+        StudioPage::Patterns(PatternsPage::Workspace) => &["窗口", "布局"],
         StudioPage::Patterns(PatternsPage::Knowledge) => &["知识库", "笔记", "文档"],
     }
 }

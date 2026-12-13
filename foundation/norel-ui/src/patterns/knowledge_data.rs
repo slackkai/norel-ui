@@ -1,6 +1,7 @@
 //! Pure-Rust document tree, live bilingual search, Markdown parsing, TOC extraction,
 //! reading statistics, and interactive checklist state for [`super::KnowledgePattern`].
 
+#[cfg(any(feature = "demo-data", test))]
 use super::knowledge_seed::seeded_docs;
 
 /// Active presentation mode for [`super::KnowledgePattern`].
@@ -90,6 +91,7 @@ pub struct KnowledgeModel {
 impl KnowledgeModel {
     /// Seeds realistic English + 中文 design and engineering notes across 3 notebooks.
     #[must_use]
+    #[cfg(any(feature = "demo-data", test))]
     pub fn new_seeded() -> Self {
         Self::from_docs(seeded_docs())
     }
@@ -116,6 +118,10 @@ impl KnowledgeModel {
         self.docs.iter().find(|d| d.id == self.active_doc_id)
     }
 
+    #[must_use]
+    pub fn query(&self) -> &str {
+        &self.query
+    }
     pub fn set_query(&mut self, query: impl Into<String>) {
         self.query = query.into();
     }

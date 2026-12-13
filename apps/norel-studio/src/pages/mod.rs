@@ -3,9 +3,15 @@
 pub mod components;
 mod demo_state;
 mod desktop_state;
+mod editor_lab;
 pub mod foundations;
+mod graph_lab;
+mod markdown_lab;
 pub mod mixer_state;
 pub mod patterns;
+pub(crate) mod render_check;
+mod workspace;
+pub(crate) use workspace::verify_windows;
 
 use std::rc::Rc;
 

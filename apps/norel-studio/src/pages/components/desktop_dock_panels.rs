@@ -2,15 +2,14 @@
 
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Div, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
 };
 use norel_design::DesignPreset;
-use norel_ui::upstream::{
-    BasePanel, DiffState, DockArea, DockLayout, DockPlacement, Panel, PanelEvent, panel_handle,
-};
+use norel_ui::upstream::{DiffState, DockArea, DockLayout, DockPlacement};
 use norel_ui::{
-    NorelBadge, NorelBadgeVariant as BV, NorelDiffFrame, active_design_preset, norel_mono_font,
+    NorelBadge, NorelBadgeVariant as BV, NorelDiffFrame, NorelPanel, active_design_preset,
+    norel_mono_font,
 };
 
 use crate::theme_ext::{color_with_alpha, rgba_hsla};
@@ -46,67 +45,6 @@ impl DockDemoKind {
             Self::Preview => ("studio-dock-preview", "Preview"),
             Self::Inspector => ("studio-dock-inspector", "Inspector"),
             Self::Output => ("studio-dock-output", "Output"),
-        }
-    }
-}
-
-/// Interactive dockable panel for the Studio `Layout Primitives` workspace showcase.
-pub struct StudioDockPanel {
-    kind: DockDemoKind,
-    focus: FocusHandle,
-    diff: Option<Entity<DiffState>>,
-}
-
-impl StudioDockPanel {
-    fn new(kind: DockDemoKind, diff: Option<Entity<DiffState>>, cx: &mut Context<Self>) -> Self {
-        Self {
-            kind,
-            focus: cx.focus_handle(),
-            diff,
-        }
-    }
-}
-
-impl EventEmitter<PanelEvent> for StudioDockPanel {}
-
-impl Focusable for StudioDockPanel {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl BasePanel for StudioDockPanel {
-    fn panel_name(&self) -> &'static str {
-        self.kind.meta().0
-    }
-}
-
-impl Panel for StudioDockPanel {
-    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        Some(self.kind.meta().1.into())
-    }
-
-    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        self.kind.meta().1
-    }
-
-    fn inner_padding(&self, _cx: &App) -> bool {
-        // Explorer paints its own edge-to-edge row highlights; every other panel takes the
-        // skin's token inset so content aligns with its header label.
-        !matches!(self.kind, DockDemoKind::Explorer)
-    }
-}
-
-impl Render for StudioDockPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let mono = norel_mono_font(cx);
-        match self.kind {
-            DockDemoKind::Explorer => render_explorer_panel(&preset, &mono).into_any_element(),
-            DockDemoKind::Editor => render_editor_panel(self.diff.as_ref(), &preset),
-            DockDemoKind::Preview => render_preview_panel(&preset, &mono).into_any_element(),
-            DockDemoKind::Inspector => render_inspector_panel(&preset, &mono).into_any_element(),
-            DockDemoKind::Output => render_output_panel(&preset, &mono).into_any_element(),
         }
     }
 }
@@ -284,13 +222,30 @@ pub fn seed_studio_dock(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mk = |kind, d, cx: &mut App| cx.new(|cx| StudioDockPanel::new(kind, d, cx));
+    let mk = |kind: DockDemoKind, d: Option<Entity<DiffState>>, cx: &mut App| {
+        let (key, title) = kind.meta();
+        NorelPanel::new(key, title, cx, move |_, cx| {
+            let preset = active_design_preset(cx);
+            let mono = norel_mono_font(cx);
+            match kind {
+                DockDemoKind::Explorer => render_explorer_panel(&preset, &mono).into_any_element(),
+                DockDemoKind::Editor => render_editor_panel(d.as_ref(), &preset),
+                DockDemoKind::Preview => render_preview_panel(&preset, &mono).into_any_element(),
+                DockDemoKind::Inspector => {
+                    render_inspector_panel(&preset, &mono).into_any_element()
+                }
+                DockDemoKind::Output => render_output_panel(&preset, &mono).into_any_element(),
+            }
+        })
+        .padded(!matches!(kind, DockDemoKind::Explorer))
+        .mount(cx)
+    };
     let editor = mk(DockDemoKind::Editor, Some(diff.clone()), cx);
     let preview = mk(DockDemoKind::Preview, None, cx);
     let center = DockLayout::h_split().child(
         DockLayout::tabs()
-            .panel_view(panel_handle(editor), cx)
-            .panel_view(panel_handle(preview), cx),
+            .panel_view(editor, cx)
+            .panel_view(preview, cx),
         None,
     );
     // Side docks sized so `src/workspace/layout.rs`-class paths and `Card: Borderless Tonal`
@@ -302,7 +257,7 @@ pub fn seed_studio_dock(
     ]
     .map(|(placement, kind, size)| {
         let panel = mk(kind, None, cx);
-        let layout = DockLayout::tabs().panel_view(panel_handle(panel), cx);
+        let layout = DockLayout::tabs().panel_view(panel, cx);
         (placement, layout, px(size))
     });
 

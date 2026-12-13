@@ -9,7 +9,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["backend-gpui-fast"]
+default = ["backend-gpui-fast", "demo-data"]
+# Legacy new()/demo() examples. Hosts can omit this feature, as the starter does.
+demo-data = []
 backend-gpui-fast = [
     "gpui-kit/gpui-fast",
     "gpui-kit/component",
@@ -22,6 +24,8 @@ backend-gpui-pre = [
 ]
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 gpui-kit.workspace = true
 norel-design.workspace = true
 

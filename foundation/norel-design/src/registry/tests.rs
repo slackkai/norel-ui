@@ -12,11 +12,11 @@ fn is_kebab_id(id: &str) -> bool {
 }
 
 #[test]
-fn builtin_has_63_unique_valid_entries_in_category_order() {
+fn builtin_has_69_unique_valid_entries_in_category_order() {
     let reg = ComponentRegistry::builtin();
     assert_eq!(reg.schema_version, 1);
     assert_eq!(reg.norel_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(reg.len(), 63);
+    assert_eq!(reg.len(), 69);
     assert!(!reg.is_empty());
 
     let mut seen_ids = HashSet::with_capacity(reg.len());
@@ -80,11 +80,11 @@ fn categories_and_compositions_are_complete_and_valid() {
     let reg = ComponentRegistry::builtin();
     let expected_counts = [
         (RegistryCategory::Controls, 9),
-        (RegistryCategory::Inputs, 10),
+        (RegistryCategory::Inputs, 11),
         (RegistryCategory::Navigation, 7),
-        (RegistryCategory::DataDisplay, 13),
+        (RegistryCategory::DataDisplay, 14),
         (RegistryCategory::Overlays, 8),
-        (RegistryCategory::MotionLayout, 9),
+        (RegistryCategory::MotionLayout, 13),
         (RegistryCategory::Patterns, 5),
         (RegistryCategory::AppShell, 2),
     ];
@@ -101,7 +101,7 @@ fn categories_and_compositions_are_complete_and_valid() {
         assert_eq!(json_slug, format!("\"{}\"", cat.slug()));
         assert!(!cat.label().is_empty());
     }
-    assert_eq!(sum, 63);
+    assert_eq!(sum, 69);
     assert_eq!(reg.by_category(RegistryCategory::Patterns).len(), 5);
 
     for entry in &reg.components {
@@ -144,8 +144,8 @@ fn find_page_filter_and_search_ranking_work() {
     assert!(reg.for_studio_page("colors").is_empty());
     assert!(reg.for_studio_page("").is_empty());
 
-    assert_eq!(reg.search("").len(), 63);
-    assert_eq!(reg.search("   ").len(), 63);
+    assert_eq!(reg.search("").len(), 69);
+    assert_eq!(reg.search("   ").len(), 69);
 
     let tab_hits = reg.search("tab");
     assert!(!tab_hits.is_empty());
@@ -166,7 +166,7 @@ fn find_page_filter_and_search_ranking_work() {
 }
 
 #[test]
-fn json_export_roundtrips_with_63_components() {
+fn json_export_roundtrips_with_69_components() {
     let reg = ComponentRegistry::builtin();
     let Ok(json) = reg.to_json_pretty() else {
         panic!("registry JSON export failed");
@@ -182,7 +182,7 @@ fn json_export_roundtrips_with_63_components() {
     let Some(arr) = val["components"].as_array() else {
         panic!("components field must be a JSON array");
     };
-    assert_eq!(arr.len(), 63);
+    assert_eq!(arr.len(), 69);
 
     let Some(first) = reg.find("button") else {
         panic!("button entry missing");
@@ -198,7 +198,7 @@ fn json_export_roundtrips_with_63_components() {
 }
 
 #[test]
-fn frozen_63_ids_canonical_order_and_scoring_precedence() {
+fn frozen_69_ids_canonical_order_and_scoring_precedence() {
     let reg = ComponentRegistry::builtin();
     let expected_ids = [
         "button",
@@ -220,6 +220,7 @@ fn frozen_63_ids_canonical_order_and_scoring_precedence() {
         "date-picker",
         "time-field",
         "color-picker",
+        "code-editor",
         "tabs",
         "nav-rail",
         "titlebar",
@@ -240,6 +241,7 @@ fn frozen_63_ids_canonical_order_and_scoring_precedence() {
         "chart-card",
         "diff-frame",
         "accordion",
+        "markdown",
         "dialog",
         "sheet",
         "popover",
@@ -257,6 +259,10 @@ fn frozen_63_ids_canonical_order_and_scoring_precedence() {
         "inset-frame",
         "split-layout",
         "dock-skin",
+        "workspace",
+        "panel",
+        "canvas",
+        "node-editor",
         "mini-workbench",
         "settings-pattern",
         "file-browser-pattern",

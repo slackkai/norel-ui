@@ -102,25 +102,35 @@ pub(super) fn render_empty_filter(
         .justify_center()
         .gap(px(8.0))
         .child(
-            Icon::new(IconName::Search)
-                .size(px(20.0))
-                .text_color(rgba_to_hsla(c.on_surface_muted)),
+            Icon::new(if query.trim().is_empty() {
+                IconName::FolderOpen
+            } else {
+                IconName::Search
+            })
+            .size(px(20.0))
+            .text_color(rgba_to_hsla(c.on_surface_muted)),
         )
         .child(
             div()
                 .text_size(px(preset.style.typography.body_px))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgba_to_hsla(c.on_surface))
-                .child(format!("No files matching \"{}\"", query.trim())),
+                .child(if query.trim().is_empty() {
+                    "No files to display".to_owned()
+                } else {
+                    format!("No files matching \"{}\"", query.trim())
+                }),
         )
-        .child(
-            Button::new("fb-clear-filter")
-                .with_size(density_control_size(preset.style.density))
-                .outline()
-                .icon(IconName::Close)
-                .label("Clear Filter")
-                .on_click(cx.listener(|this, _, window, cx| this.clear_filter(window, cx))),
-        )
+        .when(!query.trim().is_empty(), |view| {
+            view.child(
+                Button::new("fb-clear-filter")
+                    .with_size(density_control_size(preset.style.density))
+                    .outline()
+                    .icon(IconName::Close)
+                    .label("Clear Filter")
+                    .on_click(cx.listener(|this, _, window, cx| this.clear_filter(window, cx))),
+            )
+        })
 }
 
 pub(super) fn render_table_header(

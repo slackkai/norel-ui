@@ -45,11 +45,17 @@ pub(super) fn render_toolbar(
     let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
     let mono_font = norel_mono_font(cx);
     let total = wb.total_rows();
-    let max_sample = format!("{total} / {total} · 9999 scrolls");
+    let max_sample = if wb.demo {
+        format!("{total} / {total} · 9999 scrolls")
+    } else {
+        format!("{total} / {total}")
+    };
     let corners = if chrome.panel_gap > 0.0 {
         PatternCorners::ALL
-    } else {
+    } else if wb.demo {
         PatternCorners::TOP_RIGHT
+    } else {
+        PatternCorners::TOP
     };
     let bar = apply_corner_radii(
         div().bg(pattern_chrome_bg(
@@ -93,13 +99,21 @@ pub(super) fn render_toolbar(
                 )
                 .child(
                     NorelStableSlot::label(
-                        format!(
-                            "{:5} / {} · {} scrolls",
-                            wb.filtered_len(),
-                            total,
-                            wb.background_scroll_events()
-                        ),
-                        [max_sample.as_str(), "10000 / 10000 · 9999 scrolls"],
+                        if wb.demo {
+                            format!(
+                                "{:5} / {} · {} scrolls",
+                                wb.filtered_len(),
+                                total,
+                                wb.background_scroll_events()
+                            )
+                        } else {
+                            format!("{} / {total}", wb.filtered_len())
+                        },
+                        if wb.demo {
+                            [max_sample.as_str(), "10000 / 10000 · 9999 scrolls"]
+                        } else {
+                            [max_sample.as_str(), "9999 / 9999"]
+                        },
                     )
                     .end()
                     .font_family(mono_font)
@@ -143,17 +157,19 @@ fn render_toolbar_actions(
             compact_label,
             cx,
         ))
-        .child(
-            Button::new("wb-new-task")
-                .with_size(ctrl_size)
-                .primary()
-                .icon(IconName::Plus)
-                .label("New Task")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_action_dialog(window, cx);
-                })),
-        )
-        .when(!narrow, |this| {
+        .when(wb.demo, |d| {
+            d.child(
+                Button::new("wb-new-task")
+                    .with_size(ctrl_size)
+                    .primary()
+                    .icon(IconName::Plus)
+                    .label("New Task")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_action_dialog(window, cx);
+                    })),
+            )
+        })
+        .when(!narrow && wb.demo, |this| {
             this.child(
                 Button::new("wb-settings-sheet")
                     .with_size(ctrl_size)
@@ -165,16 +181,18 @@ fn render_toolbar_actions(
                     })),
             )
         })
-        .child(
-            Button::new("wb-push-toast")
-                .with_size(ctrl_size)
-                .ghost()
-                .icon(IconName::Bell)
-                .label("Notify")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.notify_stream_status(window, cx);
-                })),
-        )
+        .when(wb.demo, |d| {
+            d.child(
+                Button::new("wb-push-toast")
+                    .with_size(ctrl_size)
+                    .ghost()
+                    .icon(IconName::Bell)
+                    .label("Notify")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.notify_stream_status(window, cx);
+                    })),
+            )
+        })
 }
 
 fn render_pinned_only_toggle(

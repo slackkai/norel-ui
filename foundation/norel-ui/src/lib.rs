@@ -40,6 +40,12 @@ mod bars_style;
 pub mod button;
 mod button_style;
 pub mod callout;
+pub mod graph;
+pub use graph::{
+    GraphDocument, GraphEdit, GraphError, GraphEvent, GraphLink, GraphNode, GraphSelection,
+    NorelNodeEditor,
+};
+pub mod canvas;
 pub mod chart_card;
 pub mod color_picker;
 pub mod command_palette;
@@ -55,6 +61,8 @@ pub mod dock_skin;
 mod dock_skin_style;
 mod dock_tabs;
 pub mod drawer_reveal;
+pub mod editor;
+pub use editor::{CodeEditorEvent, CodeLanguage, CodeSnapshot, LineCommand, NorelCodeEditor};
 pub mod empty_state;
 pub mod expand;
 pub mod extras;
@@ -75,6 +83,8 @@ mod input_frame_style;
 pub mod kbd;
 pub mod keymap_bridge;
 pub mod layout;
+pub use canvas::{CanvasInput, CanvasPoint, CanvasViewport, NorelCanvas};
+pub mod markdown;
 pub mod menu;
 pub mod nav_rail;
 mod nav_rail_hardware_swiss;
@@ -108,6 +118,9 @@ mod theme_fonts;
 pub mod titlebar;
 pub mod upstream;
 pub mod windows_manifest;
+pub use markdown::{MarkdownState, NorelMarkdown, TaskToggleEvent, update_markdown_task};
+pub mod workspace;
+pub use workspace::{NorelPanel, NorelWorkspace, WorkspaceError, WorkspaceSnapshot};
 
 pub use gpui_kit;
 pub use norel_design;
@@ -164,13 +177,14 @@ pub use overlays::{
     norel_sheet_leading_edge,
 };
 pub use patterns::{
-    AgentMode, CalloutTone, ChatAgentModel, ChatAgentPattern, ChatMessage, ChatThread,
-    ChecklistItem, CodeSnippet, DiagnosticEntry, EventSeverity, FileBrowserModel,
-    FileBrowserPattern, FileKind, FileNode, FileSortKey, FilterTab, KnowledgeDoc, KnowledgeMode,
-    KnowledgeModel, KnowledgePattern, MarkdownBlock, MessageRole, MiniWorkbench,
-    NARROW_PATTERN_BREAKPOINT_PX, SettingDescriptor, SettingId, SettingKind, SettingValue,
-    SettingsCategory, SettingsModel, SettingsPattern, SortDirection, TocHeading, ToolStepStatus,
-    ToolTraceStep, WIDE_AUX_BREAKPOINT_PX, WorkbenchChannel, is_narrow_stage, is_wide_aux_stage,
+    AgentMode, CalloutTone, ChatAgentModel, ChatAgentPattern, ChatMessage, ChatStream,
+    ChatSubmission, ChatThread, ChecklistItem, CodeSnippet, DiagnosticEntry, DiagnosticLabels,
+    EventSeverity, FileBrowserModel, FileBrowserPattern, FileKind, FileNode, FileSortKey,
+    FilterTab, KnowledgeDoc, KnowledgeMode, KnowledgeModel, KnowledgePattern, MarkdownBlock,
+    MessageRole, MiniWorkbench, NARROW_PATTERN_BREAKPOINT_PX, SettingDescriptor, SettingId,
+    SettingKind, SettingValue, SettingsCategory, SettingsModel, SettingsPattern, SortDirection,
+    TocHeading, ToolStepStatus, ToolTraceStep, WIDE_AUX_BREAKPOINT_PX, WorkbenchChannel,
+    is_narrow_stage, is_wide_aux_stage,
 };
 pub use patterns::{
     PatternChromeMetrics, PatternCorners, PatternEdge, PatternInset, PatternSurface,

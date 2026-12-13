@@ -149,7 +149,9 @@ pub(super) fn render_chat_header(
                             .outline()
                             .icon(IconName::Plus)
                             .label("New")
-                            .on_click(cx.listener(|this, _, _, cx| this.create_thread(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.create_thread(window, cx)),
+                            ),
                     )
                 }),
         )

@@ -5,10 +5,10 @@
 
 ---
 
-## 1. `gpui-fast 0.1.20` `FastRoundedClip` 场景拆分开销、深度范围 Bug & `gpui-pre 0.3.15` 无圆角溢出裁剪
+## 1. `gpui-fast` `FastRoundedClip` 场景拆分开销、深度范围 Bug（`0.1.22` 已修复）& `gpui-pre` 无圆角溢出裁剪
 
-- **状态**：`gpui-fast-windows 0.1.20` `frame.rs` 深度范围破坏 Bug 已 **Mitigated via temporary `patches/gpui-fast-windows`（see [docs/PATCHES.md](PATCHES.md)）**；静态场景拆分开销与 `gpui-pre` 矩形裁剪边界仍由 `norel-ui` 隔离。
-- **影响版本**：`gpui-fast 0.1.20`、`gpui-fast-windows 0.1.20`、`gpui-pre 0.3.15`
+- **状态**：`FastRoundedClip` 后 `PrimitiveBatch::Quads` 深度范围破坏 Bug **已在 `gpui-fast-d3d11 0.1.22`（`src/fast/frame.rs:286-294`）由上游修复**，原临时 `patches/gpui-fast-windows` 已删除；静态场景拆分开销与 `gpui-pre` 矩形裁剪边界仍由 `norel-ui` 隔离。
+- **影响版本**：`gpui-fast 0.1.20–0.1.22`、`gpui-pre 0.3.15–0.3.16`
 - **核验源码**：
   - `gpui-fast-windows-0.1.20/src/fast/rounded_clip.rs:2-4, 70-103, 188-193`
   - `gpui-fast-windows-0.1.20/src/fast/frame.rs:288-295`（`restore_upload` 深度范围破坏 Bug）
@@ -34,15 +34,16 @@
   - 逐帧改变半径或坐标的矢量动画（如每帧重算 96 顶点水波纹多边形，或在 resize 中每像素重建的绝对坐标角标路径）会 100% 未命中并持续钉住数十 MiB 内存（实测连击水波纹曾引发 `+21.6 MiB` 漂移）。
 - **Norel 隔离边界**：
   - `foundation/norel-ui/src/feedback_layers.rs` + `divider.rs`：水波纹与 `NorelDivider::dashed` 虚线分隔线全链路使用零路径缓存的 GPU SDF `window.paint_quad`（统一受 `backend::caps().avoids_animated_paint_path` 约束）——**未量化的逐帧动画多边形一律禁止 `paint_path`**。
-  - **唯一受控例外：`progress_render.rs` 环形进度**。旧版逐点盖章（`100..=512` 个 SDF 小圆）因 `snap_bounds` 整像素抖动 + `SrcOver` AA 边缘叠加导致锯齿/毛边。现采用混合方案：整圈轨道与 `>= 99.9%` 满环 = 1 个解析 SDF 环形 quad（`0` 路径）；部分弧与 indeterminate 扫描 = 1 条 `PathBuilder::stroke` 由两后端共有的 Slug GPU 二次 Bézier 覆盖率着色器解析抗锯齿。弧长量化为 `0.5%`（`<= 200` 桶）、indeterminate 相位量化为 `72` 档，原点吸附设备像素（`MOVED` 去重整像素平移），总形状 `<= 272` 个 × 约 1 KB `< 0.5 MiB`，远低于 `KEPT = 2048` / `8 MiB` 世代上限，不会触发 48 MiB 滞留。
+  - `foundation/norel-ui/src/graph/stroke.rs` 将连线拆成 1 至 32 段（概览缩放降为 1 至 8 段，单段超过 160 设备像素时再细分以消除双线性端点溢色），绘制和命中测试共用同一条折线。两种后端都通过 `paint_svg` 复用固定大小的 `128×8` 线段蒙版与 `16×16` 方向箭头蒙版，端点和线宽只改变精灵变换。网格按设备像素对齐并按窗口可视面积调整绘制密度，上限为每个画布 2048 个点。以上是实现约束，实际帧耗时和显存占用需要在目标设备上测量。
+- **唯一受控例外：`progress_render.rs` 环形进度**。旧版逐点盖章（`100..=512` 个 SDF 小圆）因 `snap_bounds` 整像素抖动 + `SrcOver` AA 边缘叠加导致锯齿/毛边。现采用混合方案：整圈轨道与 `>= 99.9%` 满环 = 1 个解析 SDF 环形 quad（`0` 路径）；部分弧与 indeterminate 扫描 = 1 条 `PathBuilder::stroke` 由两后端共有的 Slug GPU 二次 Bézier 覆盖率着色器解析抗锯齿。弧长量化为 `0.5%`（`<= 200` 桶）、indeterminate 相位量化为 `72` 档，原点吸附设备像素（`MOVED` 去重整像素平移），总形状 `<= 272` 个 × 约 1 KB `< 0.5 MiB`，远低于 `KEPT = 2048` / `8 MiB` 世代上限，不会触发 48 MiB 滞留。
 - **移除条件**：当 `gpui-fast` 提供免缓存的瞬态路径绘制 API，或 `path_cache` 支持相对坐标归一化与短周期即时回收后，可重新评估动画级 `paint_path`。
 
 ---
 
-## 3. `gpui-fast-windows 0.1.20` / `gpui-pre-windows 0.3.15` Win32 模态拖边缩放帧率上限与同步 `ResizeBuffers`
+## 3. `gpui-fast-windows` / `gpui-pre-windows` Win32 模态拖边缩放帧率上限与同步 `ResizeBuffers`
 
-- **状态**：`gpui-fast-windows 0.1.20` 端已 **Mitigated via temporary `patches/gpui-fast-windows`（see [docs/PATCHES.md](PATCHES.md)）**（`gpui-pre-windows 0.3.15` 保持原版作为对照基线）。
-- **影响版本**：`gpui-fast-windows 0.1.20`、`gpui-pre-windows 0.3.15`、`gpui-fast 0.1.20`
+- **状态**：**追踪纯上游（已移除 `0.1.20` 临时补丁）**；`gpui-fast-windows 0.1.22` 与 `gpui-pre-windows 0.3.16` 在 `WM_ENTERSIZEMOVE` 下仍使用 `USER_TIMER_MINIMUM` 定时刷新，待上游原生改进。
+- **影响版本**：`gpui-fast-windows 0.1.20–0.1.22`、`gpui-pre-windows 0.3.15–0.3.16`、`gpui-fast 0.1.20–0.1.22`
 - **核验源码**：
   - `gpui-fast-windows-0.1.20/src/{events.rs:226-315, directx_renderer.rs:283,601-646,977-995,1384-1510, platform.rs:446-516}`
   - `gpui-pre-windows-0.3.15/src/{events.rs:223-277, directx_renderer.rs:571-614}`

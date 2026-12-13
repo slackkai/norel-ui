@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use gpui_kit::SharedString;
 
+#[cfg(any(feature = "demo-data", test))]
 use super::file_browser_seed::{build_workspace_nodes, finalize_directory_aggregates};
 
 /// Column sort key for [`super::FileBrowserPattern`].
@@ -150,9 +151,20 @@ impl Default for FileBrowserModel {
 }
 
 impl FileBrowserModel {
-    /// Deterministically builds the ~200-entry workspace tree with key directories pre-expanded.
+    /// Builds the sample tree with demo-data enabled, or an empty workspace otherwise.
     #[must_use]
     pub fn new() -> Self {
+        #[cfg(not(any(feature = "demo-data", test)))]
+        {
+            Self::from_nodes(Vec::new())
+        }
+        #[cfg(any(feature = "demo-data", test))]
+        {
+            Self::sample()
+        }
+    }
+    #[cfg(any(feature = "demo-data", test))]
+    fn sample() -> Self {
         let mut nodes = build_workspace_nodes();
         finalize_directory_aggregates(&mut nodes);
 
@@ -195,11 +207,11 @@ impl FileBrowserModel {
 
     /// Creates a caller-driven [`FileBrowserModel`] from custom [`FileNode`] entries.
     ///
-    /// Parent/child links and directory aggregate totals are reconciled automatically. If `nodes`
+    /// Sparse IDs are resolved into dense indices used by selection callbacks. If `nodes`
     /// is empty or lacks a root directory at index `0`, a synthetic `"workspace"` root is prepended.
     #[must_use]
     pub fn from_nodes(nodes: Vec<FileNode>) -> Self {
-        let nodes = super::file_browser_seed::normalize_custom_nodes(nodes);
+        let nodes = super::file_nodes::normalize_custom_nodes(nodes);
         let mut expanded = HashSet::new();
         expanded.insert(0);
         for node in &nodes {
@@ -207,7 +219,11 @@ impl FileBrowserModel {
                 expanded.insert(node.id);
             }
         }
-        let selected_id = nodes.iter().find(|n| !n.is_dir).map(|n| n.id).or(Some(0));
+        let selected_id = nodes
+            .iter()
+            .find(|n| !n.is_dir)
+            .or_else(|| nodes.iter().find(|n| n.id != 0))
+            .map(|n| n.id);
 
         let mut model = Self {
             nodes,
@@ -243,9 +259,9 @@ impl FileBrowserModel {
         self.nodes.get(id)
     }
 
-    #[cfg(test)]
+    /// Resolve a stable host path after rebuilding the tree. Returns the first exact match.
     #[must_use]
-    pub(super) fn find_id_by_path(&self, path: &str) -> Option<usize> {
+    pub fn find_id_by_path(&self, path: &str) -> Option<usize> {
         self.nodes
             .iter()
             .find(|n| n.full_path.as_ref() == path)
@@ -349,7 +365,7 @@ impl FileBrowserModel {
         self.visible.clear();
         let trimmed = self.filter_query.trim();
         if trimmed.is_empty() {
-            self.collect_tree_rows(self.current_root, 0);
+            self.collect_tree_rows(self.current_root);
             return;
         }
         let needle = trimmed.to_lowercase();
@@ -364,45 +380,36 @@ impl FileBrowserModel {
             }));
     }
 
-    fn collect_tree_rows(&mut self, dir_id: usize, depth: usize) {
-        let Some(mut kids) = self.nodes.get(dir_id).map(|n| n.children.clone()) else {
-            return;
-        };
-        kids.sort_by(|&a, &b| self.compare_nodes(a, b));
-        for child_id in kids {
-            let Some(child) = self.nodes.get(child_id) else {
-                continue;
-            };
-            let is_dir = child.is_dir;
-            let is_expanded = is_dir && self.expanded.contains(&child_id);
-            self.visible.push(VisibleFileRow {
-                node_id: child_id,
-                depth,
-                is_expanded,
-            });
+    fn collect_tree_rows(&mut self, root: usize) {
+        let mut stack = vec![(root, 0)];
+        while let Some((id, depth)) = stack.pop() {
+            let is_expanded = id == root || self.expanded.contains(&id);
+            if id != root {
+                self.visible.push(VisibleFileRow {
+                    node_id: id,
+                    depth: depth - 1,
+                    is_expanded,
+                });
+            }
             if is_expanded {
-                self.collect_tree_rows(child_id, depth + 1);
+                let mut kids = self.nodes[id].children.clone();
+                kids.sort_by(|&a, &b| self.compare_nodes(a, b));
+                stack.extend(kids.into_iter().rev().map(|id| (id, depth + 1)));
             }
         }
     }
 
     fn collect_filtered_ids(&self, dir_id: usize, needle: &str, out: &mut Vec<usize>) {
-        let Some(dir) = self.nodes.get(dir_id) else {
-            return;
-        };
-        for &child_id in &dir.children {
-            let Some(node) = self.nodes.get(child_id) else {
-                continue;
-            };
+        let mut stack = self.nodes[dir_id].children.clone();
+        while let Some(child_id) = stack.pop() {
+            let node = &self.nodes[child_id];
             if node.name.to_lowercase().contains(needle)
                 || node.full_path.to_lowercase().contains(needle)
                 || node.kind.label().to_lowercase().contains(needle)
             {
                 out.push(child_id);
             }
-            if node.is_dir {
-                self.collect_filtered_ids(child_id, needle, out);
-            }
+            stack.extend_from_slice(&node.children);
         }
     }
 

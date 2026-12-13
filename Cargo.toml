@@ -4,6 +4,7 @@ members = [
     "foundation/norel-design",
     "foundation/norel-ui",
     "apps/norel-studio",
+    "tools/norel",
 ]
 
 [workspace.package]
@@ -37,12 +38,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # GPUI ecosystem — default-features = false so `syntect` is NEVER pulled in
-gpui-kit = { version = "0.12", default-features = false }
-
-# Temporary upstream vendor patches — strictly isolated from workspace members.
-# See `docs/PATCHES.md` for exact diff rationale and removal checklist.
-[patch.crates-io]
-gpui-fast-windows = { path = "patches/gpui-fast-windows" }
+gpui-kit = { version = "0.13", default-features = false }
 
 [profile.release]
 lto = "thin"

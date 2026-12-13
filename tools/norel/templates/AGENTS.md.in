@@ -1,0 +1,8 @@
+# Working on this Norel host
+
+- Edit `src/content.rs` for application views. Keep the window boot and theme bindings in `src/main.rs`.
+- Set the starting theme in `norel.toml`. Run `cargo run -- --check` to validate the design contract and `cargo run` to open the app.
+- Use `norel_ui`, its `gpui_kit` and `norel_design` re-exports, and semantic theme tokens. Keep host models, I/O, subscriptions and persistence here.
+- Use `with_model` or `with_entries` for host data. Create panel entities once and reuse them across renders. Keep panel keys unique and stable.
+- Keep the local Cargo path to the Norel checkout in sync when moving the checkout. Preserve the build script and Windows manifest.
+- Select one backend at a time. Verify the alternate backend with `cargo check --no-default-features --features backend-gpui-pre`.

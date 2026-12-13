@@ -1,7 +1,7 @@
 //! Machine-readable Norel component registry for coding agents, CLI export, and Studio inspection.
 //!
 //! Pure Rust with zero GPUI dependencies: every [`ComponentEntry`] is static metadata describing
-//! one of the 63 public `norel_ui` components, overlays, motion/layout primitives, patterns, and
+//! one of the 69 public `norel_ui` components, overlays, motion/layout primitives, patterns, and
 //! app-shell facades, ordered stably by [`RegistryCategory::ALL`].
 
 macro_rules! props_list {
@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use serde::Serialize;
 
 /// Canonical Studio page slugs that can host registered components in the Code & Contract drawer.
-pub const STUDIO_PAGE_SLUGS: [&str; 14] = [
+pub const STUDIO_PAGE_SLUGS: [&str; 18] = [
     "colors",
     "materials",
     "typography",
@@ -36,6 +36,10 @@ pub const STUDIO_PAGE_SLUGS: [&str; 14] = [
     "files",
     "chat",
     "knowledge",
+    "workspace",
+    "markdown",
+    "graph",
+    "editor",
 ];
 
 /// Functional category grouping entries inside [`ComponentRegistry`].
@@ -159,7 +163,7 @@ impl ComponentEntry {
     }
 }
 
-/// Versioned machine-readable registry of all 63 built-in `norel_ui` components.
+/// Versioned machine-readable registry of all 69 built-in `norel_ui` components.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ComponentRegistry {
     pub schema_version: u32,
@@ -168,7 +172,7 @@ pub struct ComponentRegistry {
 }
 
 impl ComponentRegistry {
-    /// Builds the canonical 63-entry registry sorted stably by [`RegistryCategory::ALL`] order.
+    /// Builds the canonical 69-entry registry sorted stably by [`RegistryCategory::ALL`] order.
     #[must_use]
     pub fn builtin() -> Self {
         let total = core_entries::CONTROLS_INPUTS.len()

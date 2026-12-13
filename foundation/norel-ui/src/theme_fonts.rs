@@ -5,7 +5,14 @@
 //! synchronously during startup, avoiding costly DirectWrite / CoreText full-registry scans.
 
 use gpui_kit::{App, SharedString};
-use norel_design::pal::{FontStack, PlatformKind};
+use norel_design::pal::FontStack;
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android",
+    test
+))]
+use norel_design::pal::PlatformKind;
 
 use crate::theme_bridge::NorelDesignState;
 
@@ -16,7 +23,11 @@ pub(crate) const fn default_ui_fallback() -> &'static str {
     {
         ".AppleSystemUIFont"
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "android")]
+    {
+        "Roboto"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     {
         ".SystemUIFont"
     }
@@ -33,7 +44,11 @@ pub(crate) const fn default_mono_fallback() -> &'static str {
     {
         "Consolas"
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        "Roboto Mono"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     {
         "DejaVu Sans Mono"
     }
@@ -99,7 +114,13 @@ pub(crate) fn resolve_fonts(
         resolve_macos_fonts(*stack)
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = cx;
+        resolve_android_fonts(*stack)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     {
         let installed = cx.text_system().all_font_names();
         let pick = |candidates: &[&'static str], fallback: &'static str| -> SharedString {
@@ -185,6 +206,38 @@ pub(crate) fn resolve_macos_fonts(stack: FontStack) -> (SharedString, SharedStri
     )
 }
 
+/// Resolves Android `(ui, mono, serif)` font families without synchronous font enumeration.
+///
+/// Uses `("Roboto", "Roboto Mono", "Noto Serif")` for the default Android [`FontStack`] while
+/// respecting explicit caller-provided overrides.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn resolve_android_fonts(
+    stack: FontStack,
+) -> (SharedString, SharedString, SharedString) {
+    let default_stack = FontStack::for_platform(PlatformKind::Android);
+    let ui = if stack.ui_sans == default_stack.ui_sans || stack.ui_sans.is_empty() {
+        "Roboto"
+    } else {
+        stack.primary_ui_font()
+    };
+    let mono = if stack.monospace == default_stack.monospace || stack.monospace.is_empty() {
+        "Roboto Mono"
+    } else {
+        stack.primary_mono_font()
+    };
+    let serif =
+        if stack.heading_serif == default_stack.heading_serif || stack.heading_serif.is_empty() {
+            "Noto Serif"
+        } else {
+            stack.primary_serif_font()
+        };
+    (
+        SharedString::from(ui),
+        SharedString::from(mono),
+        SharedString::from(serif),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +298,24 @@ mod tests {
         assert_eq!(e_ui.as_ref(), ".AppleSystemUIFont");
         assert_eq!(e_mono.as_ref(), "Menlo");
         assert_eq!(e_serif.as_ref(), "New York");
+    }
+
+    #[test]
+    fn android_fast_path_uses_native_triplet_and_respects_overrides() {
+        let default_android = FontStack::for_platform(PlatformKind::Android);
+        let (ui, mono, serif) = resolve_android_fonts(default_android);
+        assert_eq!(ui.as_ref(), "Roboto");
+        assert_eq!(mono.as_ref(), "Roboto Mono");
+        assert_eq!(serif.as_ref(), "Noto Serif");
+
+        let custom = FontStack {
+            ui_sans: &["Noto Sans SC", "sans-serif"],
+            monospace: &["JetBrains Mono", "monospace"],
+            heading_serif: &["Droid Serif", "serif"],
+        };
+        let (c_ui, c_mono, c_serif) = resolve_android_fonts(custom);
+        assert_eq!(c_ui.as_ref(), "Noto Sans SC");
+        assert_eq!(c_mono.as_ref(), "JetBrains Mono");
+        assert_eq!(c_serif.as_ref(), "Droid Serif");
     }
 }

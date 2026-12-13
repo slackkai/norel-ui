@@ -45,6 +45,8 @@ pub struct SettingsPattern {
     proxy_input: Entity<InputState>,
     on_change: Option<SettingChangeHandler>,
     on_apply: Option<SettingsApplyHandler>,
+    on_request: Option<SettingsApplyHandler>,
+    demo: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,13 +54,23 @@ impl SettingsPattern {
     /// Creates a new interactive [`SettingsPattern`] backed by workspace default preferences.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::demo(window, cx)
+        Self::with_model(SettingsModel::new(), window, cx)
     }
 
     /// Creates a demo [`SettingsPattern`] seeded with default workspace preferences.
     #[must_use]
+    #[cfg(any(feature = "demo-data", test))]
     pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_model(SettingsModel::new(), window, cx)
+        let mut view = Self::with_model(
+            SettingsModel::with_values([(
+                SettingId::ProxyEndpoint,
+                SettingValue::Text("https://proxy.norel.local:8443".into()),
+            )]),
+            window,
+            cx,
+        );
+        view.demo = true;
+        view
     }
 
     /// Creates a caller-driven [`SettingsPattern`] backed by a custom [`SettingsModel`].
@@ -66,6 +78,7 @@ impl SettingsPattern {
     pub fn with_model(model: SettingsModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .default_value(model.query().to_owned())
                 .placeholder("Search settings (English / 中文: proxy, 代理, 自动保存, 快捷键)...")
         });
         let ui_scale_slider = build_slider(SettingId::UiScale, &model, cx);
@@ -88,9 +101,10 @@ impl SettingsPattern {
             subscribe_text(SettingId::ProxyEndpoint, &proxy_input, window, cx),
         ];
 
+        let initial_dirty = model.dirty_count().max(1);
         Self {
             model,
-            last_nonzero_dirty: 1,
+            last_nonzero_dirty: initial_dirty,
             category_fade_gen: 0,
             stage_width_px: None,
             search_input,
@@ -101,6 +115,8 @@ impl SettingsPattern {
             proxy_input,
             on_change: None,
             on_apply: None,
+            on_request: None,
+            demo: false,
             _subscriptions: subscriptions,
         }
     }
@@ -121,8 +137,33 @@ impl SettingsPattern {
         mut self,
         handler: impl Fn(&SettingsModel, &mut Window, &mut App) + 'static,
     ) -> Self {
+        self.on_request = None;
         self.on_apply = Some(Rc::new(handler));
         self
+    }
+
+    /// Ask the host to persist a draft. No optimistic commit or success toast.
+    /// The handler runs after this update, so it may call set_model with a committed snapshot.
+    #[must_use]
+    pub fn on_apply_request(
+        mut self,
+        handler: impl Fn(&SettingsModel, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_apply = None;
+        self.on_request = Some(Rc::new(handler));
+        self
+    }
+
+    /// Replace the draft and its committed baseline without reconnecting input subscriptions.
+    pub fn set_model(&mut self, model: SettingsModel, window: &mut Window, cx: &mut Context<Self>) {
+        self.model = model;
+        let query = self.model.query().to_owned();
+        if self.search_input.read(cx).value().as_str() != query {
+            self.search_input
+                .update(cx, |s, cx| s.set_value(query, window, cx));
+        }
+        self.sync_dirty_display();
+        self.sync_controls(window, cx);
     }
 
     /// Exposes a read-only view of the underlying [`SettingsModel`].
@@ -236,36 +277,59 @@ impl SettingsPattern {
 
     pub(super) fn reset_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model.reset();
+        self.sync_controls(window, cx);
+    }
+    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ui_scale = self.model.number_value(SettingId::UiScale);
         let autosave = self.model.number_value(SettingId::AutosaveDelayMs);
         let timeout = self.model.number_value(SettingId::TimeoutSecs);
         let chord = self.model.text_value(SettingId::ChordPrefix).to_string();
         let proxy = self.model.text_value(SettingId::ProxyEndpoint).to_string();
 
-        self.ui_scale_slider
-            .update(cx, |s, cx| s.set_value(ui_scale, window, cx));
-        self.autosave_slider
-            .update(cx, |s, cx| s.set_value(autosave, window, cx));
-        self.timeout_slider
-            .update(cx, |s, cx| s.set_value(timeout, window, cx));
-        self.chord_input
-            .update(cx, |i, cx| i.set_value(chord, window, cx));
-        self.proxy_input
-            .update(cx, |i, cx| i.set_value(proxy, window, cx));
+        if (self.ui_scale_slider.read(cx).value().end() - ui_scale).abs() > f32::EPSILON {
+            self.ui_scale_slider
+                .update(cx, |s, cx| s.set_value(ui_scale, window, cx));
+        }
+        if (self.autosave_slider.read(cx).value().end() - autosave).abs() > f32::EPSILON {
+            self.autosave_slider
+                .update(cx, |s, cx| s.set_value(autosave, window, cx));
+        }
+        if (self.timeout_slider.read(cx).value().end() - timeout).abs() > f32::EPSILON {
+            self.timeout_slider
+                .update(cx, |s, cx| s.set_value(timeout, window, cx));
+        }
+        if self.chord_input.read(cx).value().as_str() != chord {
+            self.chord_input
+                .update(cx, |i, cx| i.set_value(chord, window, cx));
+        }
+        if self.proxy_input.read(cx).value().as_str() != proxy {
+            self.proxy_input
+                .update(cx, |i, cx| i.set_value(proxy, window, cx));
+        }
         cx.notify();
     }
 
     pub(super) fn apply_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(request) = &self.on_request {
+            if self.model.is_dirty() {
+                let request = request.clone();
+                let snapshot = self.model.clone();
+                window.defer(cx, move |w, cx| request(&snapshot, w, cx));
+            }
+            return;
+        }
         let applied = self.model.apply();
         if applied > 0 {
-            let noun = if applied == 1 { "setting" } else { "settings" };
-            NorelRoot::push_toast(
-                ToastLevel::Success,
-                "Settings Applied",
-                format!("Committed {applied} updated workspace {noun}."),
-                window,
-                cx,
-            );
+            if self.demo {
+                let noun = if applied == 1 { "setting" } else { "settings" };
+                NorelRoot::push_toast(
+                    ToastLevel::Success,
+                    "Settings Applied",
+                    format!("Committed {applied} updated workspace {noun}."),
+                    window,
+                    cx,
+                );
+            }
             if let Some(cb) = self.on_apply.clone() {
                 let snapshot = self.model.clone();
                 cb(&snapshot, window, cx);
@@ -369,77 +433,6 @@ impl Render for SettingsPattern {
     }
 }
 
-fn build_slider(
-    id: SettingId,
-    model: &SettingsModel,
-    cx: &mut Context<SettingsPattern>,
-) -> Entity<SliderState> {
-    let (min, max, step) = match setting_descriptor(id).kind {
-        SettingKind::Slider { min, max, step, .. } => (min, max, step),
-        _ => (0.0, 100.0, 1.0),
-    };
-    let initial = model.number_value(id);
-    cx.new(|_| {
-        SliderState::new()
-            .min(min)
-            .max(max)
-            .step(step)
-            .default_value(initial)
-    })
-}
-
-fn build_text_input(
-    id: SettingId,
-    model: &SettingsModel,
-    window: &mut Window,
-    cx: &mut Context<SettingsPattern>,
-) -> Entity<InputState> {
-    let placeholder = match setting_descriptor(id).kind {
-        SettingKind::Text { placeholder } => placeholder,
-        _ => "",
-    };
-    let initial = model.text_value(id).to_string();
-    cx.new(|cx| {
-        InputState::new(window, cx)
-            .placeholder(placeholder)
-            .default_value(initial)
-    })
-}
-
-fn subscribe_slider(
-    id: SettingId,
-    slider: &Entity<SliderState>,
-    window: &mut Window,
-    cx: &mut Context<SettingsPattern>,
-) -> Subscription {
-    cx.subscribe_in(
-        slider,
-        window,
-        move |this, _, event: &SliderEvent, window, cx| match event {
-            SliderEvent::Change(val) | SliderEvent::Release(val) => {
-                let prev = this.model.value(id).clone();
-                this.model.set_number(id, val.end());
-                this.finish_draft_edit(id, &prev, window, cx);
-            }
-        },
-    )
-}
-
-fn subscribe_text(
-    id: SettingId,
-    input: &Entity<InputState>,
-    window: &mut Window,
-    cx: &mut Context<SettingsPattern>,
-) -> Subscription {
-    cx.subscribe_in(
-        input,
-        window,
-        move |this, state, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::Change) {
-                let prev = this.model.value(id).clone();
-                this.model.set_text(id, state.read(cx).value().to_string());
-                this.finish_draft_edit(id, &prev, window, cx);
-            }
-        },
-    )
-}
+#[path = "settings_bindings.rs"]
+mod bindings;
+use bindings::{build_slider, build_text_input, subscribe_slider, subscribe_text};

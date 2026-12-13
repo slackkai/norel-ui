@@ -1,0 +1,90 @@
+use norel_ui::gpui_kit::component::{h_flex, v_flex};
+use norel_ui::gpui_kit::{
+    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, px,
+};
+use norel_ui::upstream::{DockArea, DockLayout, DockPlacement, PanelStyle};
+use norel_ui::{
+    NorelButton, NorelDockFrame, NorelDockSkin, NorelPanel, NorelWorkspace, WorkspaceError,
+};
+
+pub struct Content {
+    area: Entity<DockArea>,
+    workspace: Result<NorelWorkspace, WorkspaceError>,
+    status: String,
+}
+
+impl Content {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (area, handle) = NorelDockSkin::dock_area("main", Some(1), None, window, cx);
+        handle.set_panel_style(PanelStyle::TabBar, cx);
+
+        // Replace each closure with a host view, e.g. move |_, _| editor.clone().
+        let main = NorelPanel::new("main", "Main", cx, |_, _| "Main view")
+            .closable(false)
+            .mount(cx);
+        let preview = NorelPanel::new("preview", "Preview", cx, |_, _| "Preview").mount(cx);
+        let sidebar = NorelPanel::new("sidebar", "Sidebar", cx, |_, _| "Sidebar").mount(cx);
+        let center = DockLayout::tabs()
+            .panel_view(main, cx)
+            .panel_view(preview, cx);
+        let left = DockLayout::tabs().panel_view(sidebar, cx);
+        area.update(cx, |dock, cx| {
+            dock.set_center(DockLayout::h_split().child(center, None), window, cx);
+            dock.set_dock(DockPlacement::Left, left, window, cx);
+            dock.set_dock_size(DockPlacement::Left, px(220.), window, cx);
+        });
+        let workspace = NorelWorkspace::attach(&area, window, cx);
+        Self {
+            area,
+            workspace,
+            status: String::new(),
+        }
+    }
+}
+
+impl Render for Content {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = v_flex().size_full().gap(px(8.)).p(px(12.));
+        let workspace = match &self.workspace {
+            Ok(workspace) => workspace.clone(),
+            Err(error) => return root.child(error.to_string()),
+        };
+        let reset = workspace.clone();
+        root.child(
+            h_flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    NorelButton::new("preview")
+                        .label("Toggle preview window")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let outcome = if workspace.is_detached("preview") {
+                                workspace.show("preview", DockPlacement::Center, window, cx)
+                            } else {
+                                workspace.detach("preview", window, cx)
+                            };
+                            this.status = outcome.err().map(|e| e.to_string()).unwrap_or_default();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    NorelButton::new("reset")
+                        .label("Reset layout")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.status = reset
+                                .reset(window, cx)
+                                .err()
+                                .map(|e| e.to_string())
+                                .unwrap_or_default();
+                            cx.notify();
+                        })),
+                )
+                .child(self.status.clone()),
+        )
+        .child(
+            NorelDockFrame::new(&self.area)
+                .title("Workspace")
+                .fill_height(true),
+        )
+    }
+}

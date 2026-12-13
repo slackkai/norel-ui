@@ -24,10 +24,7 @@ use crate::theme_bridge::{
 };
 
 pub(super) fn render_inspector_pane(
-    entry: Option<DiagnosticEntry>,
-    selection_gen: u64,
-    scope_mode: ScopeDemoMode,
-    bg_scrolls: usize,
+    wb: &MiniWorkbench,
     preset: &DesignPreset,
     chrome: &PatternChromeMetrics,
     cx: &mut Context<MiniWorkbench>,
@@ -35,8 +32,10 @@ pub(super) fn render_inspector_pane(
     let muted = rgba_to_hsla(preset.style.colors.on_surface_muted);
     let mono = norel_mono_font(cx);
 
-    let detail_card = match entry {
-        Some(item) => render_entry_card(item, preset, mono, cx).into_any_element(),
+    let detail_card = match wb.selected_entry() {
+        Some(item) => {
+            render_entry_card(item, wb.labels_for(item), preset, mono, cx).into_any_element()
+        }
         None => NorelSurface::new(SurfaceLevel::Default)
             .card()
             .p(px(14.0))
@@ -50,11 +49,13 @@ pub(super) fn render_inspector_pane(
     };
     let faded_detail = wrap_content_fade(
         "wb-insp",
-        selection_gen,
+        wb.selection_gen,
         cx.reduce_motion(),
         div().w_full().min_w(px(0.0)).child(detail_card),
     );
-    let scope_demo = render_scope_demo_card(scope_mode, bg_scrolls, preset, cx);
+    let scope_demo = wb
+        .demo
+        .then(|| render_scope_demo_card(wb.scope_mode, wb.background_scroll_events(), preset, cx));
     let corners = if chrome.panel_gap > 0.0 {
         PatternCorners::ALL
     } else {
@@ -89,7 +90,7 @@ pub(super) fn render_inspector_pane(
                         .flex_col()
                         .gap(px(12.0))
                         .child(faded_detail)
-                        .child(scope_demo),
+                        .children(scope_demo),
                 ),
         )
 }
@@ -200,6 +201,7 @@ fn render_scope_demo_card(
 
 fn render_entry_card(
     item: DiagnosticEntry,
+    labels: super::DiagnosticLabels,
     preset: &DesignPreset,
     mono_font: SharedString,
     cx: &mut Context<MiniWorkbench>,
@@ -209,7 +211,14 @@ fn render_entry_card(
     let muted = rgba_to_hsla(colors.on_surface_muted);
     let ctrl_size = density_control_size(preset.style.density);
     let (sev_bg, sev_fg) = severity_colors(item.severity, preset);
-    let header = render_entry_header(item, preset, mono_font.clone(), sev_bg, sev_fg);
+    let header = render_entry_header(
+        item,
+        labels.timestamp,
+        preset,
+        mono_font.clone(),
+        sev_bg,
+        sev_fg,
+    );
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()
@@ -228,7 +237,7 @@ fn render_entry_card(
                         .min_w(px(0.0))
                         .text_size(px(preset.style.typography.body_px))
                         .text_color(fg)
-                        .child(item.summary_string()),
+                        .child(labels.message),
                 )
                 .child(
                     div()
@@ -238,7 +247,7 @@ fn render_entry_card(
                         .text_color(muted)
                         .child(format!(
                             "module: {} · pinned: {}",
-                            item.module(),
+                            labels.module,
                             if item.pinned { "yes" } else { "no" }
                         )),
                 )
@@ -281,6 +290,7 @@ fn render_entry_card(
 
 fn render_entry_header(
     item: DiagnosticEntry,
+    timestamp: SharedString,
     preset: &DesignPreset,
     mono_font: SharedString,
     sev_bg: gpui_kit::Hsla,
@@ -327,8 +337,16 @@ fn render_entry_header(
         )
         .child(
             NorelStableSlot::label(
-                format!("{} · {:3} ms", item.timestamp_string(), item.latency_ms),
-                ["23:59:59 · 999 ms"],
+                if timestamp.is_empty() {
+                    format!("{:3} ms", item.latency_ms)
+                } else {
+                    format!("{} · {:3} ms", timestamp, item.latency_ms)
+                },
+                if timestamp.is_empty() {
+                    ["999 ms"]
+                } else {
+                    ["23:59:59 · 999 ms"]
+                },
             )
             .end()
             .font_family(mono_font)

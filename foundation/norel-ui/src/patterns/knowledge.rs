@@ -45,14 +45,22 @@ pub struct KnowledgePattern {
 }
 
 impl KnowledgePattern {
-    /// Creates a new [`KnowledgePattern`] seeded with bilingual engineering & design notes.
+    /// Legacy demo when demo-data is enabled, otherwise an empty host view.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::demo(window, cx)
+        #[cfg(any(feature = "demo-data", test))]
+        {
+            Self::demo(window, cx)
+        }
+        #[cfg(not(any(feature = "demo-data", test)))]
+        {
+            Self::with_model(KnowledgeModel::from_docs(Vec::new()), window, cx)
+        }
     }
 
     /// Creates a demo [`KnowledgePattern`] seeded with bilingual engineering & design notes.
     #[must_use]
+    #[cfg(any(feature = "demo-data", test))]
     pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with_model(KnowledgeModel::new_seeded(), window, cx)
     }
@@ -64,8 +72,11 @@ impl KnowledgePattern {
             .active_doc()
             .map_or_else(String::new, |doc| doc.markdown.clone());
 
-        let search_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Search notes (支持中英文检索)..."));
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(model.query().to_owned())
+                .placeholder("Search notes (支持中英文检索)...")
+        });
         let editor_state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Write Markdown headings (#, ##), bullets (- ), or code fences...")
@@ -141,6 +152,35 @@ impl KnowledgePattern {
     #[must_use]
     pub const fn model(&self) -> &KnowledgeModel {
         &self.model
+    }
+
+    /// Synchronize host document and search state without firing on_change.
+    pub fn set_model(
+        &mut self,
+        model: KnowledgeModel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changed_document = self.model.active_doc_id() != model.active_doc_id();
+        self.model = model;
+        let query = self.model.query().to_owned();
+        let text = self
+            .model
+            .active_doc()
+            .map(|d| d.markdown.clone())
+            .unwrap_or_default();
+        if self.search_input.read(cx).value().as_str() != query {
+            self.search_input
+                .update(cx, |s, cx| s.set_value(query, window, cx));
+        }
+        if changed_document || self.editor_state.read(cx).value().as_str() != text {
+            self.editor_state
+                .update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        if changed_document {
+            self.doc_fade_gen = self.doc_fade_gen.saturating_add(1);
+        }
+        cx.notify();
     }
 
     /// Mutable access to the underlying [`KnowledgeModel`].

@@ -39,7 +39,7 @@ fn default_values() -> [SettingValue; SETTING_COUNT] {
         SettingValue::Text("Ctrl+K".to_string()),
         SettingValue::Choice(0),
         SettingValue::Bool(false),
-        SettingValue::Text("https://proxy.norel.local:8443".to_string()),
+        SettingValue::Text(String::new()),
         SettingValue::Number(20.0),
         SettingValue::Bool(false),
     ]

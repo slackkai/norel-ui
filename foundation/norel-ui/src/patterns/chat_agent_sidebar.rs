@@ -63,7 +63,7 @@ fn render_sidebar_header(
             .primary()
             .icon(IconName::Plus)
             .label("New Thread")
-            .on_click(cx.listener(|this, _, _, cx| this.create_thread(cx))),
+            .on_click(cx.listener(|this, _, window, cx| this.create_thread(window, cx))),
     )
 }
 
@@ -185,7 +185,7 @@ pub(super) fn open_threads_sheet(
                             .icon(IconName::Plus)
                             .label("New Thread")
                             .on_click(move |_, window, cx| {
-                                new_entity.update(cx, |this, cx| this.create_thread(cx));
+                                new_entity.update(cx, |this, cx| this.create_thread(window, cx));
                                 NorelRoot::close_sheet(window, cx);
                             }),
                     )

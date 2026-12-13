@@ -170,8 +170,10 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         summary: "Interactive diagnostic workspace with virtualized 10k-row stream, live filtering, inspector, and overlays.",
         module_path: "norel_ui::MiniWorkbench",
         props: props_list![
-            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Seeded 10k-row demo";
+            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Demo rows only with demo-data";
             "with_entries" : "fn(Vec<DiagnosticEntry>, ...)" = "constructor" => "Custom entries";
+            "set_entries" : "fn(Vec<DiagnosticEntry>, ...)" = "method" => "Refresh data keeping selected sequence ID";
+            "with_labels" : "Fn(DiagnosticEntry) -> DiagnosticLabels" = "None" => "Host module, message and timestamp";
             "on_select" : "Fn(DiagnosticEntry, &mut Window, &mut App)" = "None" => "Row select";
             "on_change" : "Fn(DiagnosticEntry, &mut Window, &mut App)" = "None" => "Entry mutate";
         ],
@@ -181,7 +183,7 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         a11y_role: "Group",
         recommended_compositions: &["nav-rail", "split-layout", "tabs", "list-row", "status-bar"],
         studio_page_slug: "workbench",
-        example_rust: "cx.new(|cx| MiniWorkbench::new(window, cx))",
+        example_rust: "cx.new(|cx| MiniWorkbench::with_entries(vec![], window, cx))",
     },
     ComponentEntry {
         id: "settings-pattern",
@@ -194,6 +196,8 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
             "with_model" : "fn(SettingsModel, ...)" = "constructor" => "Custom SettingsModel";
             "on_change" : "Fn(SettingId, &SettingValue, ...)" = "None" => "Draft value change";
             "on_apply" : "Fn(&SettingsModel, &mut Window, &mut App)" = "None" => "Commit handler";
+            "on_apply_request" : "Fn(&SettingsModel, ...)" = "None" => "Wait for host confirmation before committing";
+            "set_model" : "fn(SettingsModel, ...)" = "method" => "Replace preferences and sync controls";
         ],
         supports_scope: false,
         respects_reduce_motion: true,
@@ -210,8 +214,9 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         summary: "Virtualized workspace file browser with breadcrumbs, sortable columns, and collapsible preview drawer.",
         module_path: "norel_ui::FileBrowserPattern",
         props: props_list![
-            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Seeded ~200-entry tree";
+            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Sample tree only with demo-data";
             "with_model" : "fn(FileBrowserModel, ...)" = "constructor" => "Custom file tree";
+            "set_model" : "fn(FileBrowserModel, ...)" = "method" => "Refresh the active tree and query";
             "on_select" : "Fn(&FileNode, &mut Window, &mut App)" = "None" => "Row select handler";
         ],
         supports_scope: false,
@@ -220,7 +225,7 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         a11y_role: "Group",
         recommended_compositions: &["tree-frame", "table-frame", "breadcrumb", "toolbar"],
         studio_page_slug: "files",
-        example_rust: "cx.new(|cx| FileBrowserPattern::new(window, cx))",
+        example_rust: "cx.new(|cx| {\n    let model = FileBrowserModel::from_nodes(vec![]);\n    FileBrowserPattern::with_model(model, window, cx)\n})",
     },
     ComponentEntry {
         id: "chat-agent-pattern",
@@ -229,11 +234,12 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         summary: "Multi-thread AI agent chat workspace with collapsible tool traces, code cards, and narrow sheet folding.",
         module_path: "norel_ui::ChatAgentPattern",
         props: props_list![
-            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Seeded sessions";
+            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Sample threads only with demo-data";
             "with_model" : "fn(ChatAgentModel, ...)" = "constructor" => "Custom chat threads";
             "assistant_name" : "SharedString" = "\"Assistant\"" => "Assistant header name";
             "on_send" : "Fn(&str, AgentMode, &mut Window, &mut App)" = "None" => "Prompt submit";
             "on_select_thread" : "Fn(u64, &mut Window, &mut App)" = "None" => "Thread switch";
+            "on_submit" : "Fn(ChatSubmission, ...)" = "None" => "Start a host stream using the originating thread ID";
         ],
         supports_scope: false,
         respects_reduce_motion: true,
@@ -241,7 +247,7 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         a11y_role: "Group",
         recommended_compositions: &["textarea-frame", "avatar", "smooth-scroll", "button"],
         studio_page_slug: "chat",
-        example_rust: "cx.new(|cx| {\n    ChatAgentPattern::new(window, cx)\n        .assistant_name(\"Norel Agent\")\n})",
+        example_rust: "cx.new(|cx| {\n    let model = ChatAgentModel::from_threads(vec![]);\n    ChatAgentPattern::with_model(model, window, cx)\n})",
     },
     ComponentEntry {
         id: "knowledge-pattern",
@@ -250,8 +256,9 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         summary: "Three-tier responsive knowledge and Markdown notes workspace with live TOC and checklist editing.",
         module_path: "norel_ui::KnowledgePattern",
         props: props_list![
-            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Seeded notes";
+            "new" : "fn(&mut Window, &mut Context<Self>)" = "constructor" => "Sample notes only with demo-data";
             "with_model" : "fn(KnowledgeModel, ...)" = "constructor" => "Custom KnowledgeModel";
+            "set_model" : "fn(KnowledgeModel, ...)" = "method" => "Refresh document, query and editor";
             "on_select" : "Fn(u64, &mut Window, &mut App)" = "None" => "Document select";
             "on_change" : "Fn(&KnowledgeDoc, &mut Window, &mut App)" = "None" => "Document edit";
         ],
@@ -261,6 +268,6 @@ pub(super) const MOTION_LAYOUT_PATTERNS: &[ComponentEntry] = &[
         a11y_role: "Group",
         recommended_compositions: &["nav-rail", "smooth-scroll", "tabs", "callout"],
         studio_page_slug: "knowledge",
-        example_rust: "cx.new(|cx| KnowledgePattern::new(window, cx))",
+        example_rust: "cx.new(|cx| {\n    let model = KnowledgeModel::from_docs(vec![]);\n    KnowledgePattern::with_model(model, window, cx)\n})",
     },
 ];

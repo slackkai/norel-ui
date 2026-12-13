@@ -295,6 +295,7 @@ pub struct NorelDockFrame {
     title: Option<SharedString>,
     toolbar: Option<AnyElement>,
     dock_toggles: bool,
+    fill: bool,
     body_height: Pixels,
     scope: Option<NorelScope>,
     style: StyleRefinement,
@@ -314,6 +315,7 @@ impl NorelDockFrame {
             title: None,
             toolbar: None,
             dock_toggles: true,
+            fill: false,
             body_height: px(420.),
             scope: None,
             style: StyleRefinement::default(),
@@ -327,6 +329,8 @@ impl NorelDockFrame {
         toolbar(el: impl IntoElement) => toolbar = Some(el.into_any_element());
         /// Shows left / bottom / right toggles for docks the area has (default `true`).
         dock_toggles(on: bool) => dock_toggles = on;
+        /// Grow the body into the remaining space inside a bounded flex column.
+        fill_height(on: bool) => fill = on;
         /// Explicit body viewport height (default `420px`).
         body_height(h: Pixels) => body_height = h.max(px(0.));
         /// Applies a local [`NorelScope`] override to the card chrome and toggles.
@@ -419,10 +423,18 @@ impl RenderOnce for NorelDockFrame {
         let header = header.children(self.toolbar).child(tools.children(toggles));
         let rule = div().flex_none().w_full().h(px(rule_h));
         let rule = rule.bg(visual.border_color);
-        let body = div().flex().h(self.body_height).min_w(px(0.));
+        let body = div().flex().min_w(px(0.));
+        let body = if self.fill {
+            body.flex_1().min_h(px(0.))
+        } else {
+            body.h(self.body_height)
+        };
         let body = body.p(px(inset)).child(self.area.clone());
         let mut style = StyleRefinement::default().flex().flex_col();
         style = style.w_full().min_w(px(0.));
+        if self.fill {
+            style = style.flex_1().min_h(px(0.));
+        }
         style.refine(&self.style);
         let fg = rgba_to_hsla(st.colors.on_surface);
         let children = vec![

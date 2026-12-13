@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Norel · 原生窗口对照</title>
+<style>
+:root{color-scheme:dark;--muted:#a1aab9;--line:#2a303b;--accent:#abebe0}
+*{box-sizing:border-box}
+body{margin:0;background:#101216;color:#e6eaf1;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+header,main,footer{max-width:2200px;margin:auto;padding:24px 3vw}
+header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:21px;font-weight:600} h1 span{color:var(--accent);margin-right:16px}
+p,footer{color:var(--muted);margin:4px auto 0 0;font-size:13px}
+nav{display:flex;gap:5px;margin-left:auto;flex-wrap:wrap}
+button,select{background:#191f28;border:1px solid var(--line);color:inherit;border-radius:6px;font:inherit;padding:6px 15px;cursor:pointer}
+button[aria-pressed=true],button:hover,select:hover{background:#233b3f;color:var(--accent);border-color:#477b7b}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 22px}
+main.triple{grid-template-columns:repeat(3,minmax(0,1fr))}
+main.single{grid-template-columns:1fr;max-width:1640px}
+figure{margin:0}figcaption{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;gap:6px;flex-wrap:wrap}
+b{font-size:16px;text-transform:capitalize}small{font:12px ui-monospace,Consolas,monospace;color:var(--muted)}
+figure button{display:block;width:100%;padding:0;overflow:hidden;cursor:zoom-in}
+img{display:block;width:100%;height:auto}
+footer{border-top:1px solid var(--line);overflow-wrap:anywhere}
+dialog{width:96vw;max-height:96vh;padding:0;background:#13171c;border:1px solid var(--line);border-radius:10px}
+dialog::backdrop{background:#07090ce8}dialog header{position:sticky;top:0;background:#13171c;padding:10px 18px}dialog nav{margin-left:auto}dialog section{overflow:auto;max-height:calc(96vh - 62px)}dialog img{cursor:zoom-in}dialog img.full{width:auto;cursor:zoom-out}
+@media(max-width:980px){main{grid-template-columns:1fr}nav{margin-left:0}}
+</style>
+<header><div><h1><span>Norel</span>原生窗口对照</h1><p id="note"></p></div>
+<nav><select id="preset" aria-label="预设"><option value="">全部预设</option></select>
+<select id="theme" aria-label="外观"><option value="">全部外观</option></select>
+<button data-page="">并排</button><button data-page="editor">编辑器</button><button data-page="graph">节点画布</button></nav></header>
+<main></main><footer></footer>
+<dialog><header><b></b><nav><button id="prev">← 上一张</button><button id="next">下一张 →</button><button id="zoom">原始像素</button><button id="close">关闭</button></nav></header><section><img alt=""></section></dialog>
+<script>
+const report=/*__REPORT__*/null;
+if(report){
+ const $=s=>document.querySelector(s), main=$('main'), dialog=$('dialog'), picture=$('dialog img');
+ const labels={editor:'编辑器',graph:'节点画布'};
+ let shown=[],index=0,page='';
+ $('#note').textContent=(report.baseline?'旧版启动画面 · 尚未应用本轮改动':'交互状态对照 · '+report.batch)+'　/　'+report.shots.length+' 张实机截图　/　点击放大，方向键切换';
+ $('footer').textContent='采集时间 '+report.captured+'　·　构建 SHA-256 '+report.exeSHA256;
+ for(const p of new Set(report.shots.map(x=>x.preset)))$('#preset').add(new Option(p,p));
+ for(const t of new Set(report.shots.map(x=>x.theme)))$('#theme').add(new Option(t,t));
+ const title=x=>x.preset+'　·　'+labels[x.page]+(report.baseline?'':'　'+x.state);
+ function openAt(n){
+   index=(n+shown.length)%shown.length;
+   const shot=shown[index];$('dialog b').textContent=title(shot)+'　'+shot.theme+'　'+shot.pixels;
+   picture.src=shot.image;picture.alt=title(shot);
+   if(!dialog.open)dialog.showModal();
+ }
+ function draw(){
+   main.replaceChildren();main.classList.toggle('single',Boolean(page));
+   main.classList.toggle('triple',!page&&report.batch==='V1');
+   for(const b of document.querySelectorAll('[data-page]'))b.setAttribute('aria-pressed',String(b.dataset.page===page));
+   shown=report.shots.filter(x=>(!page||x.page===page)&&(!$('#preset').value||x.preset===$('#preset').value)&&(!$('#theme').value||x.theme===$('#theme').value));
+   shown.forEach((x,i)=>{
+     const f=document.createElement('figure');f.innerHTML='<figcaption><b></b><small></small></figcaption><button><img loading="lazy"></button>';
+     f.querySelector('b').textContent=title(x);f.querySelector('small').textContent=[x.theme,x.density,x.pixels].join('   ');
+     const img=f.querySelector('img');img.src=x.image;img.alt=title(x);
+     f.querySelector('button').onclick=()=>openAt(i);main.append(f);
+   });
+ }
+ for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>{page=b.dataset.page;draw()};
+ $('#preset').onchange=draw;$('#theme').onchange=draw;$('#prev').onclick=()=>openAt(index-1);$('#next').onclick=()=>openAt(index+1);
+ $('#close').onclick=()=>dialog.close();picture.onclick=$('#zoom').onclick=()=>{$('#zoom').textContent=picture.classList.toggle('full')?'适应窗口':'原始像素'};
+ dialog.onkeydown=e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();openAt(index+(e.key==='ArrowRight'?1:-1))}};
+ draw();
+}
+</script></html>

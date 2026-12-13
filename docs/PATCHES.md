@@ -6,11 +6,15 @@
 
 ## 1. 当前激活补丁总表
 
-| 补丁 Crate | 上游基线版本 | 开源协议 | 补丁目录与统一 Diff | 修改文件（`4 files, +159/-13`） | 关联台账 | 状态 |
-| --- | --- | --- | --- | --- | --- | --- |
-| **`gpui-fast-windows`** | `0.1.20`（crates.io） | `Apache-2.0` | [patches/gpui-fast-windows/](../patches/gpui-fast-windows/Cargo.toml)<br>[patches/gpui-fast-windows.patch](../patches/gpui-fast-windows.patch) | `src/fast/frame.rs`（`+6/-2`）<br>`src/vsync.rs`（`+17/-0`）<br>`src/window.rs`（`+84/-0`）<br>`src/events.rs`（`+52/-11`） | [docs/BACKEND_QUIRKS.md](BACKEND_QUIRKS.md) §1、§3 | **临时启用（待上游合入后删除）** |
+**当前无激活补丁（`0` `[patch.crates-io]` overrides）。**
 
-> 统一补丁文件 [patches/gpui-fast-windows.patch](../patches/gpui-fast-windows.patch) 已经 `git apply --check` 对原始 `gpui-fast-windows 0.1.20` 源码校验通过（exit `0`），可直接用于审计或向上游 `longbridge/gpui-fast` 提交 PR。
+根 [Cargo.toml](../Cargo.toml) 与独立脚手架模板均已切换至纯上游 `gpui-kit 0.13`（`gpui-fast 0.1.22` / `gpui-pre 0.3.16`），原临时目录 `patches/gpui-fast-windows/` 及 `patches/gpui-fast-windows.patch` 已清理移除。
+
+### 历史补丁归档
+
+| 补丁 Crate | 历史基线版本 | 开源协议 | 处理结果 | 关联台账 |
+| --- | --- | --- | --- | --- |
+| **`gpui-fast-windows`** | `0.1.20`（crates.io） | `Apache-2.0` | **已随升级 `gpui-kit 0.13` / `gpui-fast 0.1.22` 移除**：Patch 1（`FastRoundedClip` D3D11 深度范围破坏）已由上游 `gpui-fast-d3d11 0.1.22`（`src/fast/frame.rs:286-294`）修复；Patch 2（Win32 模态拖边定时）放弃本地分叉，转回追踪上游 `gpui-fast-windows` | [docs/BACKEND_QUIRKS.md](BACKEND_QUIRKS.md) §1、§3 |
 
 ---
 

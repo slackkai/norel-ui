@@ -7,7 +7,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::{
     AnyElement, App, Entity, Focusable as _, IntoElement, ParentElement as _, Refineable as _,
-    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use norel_design::spec::{InputStyle, NorelScope};
 
@@ -25,6 +26,7 @@ pub struct NorelInputFrame {
     cleanable: bool,
     disabled: bool,
     readonly: bool,
+    aria_label: Option<SharedString>,
     input_style_override: Option<InputStyle>,
     scope: Option<NorelScope>,
     style: StyleRefinement,
@@ -42,6 +44,7 @@ impl NorelInputFrame {
             cleanable: false,
             disabled: false,
             readonly: false,
+            aria_label: None,
             input_style_override: None,
             scope: None,
             style: StyleRefinement::default(),
@@ -114,6 +117,13 @@ impl NorelInputFrame {
         self
     }
 
+    /// Sets the accessible label forwarded to the wrapped [`Input`].
+    #[must_use]
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
+        self
+    }
+
     /// Overrides the preset's [`InputStyle`].
     #[must_use]
     pub fn input_style(mut self, style: InputStyle) -> Self {
@@ -172,6 +182,7 @@ impl RenderOnce for NorelInputFrame {
             .cleanable(self.cleanable)
             .disabled(self.disabled)
             .readonly(self.readonly)
+            .when_some(self.aria_label, |this, label| this.aria_label(label))
             .when_some(self.prefix, |this, el| this.prefix(el))
             .when_some(self.suffix, |this, el| this.suffix(el));
 

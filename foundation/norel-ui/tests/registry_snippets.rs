@@ -24,6 +24,10 @@ const SNIPPET_VERIFIED_IDS: &[&str] = &[
     "smooth-scroll",
     "expand",
     "scope-box",
+    "mini-workbench",
+    "chat-agent-pattern",
+    "file-browser-pattern",
+    "knowledge-pattern",
     "settings-pattern",
     "rating",
     "calendar-frame",
@@ -35,6 +39,12 @@ const SNIPPET_VERIFIED_IDS: &[&str] = &[
     "accordion",
     "hover-card",
     "dock-skin",
+    "workspace",
+    "panel",
+    "markdown",
+    "canvas",
+    "node-editor",
+    "code-editor",
 ];
 
 #[allow(dead_code, clippy::needless_borrow)]
@@ -172,6 +182,32 @@ mod snippets {
             .child_with_scope(|sc| NorelSwitch::new("s").scope(sc))
     }
 
+    use norel_ui::{
+        ChatAgentModel, ChatAgentPattern, FileBrowserModel, FileBrowserPattern, KnowledgeModel,
+        KnowledgePattern, MiniWorkbench,
+    };
+    fn mini_workbench(window: &mut Window, cx: &mut App) -> Entity<MiniWorkbench> {
+        cx.new(|cx| MiniWorkbench::with_entries(vec![], window, cx))
+    }
+    fn chat_agent_pattern(window: &mut Window, cx: &mut App) -> Entity<ChatAgentPattern> {
+        cx.new(|cx| {
+            let model = ChatAgentModel::from_threads(vec![]);
+            ChatAgentPattern::with_model(model, window, cx)
+        })
+    }
+    fn file_browser_pattern(window: &mut Window, cx: &mut App) -> Entity<FileBrowserPattern> {
+        cx.new(|cx| {
+            let model = FileBrowserModel::from_nodes(vec![]);
+            FileBrowserPattern::with_model(model, window, cx)
+        })
+    }
+    fn knowledge_pattern(window: &mut Window, cx: &mut App) -> Entity<KnowledgePattern> {
+        cx.new(|cx| {
+            let model = KnowledgeModel::from_docs(vec![]);
+            KnowledgePattern::with_model(model, window, cx)
+        })
+    }
+
     fn settings_pattern(window: &mut Window, cx: &mut App) -> Entity<SettingsPattern> {
         cx.new(|cx| SettingsPattern::new(window, cx))
     }
@@ -232,6 +268,46 @@ mod snippets {
             .content(|_, _, _| "Lead maintainer")
     }
 
+    use norel_ui::{CanvasViewport, GraphDocument, NorelCanvas, NorelMarkdown, NorelNodeEditor};
+    use norel_ui::{NorelPanel, NorelWorkspace, WorkspaceError};
+    fn markdown() -> impl IntoElement {
+        NorelMarkdown::new("intro", "**Ready**")
+    }
+    use norel_ui::{CanvasInput, gpui_kit::Context};
+    struct Diagram {
+        viewport: CanvasViewport,
+    }
+    impl Diagram {
+        fn canvas(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+            NorelCanvas::new("surface", &self.viewport)
+                .grid(24.0)
+                .on_input(cx.listener(|host, event: &CanvasInput, _, cx| {
+                    if host.viewport.handle(*event) {
+                        cx.notify();
+                    }
+                }))
+        }
+    }
+    use norel_ui::{CodeLanguage, NorelCodeEditor};
+    fn code_editor(source: String, window: &mut Window, cx: &mut App) -> Entity<NorelCodeEditor> {
+        cx.new(|cx| NorelCodeEditor::new(source, CodeLanguage::Rust, window, cx))
+    }
+
+    fn node_editor(graph: GraphDocument, cx: &mut App) -> Entity<NorelNodeEditor> {
+        cx.new(|cx| NorelNodeEditor::new(graph, cx).snap_to_grid(16.0))
+    }
+
+    fn panel(cx: &mut App) -> std::sync::Arc<dyn norel_ui::upstream::BasePanelView> {
+        NorelPanel::new("preview", "Preview", cx, |_, _| "Ready").mount(cx)
+    }
+
+    fn workspace(
+        area: &Entity<DockArea>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Result<NorelWorkspace, WorkspaceError> {
+        NorelWorkspace::attach(area, window, cx)
+    }
     fn dock_skin(area: &Entity<DockArea>) -> impl IntoElement {
         NorelDockFrame::new(&area)
             .title("Workspace")
@@ -269,7 +345,7 @@ fn normalize_ws(src: &str) -> String {
 fn registry_metadata_json_export_and_compositions_are_valid() {
     let reg = ComponentRegistry::builtin();
     assert_eq!(reg.schema_version, 1);
-    assert_eq!(reg.len(), 63);
+    assert_eq!(reg.len(), 69);
     assert!(!reg.is_empty());
 
     let mut seen_ids = HashSet::with_capacity(reg.len());
@@ -322,14 +398,14 @@ fn registry_metadata_json_export_and_compositions_are_valid() {
     let Some(components) = parsed["components"].as_array() else {
         panic!("registry JSON missing components array");
     };
-    assert_eq!(components.len(), 63);
+    assert_eq!(components.len(), 69);
 }
 
 #[test]
 fn verified_snippets_match_registry_verbatim() {
     assert!(
-        SNIPPET_VERIFIED_IDS.len() >= 27,
-        "expected at least 27 compile-verified snippets"
+        SNIPPET_VERIFIED_IDS.len() >= 37,
+        "expected at least 37 compile-verified snippets"
     );
 
     let reg = ComponentRegistry::builtin();

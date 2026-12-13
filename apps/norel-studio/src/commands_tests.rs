@@ -11,8 +11,8 @@ use crate::cli::StudioPage;
 #[test]
 fn every_registered_command_routes_to_an_intent() {
     let registry = build_studio_command_registry();
-    // 8 standard + 14 pages + 8 presets + 3 modes + 5 backdrops + 8 seeds + 3 densities + 2 code = 51.
-    assert_eq!(registry.len(), 51);
+    // 8 standard + 18 pages + 8 presets + 3 modes + 5 backdrops + 8 seeds + 3 densities + 2 code = 55.
+    assert_eq!(registry.len(), 55);
     for cmd in registry.all() {
         assert!(
             resolve_studio_command(&cmd.id).is_some(),

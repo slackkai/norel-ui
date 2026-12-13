@@ -26,27 +26,21 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: aarch64-linux-android
 
       - name: Restore Cargo cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Validate replay metrics and both verification matrices
+        shell: pwsh
+        run: ./tools/test_interaction_metrics.ps1
 
-      - name: Clippy (default backend-gpui-fast)
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Test workspace (default backend-gpui-fast)
-        run: cargo test --workspace
-
-      - name: Check norel-studio (backend-gpui-pre)
-        run: cargo check -p norel-studio --no-default-features --features backend-gpui-pre
-
-      - name: Test norel-ui (backend-gpui-pre)
-        run: cargo test -p norel-ui --no-default-features --features backend-gpui-pre
+      - name: Check workspace, dependencies, both backends, Android cross-compile and independent starters
+        shell: pwsh
+        run: ./tools/check_workspace.ps1 -RequireDualBackend
 
   norel-design-cross-platform:
-    name: norel-design (${{ matrix.os }})
+    name: Design and CLI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -63,7 +57,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check norel-design (zero-UI pure Rust)
-        run: cargo check -p norel-design
+        run: cargo check --locked -p norel-design -p norel
 
-      - name: Test norel-design
-        run: cargo test -p norel-design
+      - name: Test design library and scaffolder
+        run: cargo test --locked -p norel-design -p norel

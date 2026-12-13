@@ -1,4 +1,4 @@
-//! 3-tier [`StudioPage`] catalog (14 pages), slug parsing, and search matching.
+//! 3-tier [`StudioPage`] catalog (18 pages), slug parsing, and search matching.
 
 /// Top-level 3-tier Studio navigation pages matching `docs/modules/slice1-contracts.md` §3.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,6 +35,10 @@ pub enum PatternsPage {
     Files,
     Chat,
     Knowledge,
+    Workspace,
+    Markdown,
+    Graph,
+    Editor,
 }
 
 /// Navigation metadata for one Studio page.
@@ -49,8 +53,8 @@ pub struct PageMeta {
 }
 
 impl StudioPage {
-    /// Ordered catalog of all 14 Studio pages across all 3 tiers.
-    pub const ALL: [PageMeta; 14] = [
+    /// Ordered catalog of all 18 Studio pages across all 3 tiers.
+    pub const ALL: [PageMeta; 18] = [
         PageMeta {
             page: Self::Foundations(FoundationsPage::ColorsAndElevation),
             slug: "colors",
@@ -163,6 +167,38 @@ impl StudioPage {
             short_label: "Notes",
             keywords: "pattern knowledge notes docs markdown outline toc reading checklist editor",
         },
+        PageMeta {
+            page: Self::Patterns(PatternsPage::Workspace),
+            slug: "workspace",
+            section: "Patterns",
+            label: "Workspace Lab",
+            short_label: "Dock",
+            keywords: "windows detach return tabs split dock layout snapshot restore",
+        },
+        PageMeta {
+            page: Self::Patterns(PatternsPage::Markdown),
+            slug: "markdown",
+            section: "Patterns",
+            label: "Markdown",
+            short_label: "Text",
+            keywords: "markdown rich text code blocks table live preview task editor",
+        },
+        PageMeta {
+            page: Self::Patterns(PatternsPage::Graph),
+            slug: "graph",
+            section: "Patterns",
+            label: "Node Editor",
+            short_label: "Graph",
+            keywords: "node editor canvas graph workflow port link edge zoom pan dag",
+        },
+        PageMeta {
+            page: Self::Patterns(PatternsPage::Editor),
+            slug: "editor",
+            section: "Patterns",
+            label: "Code Editor",
+            short_label: "Code",
+            keywords: "code source editor syntax highlight find replace indent comment rust python javascript typescript json",
+        },
     ];
 
     /// Parses a CLI `--page` slug case-insensitively.
@@ -204,11 +240,15 @@ impl StudioPage {
             "files" | "file-browser" | "browser" => Some(Self::Patterns(PatternsPage::Files)),
             "chat" | "agent" | "chat-agent" => Some(Self::Patterns(PatternsPage::Chat)),
             "knowledge" | "notes" | "docs" => Some(Self::Patterns(PatternsPage::Knowledge)),
+            "markdown" | "md" => Some(Self::Patterns(PatternsPage::Markdown)),
+            "editor" | "code" => Some(Self::Patterns(PatternsPage::Editor)),
+            "graph" | "canvas" | "nodes" => Some(Self::Patterns(PatternsPage::Graph)),
+            "workspace" | "dock" => Some(Self::Patterns(PatternsPage::Workspace)),
             _ => None,
         }
     }
 
-    /// Returns a stable `0..14` index for GPUI `ElementId` keying.
+    /// Returns a stable `0..18` index for GPUI `ElementId` keying.
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
@@ -226,6 +266,10 @@ impl StudioPage {
             Self::Patterns(PatternsPage::Files) => 11,
             Self::Patterns(PatternsPage::Chat) => 12,
             Self::Patterns(PatternsPage::Knowledge) => 13,
+            Self::Patterns(PatternsPage::Workspace) => 14,
+            Self::Patterns(PatternsPage::Markdown) => 15,
+            Self::Patterns(PatternsPage::Graph) => 16,
+            Self::Patterns(PatternsPage::Editor) => 17,
         }
     }
 

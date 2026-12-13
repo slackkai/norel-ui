@@ -4,17 +4,20 @@
 
 .DESCRIPTION
     Runs the Norel Modular Suite workspace checks from the repository root
-    (consolidated 3-crate Phase 1 layout: norel-design, norel-ui, norel-studio,
+    (workspace layout with norel-design, norel-ui, norel-studio and the norel CLI,
     plus any future *-core / GPUI crates):
       1. cargo fmt --all -- --check
       2. cargo clippy --workspace --all-targets -- -D warnings
-      3. cargo test --workspace
+      3. cargo test --workspace, pre-backend tests and independent starter contracts
       4. Zero-syntect check across Cargo.lock and cargo tree (both GPUI backends)
       5. Zero-AGPL/GPL/LGPL/SSPL license audit across resolved dependency graphs (including patched crates)
       6. Patch policy check (if [patch.crates-io] exists, docs/PATCHES.md must exist and patches/ must stay outside [workspace.members])
       7. Dual-backend cargo check for norel-ui & norel-studio (backend-gpui-fast & backend-gpui-pre), plus explicit dual-backend norel-ui --examples audit (>= 4 examples)
       8. Zero-UI core isolation check (norel-design & *-core have zero GPUI/UI deps)
       9. Optional cross-target cargo check on zero-UI core crates if non-host rustup targets are installed
+
+.PARAMETER AuditOnly
+    Run metadata, dependency, patch and example inventory checks without compiling or executing projects.
 
 .PARAMETER SkipFmt
     Skip cargo fmt --check.
@@ -23,7 +26,7 @@
     Skip cargo clippy.
 
 .PARAMETER SkipTest
-    Skip cargo test.
+    Skip cargo test and the three independent starter checks.
 
 .PARAMETER SkipLicenseAudit
     Skip resolved dependency AGPL/GPL/LGPL/SSPL license audit.
@@ -44,6 +47,7 @@
 
 [CmdletBinding()]
 param(
+    [switch]$AuditOnly,
     [switch]$SkipFmt,
     [switch]$SkipClippy,
     [switch]$SkipTest,
@@ -55,6 +59,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
+
+if ($AuditOnly) {
+    $SkipFmt = $SkipClippy = $SkipTest = $SkipCrossTarget = $true
+}
 
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $manifestPath = Join-Path $workspaceRoot "Cargo.toml"
@@ -92,7 +100,7 @@ function Invoke-LiveCommand {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & $FilePath @CommandArgs
+        & $FilePath @CommandArgs | Out-Host
         $code = $LASTEXITCODE
     }
     finally {
@@ -280,13 +288,13 @@ try {
     $workspacePackages = @($meta.packages | Where-Object { $memberIds.Contains($_.id) })
     $workspacePackageNames = @($workspacePackages | ForEach-Object { $_.name })
 
-    # Consolidated Phase 1 layout: zero-UI core is norel-design (plus future *-core crates)
-    $zeroUiCoreNames = @("norel-design")
+    # The standalone scaffolder and design crate must not link the UI backend.
+    $zeroUiCoreNames = @("norel-design", "norel")
     $corePackages = @($workspacePackages | Where-Object {
         ($zeroUiCoreNames -contains $_.name) -or ($_.name -like "*-core")
     })
 
-    # Expected dual-backend crates in consolidated 3-crate layout
+    # Expected dual-backend crates in the workspace
     $expectedDualBackendNames = @("norel-ui", "norel-studio")
     $missingExpectedDual = @($expectedDualBackendNames | Where-Object { $workspacePackageNames -notcontains $_ })
 
@@ -335,14 +343,53 @@ try {
     if ($SkipClippy) {
         Add-CheckResult -Name "cargo clippy" -Status "SKIP" -Seconds 0 -Detail "Skipped via -SkipClippy"
     } else {
-        [void](Invoke-LiveCommand -Name "cargo clippy" -FilePath "cargo" -CommandArgs @("clippy", "--workspace", "--all-targets", "--", "-D", "warnings"))
+        [void](Invoke-LiveCommand -Name "cargo clippy" -FilePath "cargo" -CommandArgs @("clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"))
+        [void](Invoke-LiveCommand -Name "clippy host without demo data" -FilePath "cargo" -CommandArgs @(
+            "clippy", "--locked", "-p", "norel-ui", "--lib", "--no-default-features", "--features", "backend-gpui-fast", "--", "-D", "warnings"
+        ))
     }
 
     # 3. cargo test --workspace
     if ($SkipTest) {
         Add-CheckResult -Name "cargo test" -Status "SKIP" -Seconds 0 -Detail "Skipped via -SkipTest"
     } else {
-        [void](Invoke-LiveCommand -Name "cargo test" -FilePath "cargo" -CommandArgs @("test", "--workspace"))
+        [void](Invoke-LiveCommand -Name "cargo test" -FilePath "cargo" -CommandArgs @("test", "--locked", "--workspace"))
+        [void](Invoke-LiveCommand -Name "test norel-ui [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre"
+        ))
+
+        # Each invocation owns one fresh temp directory. Share only the Cargo target cache.
+        $previousTarget = $env:CARGO_TARGET_DIR
+        $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+        $unique = "norel-starters-$([Guid]::NewGuid().ToString('N'))"
+        $scratch = Join-Path $tempRoot $unique
+        [void](New-Item -Path $scratch -ItemType Directory -ErrorAction Stop)
+        try {
+            $env:CARGO_TARGET_DIR = $targetDirectory
+            foreach ($layout in "minimal", "workspace", "graph") {
+                $dest = Join-Path $scratch $layout
+                $generated = Invoke-LiveCommand -Name "init $layout" -FilePath "cargo" -CommandArgs @(
+                    "run", "--locked", "-p", "norel", "--", "init", "--layout", $layout, $dest, "--preset", "precision"
+                )
+                if (-not $generated) { continue }
+                $manifest = Join-Path $dest "Cargo.toml"
+                if (-not $SkipFmt) {
+                    [void](Invoke-LiveCommand -Name "fmt $layout" -FilePath "cargo" -CommandArgs @(
+                        "fmt", "--manifest-path", $manifest, "--", "--check"
+                    ))
+                }
+                [void](Invoke-LiveCommand -Name "contract $layout" -FilePath "cargo" -CommandArgs @(
+                    "run", "--offline", "--manifest-path", $manifest, "--", "--check"
+                ))
+            }
+        } finally {
+            $env:CARGO_TARGET_DIR = $previousTarget
+            $resolved = (Resolve-Path -LiteralPath $scratch).Path
+            if ($resolved -eq [System.IO.Path]::GetFullPath((Join-Path $tempRoot $unique)) -and
+                -not ((Get-Item -LiteralPath $resolved).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $resolved -Recurse -Force
+            }
+        }
     }
 
     # 4. Zero syntect check in Cargo.lock and cargo tree
@@ -480,6 +527,7 @@ try {
     }
 
     foreach ($pkg in $dualBackendPackages) {
+        if ($AuditOnly) { continue }
         [void](Invoke-LiveCommand -Name "check $($pkg.name) [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
             "check", "-p", $pkg.name, "--all-targets", "--no-default-features", "--features", "backend-gpui-fast"
         ))
@@ -518,15 +566,17 @@ try {
             Add-CheckResult -Name "norel-ui examples count (>= 4)" -Status "FAIL" -Seconds $exSw.Elapsed.TotalSeconds -Detail $detail
         }
 
-        [void](Invoke-LiveCommand -Name "check norel-ui --examples [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
-            "check", "-p", "norel-ui", "--examples"
-        ))
-        [void](Invoke-LiveCommand -Name "check norel-ui --examples [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
-            "check", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--examples"
-        ))
+        if (-not $AuditOnly) {
+            [void](Invoke-LiveCommand -Name "check norel-ui --examples [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
+                "check", "-p", "norel-ui", "--examples"
+            ))
+            [void](Invoke-LiveCommand -Name "check norel-ui --examples [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
+                "check", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--examples"
+            ))
+        }
     }
 
-    # 8. Zero-UI core crate isolation check (norel-design & *-core)
+    # 8. Zero-UI core crate isolation check (norel-design, norel and *-core)
     if ($corePackages.Count -eq 0) {
         Write-Host ""
         Write-Host ">>> [zero-ui-isolation] FAIL: Expected zero-UI core crate (norel-design) not found in workspace." -ForegroundColor Red
@@ -596,6 +646,14 @@ try {
                 $pkgArgs.Add("--target")
                 $pkgArgs.Add($target)
                 [void](Invoke-LiveCommand -Name "cross-check core [$target]" -FilePath "cargo" -CommandArgs $pkgArgs.ToArray())
+
+                if ($target -eq "aarch64-linux-android" -and $null -ne $norelUiPkg) {
+                    foreach ($feat in @("backend-gpui-fast", "backend-gpui-pre")) {
+                        [void](Invoke-LiveCommand -Name "cross-check norel-ui [$target / $feat]" -FilePath "cargo" -CommandArgs @(
+                            "check", "-p", "norel-ui", "--lib", "--no-default-features", "--features", $feat, "--target", $target
+                        ))
+                    }
+                }
             }
         }
     }

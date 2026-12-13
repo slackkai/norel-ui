@@ -49,6 +49,7 @@ impl SurfaceRequest {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct SurfaceVisual {
     pub bg: RgbaColor,
     pub hover_bg: RgbaColor,

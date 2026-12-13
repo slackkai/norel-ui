@@ -1,7 +1,5 @@
-//! Registry entries for the Slice 4B heavy desktop wrappers — 10 entries total.
-//!
-//! Controls (1), Inputs (4), Navigation (1), DataDisplay (2), Overlays (1), MotionLayout (1);
-//! the stable category sort in [`super::ComponentRegistry::builtin`] places each after its
+//! Desktop components, workspaces, documents and canvas views.
+//! The stable category sort in [`super::ComponentRegistry::builtin`] places each after its
 //! category's pre-existing entries.
 
 use super::{ComponentEntry, RegistryCategory as C};
@@ -225,5 +223,131 @@ pub(super) const DESKTOP_HEAVY: &[ComponentEntry] = &[
         recommended_compositions: &["split-layout", "inset-frame", "diff-frame"],
         studio_page_slug: "layout",
         example_rust: "NorelDockFrame::new(&area)\n    .title(\"Workspace\")\n    .body_height(px(420.0))",
+    },
+    ComponentEntry {
+        id: "workspace",
+        name: "NorelWorkspace",
+        category: C::MotionLayout,
+        summary: "Preserve live panel instances across native windows, dock tabs, and JSON layout restores.",
+        module_path: "norel_ui::NorelWorkspace",
+        props: props_list![
+            "area" : "Entity<DockArea>" = "required" => "Seed with uniquely named panels before attaching";
+            "snapshot" : "WorkspaceSnapshot" = "method" => "Serialize the layout without host content";
+        ],
+        supports_scope: false,
+        respects_reduce_motion: true,
+        keyboard_nav: "Dock tab navigation, host-defined commands for detach and restore",
+        a11y_role: "Group",
+        recommended_compositions: &["dock-skin", "panel", "command-palette"],
+        studio_page_slug: "workspace",
+        example_rust: "NorelWorkspace::attach(area, window, cx)",
+    },
+    ComponentEntry {
+        id: "panel",
+        name: "NorelPanel",
+        category: C::MotionLayout,
+        summary: "Mount a host view in a dock tab with a stable layout key and an independent title.",
+        module_path: "norel_ui::NorelPanel",
+        props: props_list![
+            "key" : "String" = "required" => "Stable identifier within one workspace";
+            "title" : "SharedString" = "required" => "Tab and detached window title";
+            "render" : "Fn" = "required" => "Return an element or a retained entity";
+            "closable" : "bool" = "true" => "Expose close when enabled by the dock";
+            "padded" : "bool" = "true" => "Use the dock's inner padding";
+        ],
+        supports_scope: false,
+        respects_reduce_motion: true,
+        keyboard_nav: "Use the tab strip and the supplied view's focus handle",
+        a11y_role: "TabPanel",
+        recommended_compositions: &["workspace", "dock-skin"],
+        studio_page_slug: "workspace",
+        example_rust: "NorelPanel::new(\"preview\", \"Preview\", cx, |_, _| \"Ready\").mount(cx)",
+    },
+    ComponentEntry {
+        id: "markdown",
+        name: "NorelMarkdown",
+        category: C::DataDisplay,
+        summary: "Native Markdown with selectable text, task markers, tables, code copy and streaming state.",
+        module_path: "norel_ui::NorelMarkdown",
+        props: props_list![
+            "new" : "id, text" = "constructor" => "Inline content with stable ID";
+            "from_state" : "Entity<MarkdownState>" = "constructor" => "Retain for incremental updates";
+            "scrollable" : "bool" = "false" => "Virtualize inside a bounded container";
+            "on_task_toggle" : "Fn" = "None" => "Return the source byte range to the host";
+            "on_link" : "Fn" = "None" => "Opt into host-controlled navigation";
+            "image_source" : "Fn" = "None" => "Resolve images in the host";
+        ],
+        supports_scope: true,
+        respects_reduce_motion: true,
+        keyboard_nav: "Select text, Ctrl/Cmd+C copies the selection",
+        a11y_role: "Document",
+        recommended_compositions: &["panel", "chat-agent-pattern", "textarea-frame"],
+        studio_page_slug: "markdown",
+        example_rust: "NorelMarkdown::new(\"intro\", \"**Ready**\")",
+    },
+    ComponentEntry {
+        id: "canvas",
+        name: "NorelCanvas",
+        category: C::MotionLayout,
+        summary: "Pan and zoom a world in a clipped viewport, with local pointer events and a density-aware dot grid.",
+        module_path: "norel_ui::NorelCanvas",
+        props: props_list![
+            "viewport" : "CanvasViewport" = "required" => "Retained by the host";
+            "grid" : "f32" = "24" => "World spacing, zero hides the grid";
+            "place" : "CanvasPoint, element" = "method" => "Position a view at a world anchor";
+            "decoration" : "element" = "method" => "Passive layer allowing background pan and zoom";
+            "on_input" : "Fn" = "None" => "Feed gestures into the viewport or customize them";
+        ],
+        supports_scope: false,
+        respects_reduce_motion: true,
+        keyboard_nav: "Host-defined viewport commands",
+        a11y_role: "Group",
+        recommended_compositions: &["node-editor", "panel"],
+        studio_page_slug: "graph",
+        example_rust: "NorelCanvas::new(\"surface\", &self.viewport)\n    .grid(24.0)\n    .on_input(cx.listener(|host, event: &CanvasInput, _, cx| {\n        if host.viewport.handle(*event) {\n            cx.notify();\n        }\n    }))",
+    },
+    ComponentEntry {
+        id: "node-editor",
+        name: "NorelNodeEditor",
+        category: C::MotionLayout,
+        summary: "Editable directed graphs with named ports, curved links, custom node slots, undo, redo and JSON import.",
+        module_path: "norel_ui::NorelNodeEditor",
+        props: props_list![
+            "document" : "GraphDocument" = "required" => "Validated nodes and links";
+            "snap_to_grid" : "f32" = "0" => "Optional world-space step";
+            "read_only" : "bool" = "false" => "Disable edits while retaining navigation";
+            "node_body" : "height, Fn" = "None" => "Custom slot below each node";
+            "edit" : "GraphEdit" = "method" => "Apply one undoable edit";
+            "insert_near_center" : "GraphNode" = "method" => "Place, select and reveal a new node";
+        ],
+        supports_scope: false,
+        respects_reduce_motion: true,
+        keyboard_nav: "Brackets select, arrows move, Enter activates, Delete removes, F fits, +/- zooms, Esc cancels/clears, Ctrl/Cmd+Z/Shift+Z undoes/redoes",
+        a11y_role: "Group",
+        recommended_compositions: &["canvas", "workspace", "toolbar"],
+        studio_page_slug: "graph",
+        example_rust: "cx.new(|cx| NorelNodeEditor::new(graph, cx).snap_to_grid(16.0))",
+    },
+    ComponentEntry {
+        id: "code-editor",
+        name: "NorelCodeEditor",
+        category: C::Inputs,
+        summary: "Native code editor with incremental highlighting, folding, zoom, find/replace, line commands and host saves.",
+        module_path: "norel_ui::NorelCodeEditor",
+        props: props_list![
+            "source" : "SharedString" = "required" => "Initial source text";
+            "language" : "CodeLanguage" = "required" => "Syntax, folding and indentation defaults";
+            "framed" : "bool" = "true" => "Outer border frame; disable inside tabs or docks";
+            "status_bar" : "bool" = "true" => "Show caret, wrap, zoom and modified state";
+            "set_zoom_percent" : "u16" = "100" => "Text zoom 75..=200% preserving top row";
+            "edit_lines" : "LineCommand" = "method" => "Comment, duplicate, delete or move lines in one undo step";
+        ],
+        supports_scope: false,
+        respects_reduce_motion: true,
+        keyboard_nav: "Tab indents, Ctrl/Cmd+F/H finds/replaces, Ctrl/Cmd+Shift+[/] folds/unfolds, Ctrl/Cmd+=/-/0 zooms, Ctrl/Cmd+/ comments, Ctrl/Cmd+S requests save",
+        a11y_role: "TextInput",
+        recommended_compositions: &["workspace", "panel", "toolbar"],
+        studio_page_slug: "editor",
+        example_rust: "cx.new(|cx| NorelCodeEditor::new(source, CodeLanguage::Rust, window, cx))",
     },
 ];

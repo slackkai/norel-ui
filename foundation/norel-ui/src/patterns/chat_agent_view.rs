@@ -6,7 +6,7 @@
 
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, FontWeight, Hsla, IntoElement, ParentElement as _,
+    AnyElement, App, BoxShadow, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement as _,
     SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::color::RgbaColor;
@@ -25,8 +25,11 @@ use crate::theme_bridge::{
 pub(super) use super::chat_agent_sidebar::{open_threads_sheet, render_thread_sidebar};
 
 /// Renders a single User or Assistant message adapted across all 6 Norel card styles.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_message_card(
+    thread_id: u64,
     msg: &ChatMessage,
+    markdown: Option<&Entity<crate::markdown::MarkdownState>>,
     assistant_name: &SharedString,
     copied: bool,
     narrow: bool,
@@ -35,7 +38,9 @@ pub(super) fn render_message_card(
 ) -> AnyElement {
     match msg.role {
         MessageRole::User => render_user_message(msg, narrow, preset, cx),
-        MessageRole::Assistant => render_assistant_message(msg, assistant_name, copied, preset, cx),
+        MessageRole::Assistant => {
+            render_assistant_message(thread_id, msg, markdown, assistant_name, copied, preset, cx)
+        }
     }
 }
 
@@ -244,7 +249,9 @@ fn render_user_message(
 }
 
 fn render_assistant_message(
+    thread_id: u64,
     msg: &ChatMessage,
+    markdown: Option<&Entity<crate::markdown::MarkdownState>>,
     assistant_name: &SharedString,
     copied: bool,
     preset: &DesignPreset,
@@ -252,11 +259,12 @@ fn render_assistant_message(
 ) -> AnyElement {
     let colors = &preset.style.colors;
     let mono = norel_mono_font(cx);
-    let trace_block = (!msg.tool_steps.is_empty()).then(|| render_trace_section(msg, preset, cx));
+    let trace_block =
+        (!msg.tool_steps.is_empty()).then(|| render_trace_section(thread_id, msg, preset, cx));
     let snippet_block = msg
         .snippet
         .as_ref()
-        .map(|s| render_code_snippet(msg.id, s, copied, preset, cx));
+        .map(|s| render_code_snippet(thread_id, msg.id, s, copied, preset, cx));
 
     NorelSurface::new(SurfaceLevel::Default)
         .card()
@@ -318,7 +326,12 @@ fn render_assistant_message(
                 .min_w(px(0.0))
                 .text_size(px(preset.style.typography.body_px))
                 .text_color(rgba_to_hsla(colors.on_surface))
-                .child(msg.content.clone()),
+                .child(if let Some(state) = markdown {
+                    crate::NorelMarkdown::from_state(state)
+                } else {
+                    let elem_key = thread_id.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ msg.id;
+                    crate::NorelMarkdown::new(("chat-reply", elem_key), msg.content.clone())
+                }),
         )
         .when_some(snippet_block, |this, el| this.child(el))
         .into_any_element()

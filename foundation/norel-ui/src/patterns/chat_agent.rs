@@ -1,6 +1,7 @@
 //! Interactive AI Chat / Agent conversation pattern built on `norel-ui` primitives and
 //! upstream `gpui-component` (`Input`, `Button`, `Sheet`, `NotificationList`).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -14,10 +15,13 @@ use norel_design::preset::DesignPreset;
 
 use super::chat_agent_composer::{render_chat_header, render_composer};
 use super::chat_agent_data::ChatAgentModel;
+use super::chat_stream::{ChatSubmission, sync_markdown_state};
+type SubmissionHandler = Rc<dyn Fn(ChatSubmission, &mut Window, &mut App)>;
 use super::chat_agent_view::{render_message_card, render_thread_sidebar};
 use super::pattern_chrome::{pattern_root_style, resolve_pattern_chrome, wrap_content_fade};
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
 use crate::drawer_reveal::NorelDrawerReveal;
+use crate::markdown::MarkdownState;
 use crate::root::NorelRoot;
 use crate::smooth_scroll::NorelSmoothScroll;
 use crate::theme_bridge::active_design_preset;
@@ -38,29 +42,44 @@ pub struct ChatAgentPattern {
     stream_fade_gen: u64,
     stage_width: Option<f32>,
     composer_input: Entity<InputState>,
+    markdown_states: HashMap<(u64, u64), (String, Entity<MarkdownState>)>,
     messages_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
+    on_submit: Option<SubmissionHandler>,
     on_send: Option<ChatSendHandler>,
     on_select_thread: Option<ThreadSelectHandler>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ChatAgentPattern {
-    /// Creates a new [`ChatAgentPattern`] seeded with realistic bilingual sessions.
+    /// Legacy demo when demo-data is enabled, otherwise an empty host view.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::demo(window, cx)
+        #[cfg(any(feature = "demo-data", test))]
+        {
+            Self::demo(window, cx)
+        }
+        #[cfg(not(any(feature = "demo-data", test)))]
+        {
+            Self::with_model(ChatAgentModel::from_threads(Vec::new()), window, cx)
+        }
     }
 
     /// Creates a demo [`ChatAgentPattern`] seeded with bilingual engineering sessions.
     #[must_use]
+    #[cfg(any(feature = "demo-data", test))]
     pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_model(ChatAgentModel::new_seeded(), window, cx)
+        Self::build(ChatAgentModel::new_seeded(), window, cx)
     }
 
     /// Creates a caller-driven [`ChatAgentPattern`] backed by a custom [`ChatAgentModel`].
     #[must_use]
     pub fn with_model(model: ChatAgentModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut model = model;
+        model.demo = false;
+        Self::build(model, window, cx)
+    }
+    fn build(model: ChatAgentModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Ask anything (Enter to send · 支持中文输入)...")
@@ -80,8 +99,10 @@ impl ChatAgentPattern {
             stream_fade_gen: 0,
             stage_width: None,
             composer_input,
+            markdown_states: HashMap::new(),
             messages_scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
+            on_submit: None,
             on_send: None,
             on_select_thread: None,
             _subscriptions: vec![sub],
@@ -101,8 +122,32 @@ impl ChatAgentPattern {
         mut self,
         handler: impl Fn(&str, AgentMode, &mut Window, &mut App) + 'static,
     ) -> Self {
+        self.model.demo = false;
+        self.on_submit = None;
         self.on_send = Some(Rc::new(handler));
         self
+    }
+
+    /// Host-driven submission with stable IDs. Invoked via deferred window callback so hosts
+    /// may safely update this entity (e.g. `begin_reply`) directly inside the handler.
+    #[must_use]
+    pub fn on_submit(
+        mut self,
+        handler: impl Fn(ChatSubmission, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.model.demo = false;
+        self.on_send = None;
+        self.on_submit = Some(Rc::new(handler));
+        self
+    }
+
+    /// Replace a host snapshot without disturbing the composer or emitting a send event.
+    pub fn set_model(&mut self, mut model: ChatAgentModel, cx: &mut Context<Self>) {
+        model.demo = false;
+        self.model = model;
+        self.markdown_states.clear();
+        self.copied_message_id = None;
+        cx.notify();
     }
 
     /// Registers a callback invoked whenever the active conversation thread changes.
@@ -150,8 +195,11 @@ impl ChatAgentPattern {
         &self.sidebar_scroll
     }
 
-    pub(super) fn create_thread(&mut self, cx: &mut Context<Self>) {
-        self.model.create_thread();
+    pub(super) fn create_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.model.create_thread();
+        if let Some(cb) = &self.on_select_thread {
+            cb(id, window, cx);
+        }
         self.copied_message_id = None;
         self.stream_fade_gen = self.stream_fade_gen.saturating_add(1);
         self.messages_scroll.scroll_to_bottom();
@@ -237,35 +285,88 @@ impl ChatAgentPattern {
             return;
         }
         let mode = self.mode;
-        if self.model.send_message(&prompt, mode).is_some() {
+        let was_empty = self.model.thread_count() == 0;
+        let submitted = if let Some(cb) = self.on_submit.clone() {
+            self.model
+                .submit(&prompt, mode, "")
+                .map(|event| (cb, event))
+        } else {
+            None
+        };
+        if submitted.is_some()
+            || (self.on_submit.is_none() && self.model.send_message(&prompt, mode).is_some())
+        {
             self.composer_input
                 .update(cx, |state, cx| state.set_value("", window, cx));
             self.copied_message_id = None;
             self.messages_scroll.scroll_to_bottom();
-            if let Some(cb) = self.on_send.clone() {
-                cb(&prompt, mode, window, cx);
+            let thread_id = self.model.active_thread_id();
+            let select_cb = was_empty.then(|| self.on_select_thread.clone()).flatten();
+            let send_cb = self.on_send.clone();
+            if select_cb.is_some() || submitted.is_some() || send_cb.is_some() {
+                window.defer(cx, move |w, cx| {
+                    if let Some(cb) = select_cb {
+                        cb(thread_id, w, cx);
+                    }
+                    if let Some((cb, event)) = submitted {
+                        cb(event, w, cx);
+                    }
+                    if let Some(cb) = send_cb {
+                        cb(&prompt, mode, w, cx);
+                    }
+                });
             }
             cx.notify();
         }
     }
 
     fn render_stream(
-        &self,
+        &mut self,
         preset: &DesignPreset,
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut cards = Vec::new();
-        if let Some(thread) = self.model.active_thread() {
-            for msg in &thread.messages {
-                cards.push(render_message_card(
-                    msg,
-                    &self.assistant_name,
-                    self.copied_message_id == Some(msg.id),
-                    narrow,
-                    preset,
-                    cx,
-                ));
+        let active = self.model.active_thread().map(|t| t.id);
+        let assistant_name = self.assistant_name.clone();
+        let copied_id = self.copied_message_id;
+        if let Some(thread_id) = active {
+            let entries: Vec<_> = self
+                .model
+                .active_thread()
+                .map(|t| {
+                    t.messages
+                        .iter()
+                        .map(|m| (m.id, m.role, m.content.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut states = HashMap::with_capacity(entries.len());
+            for (msg_id, role, content) in entries {
+                if role == super::chat_agent_data::MessageRole::Assistant {
+                    let st = sync_markdown_state(
+                        &mut self.markdown_states,
+                        thread_id,
+                        msg_id,
+                        &content,
+                        cx,
+                    );
+                    states.insert(msg_id, st);
+                }
+            }
+            if let Some(thread) = self.model.active_thread() {
+                for msg in &thread.messages {
+                    cards.push(render_message_card(
+                        thread.id,
+                        msg,
+                        states.get(&msg.id),
+                        &assistant_name,
+                        copied_id == Some(msg.id),
+                        narrow,
+                        preset,
+                        cx,
+                    ));
+                }
             }
         }
         let pad_x = if narrow { px(10.0) } else { px(18.0) };

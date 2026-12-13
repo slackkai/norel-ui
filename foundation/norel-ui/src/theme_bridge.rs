@@ -169,6 +169,7 @@ pub fn apply_design_preset(preset: DesignPreset, window: Option<&mut Window>, cx
 
     Theme::update(cx, |theme| {
         project_theme_colors(&mut theme.colors, &style);
+        crate::editor::palette::project(theme, &style);
 
         theme.radius = px(style.radius.md);
         theme.radius_lg = px(style.radius.lg);

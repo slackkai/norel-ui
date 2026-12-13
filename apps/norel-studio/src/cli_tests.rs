@@ -13,6 +13,62 @@ use super::{
 use crate::inspector::CodeView;
 
 #[test]
+fn visual_fixtures_route_to_their_own_page() -> Result<(), String> {
+    for name in ["E0", "E1", "E2", "G0", "G-Wire"] {
+        let args = StudioCliArgs::parse_iter(["--visual-state", name])?;
+        let expected = if name.starts_with('E') {
+            PatternsPage::Editor
+        } else {
+            PatternsPage::Graph
+        };
+        assert_eq!(args.page, StudioPage::Patterns(expected));
+    }
+    assert!(StudioCliArgs::parse_iter(["--visual-state", "E3"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn interaction_replay_requires_a_scene_and_a_dedicated_output() -> Result<(), String> {
+    let args = StudioCliArgs::parse_iter([
+        "--bench-interaction=c1",
+        "--bench-out",
+        "caret.csv",
+        "--bench-quick",
+    ])?;
+    assert_eq!(args.bench_interaction, Some(crate::bench::Scenario::C1));
+    assert!(args.bench_quick);
+    for bad in [
+        vec!["--bench-out", "run.csv"],
+        vec!["--bench-interaction", "G1"],
+        vec!["--bench-quick"],
+        vec!["--bench-lite"],
+        vec![
+            "--visual-state=G0",
+            "--bench-interaction=G1",
+            "--bench-out=run.csv",
+        ],
+        vec!["--bench-interaction", "X1", "--bench-out", "run.csv"],
+        vec![
+            "--bench-interaction",
+            "S1",
+            "--bench-out",
+            "run.csv",
+            "--check-workspace",
+        ],
+        vec![
+            "--bench-interaction",
+            "C1",
+            "--bench-out",
+            "run.csv",
+            "--auto-exit-ms=500",
+        ],
+    ] {
+        assert!(StudioCliArgs::parse_iter(bad).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn defaults_match_precision_workbench() {
     let parsed = StudioCliArgs::parse_iter(Vec::<&str>::new());
     assert!(parsed.is_ok());
@@ -300,8 +356,8 @@ fn page_search_matches_slug_label_and_keywords() {
 }
 
 #[test]
-fn all_14_pages_and_aliases_parse_cleanly() {
-    assert_eq!(StudioPage::ALL.len(), 14);
+fn all_18_pages_and_aliases_parse_cleanly() {
+    assert_eq!(StudioPage::ALL.len(), 18);
     for (idx, meta) in StudioPage::ALL.iter().enumerate() {
         assert_eq!(meta.page.index(), idx);
         assert_eq!(meta.page.meta().slug, meta.slug);
@@ -363,6 +419,9 @@ fn all_14_pages_and_aliases_parse_cleanly() {
         ("agent", StudioPage::Patterns(PatternsPage::Chat)),
         ("knowledge", StudioPage::Patterns(PatternsPage::Knowledge)),
         ("notes", StudioPage::Patterns(PatternsPage::Knowledge)),
+        ("code", StudioPage::Patterns(PatternsPage::Editor)),
+        ("canvas", StudioPage::Patterns(PatternsPage::Graph)),
+        ("md", StudioPage::Patterns(PatternsPage::Markdown)),
         ("docs", StudioPage::Patterns(PatternsPage::Knowledge)),
     ];
     for (flag, expected) in cases {

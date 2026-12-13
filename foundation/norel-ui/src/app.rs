@@ -2,7 +2,12 @@
 //! 6-channel theme projection, standard keybindings, frameless chrome, [`NorelRoot`], and live
 //! runtime backdrop polarity reconciliation.
 
-use gpui_kit::{AppContext as _, Context, Pixels, Render, SharedString, Size, Window, px, size};
+use std::rc::Rc;
+
+use gpui_kit::{
+    AppContext as _, Application, Context, Pixels, Platform, Render, SharedString, Size, Window,
+    px, size,
+};
 use norel_design::keymap::CommandRegistry;
 use norel_design::pal::{BackdropCapability, PlatformCapabilities};
 use norel_design::preset::{DesignConfig, DesignPreset, PresetId, SeedColor};
@@ -103,9 +108,32 @@ impl NorelApp {
             .unwrap_or_else(|| DesignPreset::resolve(self.config.clone(), caps))
     }
 
-    /// Boots GPUI, initializes `norel-ui`, opens a frameless window wrapped in [`NorelRoot::wrap`],
-    /// reconciles live backdrop polarity via `window.defer`, and activates the application.
+    /// Boots GPUI on desktop/web, initializes `norel-ui`, opens a frameless window wrapped in
+    /// [`NorelRoot::wrap`], reconciles live backdrop polarity via `window.defer`, and activates
+    /// the application.
+    ///
+    /// On mobile targets (`android` / `ios`), supply the host platform backend via
+    /// [`Self::run_with_platform`].
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     pub fn run<V, F>(self, build_root: F)
+    where
+        V: Render + 'static,
+        F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+    {
+        self.run_app(gpui_kit::application(), build_root);
+    }
+
+    /// Boots GPUI with an explicit [`Platform`] backend (required on mobile targets such as
+    /// Android and iOS, and available on desktop for custom platform hosts).
+    pub fn run_with_platform<V, F>(self, platform: Rc<dyn Platform>, build_root: F)
+    where
+        V: Render + 'static,
+        F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+    {
+        self.run_app(Application::with_platform(platform), build_root);
+    }
+
+    fn run_app<V, F>(self, app: Application, build_root: F)
     where
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
@@ -124,31 +152,31 @@ impl NorelApp {
             .unwrap_or_else(CommandRegistry::with_standard_commands);
         let quit_on_close = self.quit_when_last_window_closed;
 
-        gpui_kit::application()
-            .with_assets(gpui_kit::assets::Assets)
-            .run(move |cx| {
-                init_norel_ui(cx, cfg.clone(), caps);
-                if let Some(preset) = custom.clone() {
-                    apply_design_preset(preset, None, cx);
-                }
-                bind_standard_norel_keys(&reg, cx);
-                if quit_on_close {
-                    cx.on_window_closed(|cx, _| {
-                        if cx.windows().is_empty() {
-                            cx.quit();
-                        }
-                    })
-                    .detach();
-                }
+        app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
+            init_norel_ui(cx, cfg.clone(), caps);
+            if let Some(preset) = custom.clone() {
+                apply_design_preset(preset, None, cx);
+            }
+            bind_standard_norel_keys(&reg, cx);
+            if quit_on_close {
+                cx.on_window_closed(|cx, _| {
+                    if cx.windows().is_empty() {
+                        cx.quit();
+                    }
+                })
+                .detach();
+            }
 
-                let mut opts = frameless_window_options(title, &initial_preset, win_size, cx);
-                opts.window_min_size = Some(min_size);
-                match cx.open_window(opts, |window, cx| {
-                    let view = cx.new(|cx| build_root(window, cx));
-                    NorelRoot::wrap(view, window, cx)
-                }) {
-                    Ok(handle) => {
-                        let is_custom = custom.is_some();
+            let mut opts = frameless_window_options(title, &initial_preset, win_size, cx);
+            opts.window_min_size = Some(min_size);
+            let is_custom = custom.is_some();
+            let open_task = cx.open_window(opts, move |window, cx| {
+                let view = cx.new(|cx| build_root(window, cx));
+                NorelRoot::wrap(view, window, cx)
+            });
+            cx.spawn(async move |cx| match open_task.await {
+                Ok(handle) => {
+                    cx.update(|cx| {
                         let _ = handle.update(cx, |_, window, cx| {
                             window.defer(cx, move |window, cx| {
                                 let live_caps = detect_runtime_capabilities(cx);
@@ -162,13 +190,15 @@ impl NorelApp {
                             });
                         });
                         cx.activate(true);
-                    }
-                    Err(err) => {
-                        eprintln!("norel-ui: failed to open desktop window: {err}");
-                        cx.quit();
-                    }
+                    });
                 }
-            });
+                Err(err) => {
+                    eprintln!("norel-ui: failed to open desktop window: {err}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+        });
     }
 }
 

@@ -1,0 +1,88 @@
+#![forbid(unsafe_code)]
+
+mod content;
+use content::Content;
+use norel_ui::gpui_kit::component::{h_flex, v_flex};
+use norel_ui::gpui_kit::{
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, px,
+};
+use norel_ui::norel_design::{DesignContract, SurfaceLevel, ThemeMode};
+use norel_ui::{
+    CycleThemeMode, NorelApp, NorelButton, NorelTitlebar, active_design_preset, active_surface_bg,
+    apply_design_preset, detect_host_capabilities, detect_runtime_capabilities, rgba_to_hsla,
+};
+
+struct Shell {
+    contract: DesignContract,
+    focus: FocusHandle,
+    content: Entity<Content>,
+}
+
+impl Shell {
+    fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.contract.theme.mode = if active_design_preset(cx).style.mode.is_dark() {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        let preset = self.contract.to_preset(detect_runtime_capabilities(cx));
+        apply_design_preset(preset, Some(window), cx);
+        cx.notify();
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = self.contract.project.name.clone();
+        v_flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|view, _: &CycleThemeMode, w, cx| view.cycle_theme(w, cx)))
+            .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
+            .text_color(rgba_to_hsla(
+                active_design_preset(cx).style.colors.on_surface,
+            ))
+            .child(NorelTitlebar::new(name))
+            .child(
+                h_flex().px(px(12.)).py(px(6.)).child(
+                    NorelButton::new("theme")
+                        .small()
+                        .label("Switch theme")
+                        .on_click(cx.listener(|view, _, w, cx| view.cycle_theme(w, cx))),
+                ),
+            )
+            .child(
+                norel_ui::gpui_kit::div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(self.content.clone()),
+            )
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let contract = DesignContract::from_toml(include_str!("../norel.toml"))?;
+    let caps = detect_host_capabilities();
+    let report = contract.validate(caps);
+    if !report.passed() {
+        return Err(format!("Invalid norel.toml: {report:?}").into());
+    }
+    if std::env::args().any(|arg| arg == "--check") {
+        println!("{} / {}", contract.project.name, report.badge());
+        return Ok(());
+    }
+    NorelApp::new(contract.project.name.clone())
+        .custom_preset(contract.to_preset(caps))
+        .run(move |window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            let content = cx.new(|cx| Content::new(window, cx));
+            Shell {
+                contract,
+                focus,
+                content,
+            }
+        });
+    Ok(())
+}

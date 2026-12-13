@@ -13,12 +13,14 @@ use gpui_kit::{
 };
 use norel_design::pane::{IntentQueue, ToastLevel, WorkspaceIntent};
 
-use super::mini_workbench_data::{
-    DiagnosticEntry, FilterTab, ScopeDemoMode, WORKBENCH_ROW_COUNT, WorkbenchChannel,
-    filter_indices, generate_entries,
-};
+#[cfg(any(feature = "demo-data", test))]
+use super::mini_workbench_data::generate_entries;
+use super::mini_workbench_data::{DiagnosticEntry, FilterTab, ScopeDemoMode, WorkbenchChannel};
+#[path = "workbench_host.rs"]
+mod host;
 use super::mini_workbench_inspector::render_inspector_pane;
 use super::mini_workbench_list::render_list_pane;
+#[cfg(any(feature = "demo-data", test))]
 use super::mini_workbench_overlays::{open_workbench_dialog, open_workbench_sheet};
 use super::mini_workbench_toolbar::render_toolbar;
 use super::pattern_chrome::{
@@ -29,19 +31,22 @@ use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe
 use crate::nav_rail::{NorelNavItem, NorelNavRail};
 use crate::root::NorelRoot;
 use crate::theme_bridge::active_design_preset;
+pub use host::DiagnosticLabels;
 
 type EntryCallback = Rc<dyn Fn(DiagnosticEntry, &mut Window, &mut App) + 'static>;
 
 /// Real interactive miniature workspace pattern demonstrating every layer of Norel's design system.
 pub struct MiniWorkbench {
+    labels: Option<host::LabelProvider>,
+    pub(super) demo: bool,
     entries: Vec<DiagnosticEntry>,
     filtered: Vec<u32>,
     channel: WorkbenchChannel,
     tab: FilterTab,
     query: String,
     selected_entry_ix: Option<usize>,
-    selection_gen: u64,
-    scope_mode: ScopeDemoMode,
+    pub(super) selection_gen: u64,
+    pub(super) scope_mode: ScopeDemoMode,
     search_input: Entity<InputState>,
     list_scroll: UniformListScrollHandle,
     bg_scroll_events: usize,
@@ -53,16 +58,26 @@ pub struct MiniWorkbench {
 }
 
 impl MiniWorkbench {
-    /// Creates a new interactive [`MiniWorkbench`] seeded with the built-in 10,000-row demo stream.
+    /// Legacy demo when demo-data is enabled, otherwise an empty host view.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::demo(window, cx)
+        #[cfg(any(feature = "demo-data", test))]
+        {
+            Self::demo(window, cx)
+        }
+        #[cfg(not(any(feature = "demo-data", test)))]
+        {
+            Self::with_entries(Vec::new(), window, cx)
+        }
     }
 
     /// Creates a demo [`MiniWorkbench`] seeded with 10,000 deterministic diagnostic entries.
     #[must_use]
+    #[cfg(any(feature = "demo-data", test))]
     pub fn demo(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_entries(generate_entries(), window, cx)
+        let mut view = Self::with_entries(generate_entries(), window, cx);
+        view.demo = true;
+        view
     }
 
     /// Creates a caller-driven [`MiniWorkbench`] backed by custom `entries`.
@@ -74,14 +89,7 @@ impl MiniWorkbench {
     ) -> Self {
         let filtered: Vec<u32> = (0..entries.len() as u32).collect();
         let selected_entry_ix = (!entries.is_empty()).then_some(0);
-        let placeholder = if entries.len() == WORKBENCH_ROW_COUNT {
-            "Filter 10,000 events (支持中文/English 实时过滤)...".to_string()
-        } else {
-            format!(
-                "Filter {} events (支持中文/English 实时过滤)...",
-                entries.len()
-            )
-        };
+        let placeholder = "Filter events...";
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
 
         let sub = cx.subscribe_in(&search_input, window, |this, state, event, _, cx| {
@@ -94,6 +102,8 @@ impl MiniWorkbench {
 
         Self {
             entries,
+            labels: None,
+            demo: false,
             filtered,
             channel: WorkbenchChannel::All,
             tab: FilterTab::All,
@@ -134,18 +144,28 @@ impl MiniWorkbench {
 
     /// Opens the scroll-isolated upstream `Sheet` for the currently selected diagnostic entry.
     pub fn open_inspector_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        open_workbench_sheet(
-            self.selected_entry(),
-            self.scope_mode,
-            self.bg_scroll_events,
-            window,
-            cx,
-        );
+        #[cfg(any(feature = "demo-data", test))]
+        if self.demo {
+            open_workbench_sheet(
+                self.selected_entry(),
+                self.scope_mode,
+                self.bg_scroll_events,
+                window,
+                cx,
+            );
+            return;
+        }
+        self.host_detail(window, cx);
     }
 
     /// Opens the upstream `Dialog` to dispatch a diagnostic triage task.
     pub fn open_action_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        open_workbench_dialog(self.selected_entry(), window, cx);
+        #[cfg(any(feature = "demo-data", test))]
+        if self.demo {
+            open_workbench_dialog(self.selected_entry(), window, cx);
+        }
+        #[cfg(not(any(feature = "demo-data", test)))]
+        let _ = (window, cx);
     }
 
     /// Total entries managed by this workbench instance.
@@ -248,13 +268,15 @@ impl MiniWorkbench {
             None
         };
         if let Some(entry) = updated {
-            let state = if entry.pinned { "pinned" } else { "unpinned" };
-            let msg = format!("Event #{:05} {state}.", entry.seq);
-            self.intents.push(WorkspaceIntent::ShowToast {
-                level: ToastLevel::Info,
-                message: msg,
-            });
-            self.flush_intents(window, cx);
+            if self.demo || self.on_change.is_none() {
+                let state = if entry.pinned { "pinned" } else { "unpinned" };
+                let msg = format!("Event #{:05} {state}.", entry.seq);
+                self.intents.push(WorkspaceIntent::ShowToast {
+                    level: ToastLevel::Info,
+                    message: msg,
+                });
+                self.flush_intents(window, cx);
+            }
             if self.tab == FilterTab::Pinned {
                 self.recompute_filter();
             }
@@ -265,13 +287,13 @@ impl MiniWorkbench {
         }
     }
 
-    fn selected_entry(&self) -> Option<DiagnosticEntry> {
+    pub(super) fn selected_entry(&self) -> Option<DiagnosticEntry> {
         self.selected_entry_ix
             .and_then(|ix| self.entries.get(ix).copied())
     }
 
     fn recompute_filter(&mut self) {
-        self.filtered = filter_indices(&self.entries, self.channel, self.tab, &self.query);
+        self.filtered = self.filter_host();
         if let Some(current) = self.selected_entry_ix {
             let current_u32 = current as u32;
             if !self.filtered.contains(&current_u32) {
@@ -288,9 +310,14 @@ impl MiniWorkbench {
     }
 
     fn flush_intents(&mut self, window: &mut Window, cx: &mut App) {
+        let title = if self.demo {
+            "MiniWorkbench"
+        } else {
+            "Workbench"
+        };
         for intent in self.intents.drain_all() {
             if let WorkspaceIntent::ShowToast { level, message } = intent {
-                NorelRoot::push_toast(level, "MiniWorkbench", message, window, cx);
+                NorelRoot::push_toast(level, title, message, window, cx);
             }
         }
     }
@@ -346,22 +373,16 @@ impl Render for MiniWorkbench {
         let narrow = is_narrow_stage(stage_w);
         let probe = stage_width_probe(cx.entity(), tier, Self::set_stage_width);
 
-        let nav = self.render_nav_rail(&preset, &chrome, narrow, cx);
+        let nav = self
+            .demo
+            .then(|| self.render_nav_rail(&preset, &chrome, narrow, cx));
         let toolbar = render_toolbar(self, &preset, &chrome, narrow, cx);
         let list_pane = render_list_pane(self, &preset, &chrome, cx);
 
         let body = if narrow {
             list_pane.into_any_element()
         } else {
-            let inspector = render_inspector_pane(
-                self.selected_entry(),
-                self.selection_gen,
-                self.scope_mode,
-                self.bg_scroll_events,
-                &preset,
-                &chrome,
-                cx,
-            );
+            let inspector = render_inspector_pane(self, &preset, &chrome, cx);
             let inspector_slot = div()
                 .size_full()
                 .min_w(px(0.0))
@@ -390,7 +411,7 @@ impl Render for MiniWorkbench {
             .when(chrome.panel_gap > 0.0, |d| d.gap(px(chrome.panel_gap)))
             .overflow_hidden()
             .child(probe)
-            .child(nav)
+            .when_some(nav, |d, nav| d.child(nav))
             .child(
                 div()
                     .flex_1()

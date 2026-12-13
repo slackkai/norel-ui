@@ -2,7 +2,7 @@
 //! [`super::ChatAgentPattern`].
 
 use super::chat_agent_data::{
-    AgentMode, ChatMessage, ChatThread, CodeSnippet, MessageRole, ToolStepStatus, ToolTraceStep,
+    AgentMode, ChatMessage, ChatThread, CodeSnippet, ToolStepStatus, ToolTraceStep,
 };
 
 pub(super) fn step(
@@ -21,52 +21,7 @@ pub(super) fn step(
     }
 }
 
-pub(super) fn user_msg(id: u64, ts: &str, content: &str) -> ChatMessage {
-    ChatMessage {
-        id,
-        role: MessageRole::User,
-        timestamp: ts.into(),
-        mode: None,
-        content: content.into(),
-        tool_steps: Vec::new(),
-        trace_expanded: false,
-        snippet: None,
-    }
-}
-
-pub(super) fn bot_msg(
-    id: u64,
-    ts: &str,
-    mode: AgentMode,
-    content: &str,
-    tool_steps: Vec<ToolTraceStep>,
-    trace_expanded: bool,
-    snippet: Option<CodeSnippet>,
-) -> ChatMessage {
-    ChatMessage {
-        id,
-        role: MessageRole::Assistant,
-        timestamp: ts.into(),
-        mode: Some(mode),
-        content: content.into(),
-        tool_steps,
-        trace_expanded,
-        snippet,
-    }
-}
-
-pub(super) fn summarize_title(prompt: &str) -> String {
-    let mut out: String = prompt
-        .chars()
-        .take_while(|&c| c != '\n' && c != '\r')
-        .take(28)
-        .collect();
-    if prompt.chars().count() > 28 {
-        out.push('…');
-    }
-    out
-}
-
+use super::chat_stream::{bot_msg, summarize_title, user_msg};
 pub(super) fn synthesize_tool_steps(prompt: &str, mode: AgentMode) -> Vec<ToolTraceStep> {
     let topic = summarize_title(prompt);
     let mut steps = vec![
@@ -284,4 +239,22 @@ fn thread_typography() -> ChatThread {
             ),
         ],
     }
+}
+
+pub(super) fn welcome(mid: u64, ts: &str) -> ChatMessage {
+    bot_msg(
+        mid,
+        ts,
+        AgentMode::Balanced,
+        "New session ready. Ask about system architecture, API contracts, latency budgets, or bilingual layouts — 新会话已就绪。",
+        vec![step(
+            "workspace_context",
+            "Loaded project architecture & design notes",
+            "Indexed specifications · 0 warnings",
+            14,
+            ToolStepStatus::Cached,
+        )],
+        false,
+        None,
+    )
 }

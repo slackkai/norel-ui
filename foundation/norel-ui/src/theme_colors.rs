@@ -117,7 +117,7 @@ fn project_surface_and_accent(
     out.input = rgba_to_hsla(roles.outline);
     out.ring = rgba_to_hsla(roles.primary);
     out.caret = rgba_to_hsla(roles.primary);
-    out.selection = color_with_alpha(roles.primary, if is_dark { 0.34 } else { 0.22 });
+    out.selection = color_with_alpha(roles.primary, if is_dark { 0.24 } else { 0.18 });
 
     out.primary = rgba_to_hsla(roles.primary);
     out.primary_foreground = rgba_to_hsla(roles.on_primary);

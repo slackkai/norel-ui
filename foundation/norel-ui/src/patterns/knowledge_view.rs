@@ -20,7 +20,9 @@ use crate::progress::NorelProgress;
 use crate::smooth_scroll::NorelSmoothScroll;
 use crate::stable_slot::NorelStableSlot;
 use crate::surface::NorelSurface;
-use crate::theme_bridge::{color_with_alpha, density_control_size, norel_mono_font, rgba_to_hsla};
+use crate::theme_bridge::{
+    active_heading_font, color_with_alpha, density_control_size, norel_mono_font, rgba_to_hsla,
+};
 
 pub(super) use super::knowledge_panels::render_notebook_sidebar;
 pub(super) use super::knowledge_toc::render_toc_panel;
@@ -45,9 +47,13 @@ pub(super) fn render_document_stage(
     }
 
     let mono = norel_mono_font(cx);
+    let heading_font = preset
+        .style
+        .use_serif_headings
+        .then(|| active_heading_font(cx));
     let body_blocks: Vec<AnyElement> = parse_markdown_blocks(&doc.markdown)
         .into_iter()
-        .map(|b| render_markdown_block(b, preset, &mono))
+        .map(|b| render_markdown_block(b, preset, &mono, heading_font.as_ref()))
         .collect();
     let checklist_card =
         render_checklist_card(doc, pattern.model().checklist_progress(), preset, cx);
@@ -59,7 +65,7 @@ pub(super) fn render_document_stage(
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .child(render_doc_header(doc, preset, &mono))
+        .child(render_doc_header(doc, preset, &mono, heading_font.as_ref()))
         .child(render_callout(doc, preset))
         .child(div().flex().flex_col().gap(px(10.0)).children(body_blocks))
         .child(checklist_card);
@@ -121,7 +127,12 @@ fn render_edit_canvas(
         .into_any_element()
 }
 
-fn render_doc_header(doc: &KnowledgeDoc, preset: &DesignPreset, mono: &SharedString) -> AnyElement {
+fn render_doc_header(
+    doc: &KnowledgeDoc,
+    preset: &DesignPreset,
+    mono: &SharedString,
+    heading_font: Option<&SharedString>,
+) -> AnyElement {
     let colors = &preset.style.colors;
     let tags = doc.tags.iter().map(|tag| {
         div()
@@ -135,17 +146,20 @@ fn render_doc_header(doc: &KnowledgeDoc, preset: &DesignPreset, mono: &SharedStr
             .child(tag.clone())
     });
 
+    let mut title = div()
+        .text_size(px(preset.style.typography.heading_px))
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgba_to_hsla(colors.on_surface))
+        .child(doc.title.clone());
+    if let Some(font) = heading_font {
+        title = title.font_family(font.clone());
+    }
+
     div()
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(preset.style.typography.heading_px))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgba_to_hsla(colors.on_surface))
-                .child(doc.title.clone()),
-        )
+        .child(title)
         .child(
             div()
                 .flex()
@@ -237,6 +251,7 @@ fn render_markdown_block(
     block: MarkdownBlock,
     preset: &DesignPreset,
     mono: &SharedString,
+    heading_font: Option<&SharedString>,
 ) -> AnyElement {
     let colors = &preset.style.colors;
     let fg = rgba_to_hsla(colors.on_surface);
@@ -247,13 +262,16 @@ fn render_markdown_block(
                 2 => preset.style.typography.subheading_px,
                 _ => preset.style.typography.body_px + 1.0,
             };
-            div()
+            let mut heading = div()
                 .pt(px(6.0))
                 .text_size(px(size))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg)
-                .child(text)
-                .into_any_element()
+                .child(text);
+            if let Some(font) = heading_font {
+                heading = heading.font_family(font.clone());
+            }
+            heading.into_any_element()
         }
         MarkdownBlock::Paragraph(text) => div()
             .text_size(px(preset.style.typography.body_px))

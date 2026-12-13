@@ -1,0 +1,112 @@
+use norel_ui::gpui_kit::component::{h_flex, v_flex};
+use norel_ui::gpui_kit::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div, px,
+};
+use norel_ui::{
+    CanvasPoint, GraphDocument, GraphEvent, GraphNode, NorelButton, NorelMarkdown, NorelNodeEditor,
+};
+
+pub struct Content {
+    editor: Entity<NorelNodeEditor>,
+    next_id: u64,
+    error: String,
+    _subscription: Subscription,
+}
+
+impl Content {
+    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Keep the editor entity alive across frames. Domain data stays in the host.
+        let editor = cx.new(|cx| NorelNodeEditor::new(GraphDocument::new(), cx).snap_to_grid(16.));
+        let subscription = cx.subscribe(&editor, |this, _editor, event: &GraphEvent, cx| {
+            match event {
+                // Persist _editor.read(cx).document().to_json() here if needed.
+                GraphEvent::Changed => this.error.clear(),
+                GraphEvent::Rejected(e) => this.error = e.to_string(),
+                _ => return,
+            }
+            cx.notify();
+        });
+        Self {
+            editor,
+            next_id: 1,
+            error: String::new(),
+            _subscription: subscription,
+        }
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let node = GraphNode::new(
+            self.next_id,
+            format!("Node {}", self.next_id),
+            CanvasPoint::ZERO,
+        )
+        .input("In")
+        .output("Out");
+        match self
+            .editor
+            .update(cx, |editor, cx| editor.insert_near_center(node, cx))
+        {
+            Ok(_) => self.next_id += 1,
+            Err(error) => self.error = error.to_string(),
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Content {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = self.editor.read(cx);
+        let can_undo = editor.can_undo();
+        let can_redo = editor.can_redo();
+        let empty = editor.document().nodes().len() == 0;
+        let mut root = v_flex().size_full().p(px(12.)).gap(px(8.));
+        if empty {
+            root = root.child(NorelMarkdown::new(
+                "hint",
+                "**Start a graph** by adding two nodes. Drag from *Out* to *In* to connect them.",
+            ));
+        }
+        root.child(
+            h_flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    NorelButton::new("add")
+                        .small()
+                        .primary()
+                        .label("Add node")
+                        .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                )
+                .child(NorelButton::new("fit").small().label("Fit").on_click(
+                    cx.listener(|this, _, _, cx| this.editor.update(cx, NorelNodeEditor::fit)),
+                ))
+                .child(
+                    NorelButton::new("undo")
+                        .small()
+                        .label("Undo")
+                        .disabled(!can_undo)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.editor.update(cx, NorelNodeEditor::undo)
+                        })),
+                )
+                .child(
+                    NorelButton::new("redo")
+                        .small()
+                        .label("Redo")
+                        .disabled(!can_redo)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.editor.update(cx, NorelNodeEditor::redo)
+                        })),
+                )
+                .child(self.error.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .child(self.editor.clone()),
+        )
+    }
+}
