@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, Refineable as _,
     RenderOnce, Role, SharedString, StyleRefinement, Styled, Window, div,
@@ -279,6 +279,24 @@ impl NorelButton {
 impl ParentElement for NorelButton {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
+    }
+}
+
+impl Selectable for NorelButton {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+}
+
+impl Disableable for NorelButton {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 }
 

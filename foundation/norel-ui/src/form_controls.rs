@@ -82,6 +82,13 @@ impl NorelField {
         self
     }
 
+    /// Ergonomic variant of [`Self::optional_error`] accepting `Option<&str>`, `Option<String>`, or `Option<SharedString>`.
+    #[must_use]
+    pub fn error_opt(mut self, error: Option<impl Into<SharedString>>) -> Self {
+        self.error = error.map(Into::into);
+        self
+    }
+
     /// Applies an optional local [`NorelScope`] override.
     #[must_use]
     pub fn scope(mut self, scope: NorelScope) -> Self {

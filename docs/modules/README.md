@@ -21,6 +21,7 @@
 - [11-slice6-rendering.md](11-slice6-rendering.md) — Slice 6 原生 Markdown、可缩放画布与节点编辑器，包含独立项目接入和交互验证
 - [12-slice7-code-editor.md](12-slice7-code-editor.md) — Slice 7 通用代码编辑器、语法高亮、快捷键与宿主保存事件
 - [14-windows-desktop-foundation.md](14-windows-desktop-foundation.md) — Windows 桌面生产基座基础设施（窗口状态多屏安全持久化、实时系统主题同步、原生文件对话框、外部文件拖放与脚手架默认接入）
+- [15-business-workflow-ergonomics.md](15-business-workflow-ergonomics.md) — 业务页面开发体验补全（`NorelListRow`/`NorelButton` 上游 `Selectable`/`Disableable`、`DraftController`、`SelectionGuard`、`NorelMasterDetail`、`NorelDirtyBar`、`DynamicSettingsModel`、`SettingsPattern` 并发保存安全与 `contacts_crud` 示例）
 
 ## 接口冻结契约
 

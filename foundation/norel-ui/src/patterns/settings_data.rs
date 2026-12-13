@@ -1,6 +1,8 @@
 //! Pure-Rust draft/committed settings state, bilingual search, and dirty tracking for
 //! [`super::SettingsPattern`]. Zero GPUI dependencies for fast unit testing.
 
+use crate::business::SaveOutcome;
+
 pub use super::settings_catalog::{
     SETTING_COUNT, SETTINGS_CATALOG, SettingDescriptor, SettingId, SettingKind, SettingsCategory,
     setting_descriptor,
@@ -45,13 +47,16 @@ fn default_values() -> [SettingValue; SETTING_COUNT] {
     ]
 }
 
-/// Pure-Rust draft/committed settings model with bilingual search and dirty tracking.
+/// Pure-Rust draft/committed settings model with bilingual search, dirty tracking, and
+/// conflict-safe async commit reconciliation.
 #[derive(Clone, Debug)]
 pub struct SettingsModel {
     committed: [SettingValue; SETTING_COUNT],
     draft: [SettingValue; SETTING_COUNT],
     active_category: SettingsCategory,
     query: String,
+    next_save_id: u64,
+    pending_commit: Option<(u64, [SettingValue; SETTING_COUNT])>,
 }
 
 impl Default for SettingsModel {
@@ -69,6 +74,8 @@ impl SettingsModel {
             draft: defaults,
             active_category: SettingsCategory::Appearance,
             query: String::new(),
+            next_save_id: 1,
+            pending_commit: None,
         }
     }
 
@@ -206,7 +213,75 @@ impl SettingsModel {
     pub fn apply(&mut self) -> usize {
         let changed = self.dirty_count();
         self.committed = self.draft.clone();
+        self.pending_commit = None;
         changed
+    }
+
+    /// Returns `true` when an async external commit started via [`Self::begin_commit`] is active.
+    #[must_use]
+    pub const fn is_saving(&self) -> bool {
+        self.pending_commit.is_some()
+    }
+
+    /// Snapshots the current dirty draft for asynchronous host persistence and returns a
+    /// monotonic `save_id` plus the snapshot model to persist.
+    pub fn begin_commit(&mut self) -> Option<(u64, Self)> {
+        if !self.is_dirty() {
+            return None;
+        }
+        let save_id = self.next_save_id;
+        self.next_save_id = self.next_save_id.saturating_add(1);
+        self.pending_commit = Some((save_id, self.draft.clone()));
+        Some((save_id, self.clone()))
+    }
+
+    /// Confirms an async commit returned by [`Self::begin_commit`].
+    ///
+    /// Advances the committed baseline to the persisted snapshot while preserving any newer
+    /// edits made during the async save (returning [`SaveOutcome::CommittedWithPendingEdits`]).
+    /// Stale or superseded `save_id` values return [`SaveOutcome::IgnoredStale`].
+    pub fn confirm_commit(&mut self, save_id: u64) -> SaveOutcome {
+        let matches_active = self
+            .pending_commit
+            .as_ref()
+            .is_some_and(|(active_id, _)| *active_id == save_id);
+        if !matches_active {
+            return SaveOutcome::IgnoredStale;
+        }
+        let Some((_, persisted)) = self.pending_commit.take() else {
+            return SaveOutcome::IgnoredStale;
+        };
+        self.committed = persisted;
+        if self.is_dirty() {
+            SaveOutcome::CommittedWithPendingEdits
+        } else {
+            SaveOutcome::CommittedClean
+        }
+    }
+
+    /// Marks an async commit failed while keeping both `committed` and `draft` intact for retry.
+    pub fn fail_commit(&mut self, save_id: u64, error: impl Into<String>) -> SaveOutcome {
+        let matches_active = self
+            .pending_commit
+            .as_ref()
+            .is_some_and(|(active_id, _)| *active_id == save_id);
+        if !matches_active {
+            return SaveOutcome::IgnoredStale;
+        }
+        self.pending_commit = None;
+        SaveOutcome::Failed(error.into())
+    }
+
+    /// Reconciles an externally persisted snapshot (e.g. from `on_apply_request`) as the new
+    /// committed baseline WITHOUT overwriting newer draft edits typed while saving.
+    pub fn commit_snapshot(&mut self, persisted: &Self) -> SaveOutcome {
+        self.committed = persisted.draft.clone();
+        self.pending_commit = None;
+        if self.is_dirty() {
+            SaveOutcome::CommittedWithPendingEdits
+        } else {
+            SaveOutcome::CommittedClean
+        }
     }
 
     #[must_use]
@@ -244,96 +319,5 @@ fn matches_terms(desc: &SettingDescriptor, terms: &[String]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bilingual_cross_category_search_matches_english_and_chinese_terms() {
-        let model = SettingsModel::new();
-        let appearance_only = model.filtered_items(SettingsCategory::Appearance, "");
-        assert_eq!(appearance_only.len(), 3);
-        assert!(
-            appearance_only
-                .iter()
-                .all(|d| d.category == SettingsCategory::Appearance)
-        );
-
-        let proxy_hits = model.filtered_items(SettingsCategory::Appearance, "proxy");
-        assert_eq!(proxy_hits.len(), 1);
-        assert_eq!(proxy_hits[0].id, SettingId::ProxyEndpoint);
-
-        let zh_proxy = model.filtered_items(SettingsCategory::Appearance, "代理");
-        assert_eq!(zh_proxy.len(), 1);
-        assert_eq!(zh_proxy[0].id, SettingId::ProxyEndpoint);
-
-        let zh_autosave = model.filtered_items(SettingsCategory::Network, "自动保存");
-        assert_eq!(zh_autosave.len(), 1);
-        assert_eq!(zh_autosave[0].id, SettingId::AutosaveDelayMs);
-
-        let zh_shortcut = model.filtered_items(SettingsCategory::Appearance, "快捷键");
-        assert!(zh_shortcut.iter().any(|d| d.id == SettingId::ChordPrefix));
-
-        let mixed = model.filtered_items(SettingsCategory::Behavior, "network 超时");
-        assert_eq!(mixed.len(), 1);
-        assert_eq!(mixed[0].id, SettingId::TimeoutSecs);
-    }
-
-    #[test]
-    fn dirty_tracking_reset_and_apply_behave_deterministically() {
-        let mut model = SettingsModel::new();
-        assert_eq!(model.dirty_count(), 0);
-        assert!(!model.is_dirty());
-
-        model.set_bool(SettingId::HighContrast, true);
-        model.set_choice(SettingId::ConfirmClose, 2);
-        model.set_number(SettingId::UiScale, 115.0);
-        model.set_text(SettingId::ProxyEndpoint, "https://edge.norel.dev:9443");
-        assert_eq!(model.dirty_count(), 4);
-        assert!(model.is_dirty());
-        assert_eq!(model.dirty_count_in(SettingsCategory::Appearance), 2);
-
-        model.reset();
-        assert_eq!(model.dirty_count(), 0);
-        assert!(!model.bool_value(SettingId::HighContrast));
-
-        model.set_number(SettingId::TimeoutSecs, 45.0);
-        assert_eq!(model.apply(), 1);
-        assert_eq!(model.dirty_count(), 0);
-        assert!((model.number_value(SettingId::TimeoutSecs) - 45.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn with_values_initializes_clean_custom_baseline_and_resets_to_it() {
-        let mut model = SettingsModel::with_values([
-            (SettingId::UiScale, SettingValue::Number(120.0)),
-            (SettingId::HighContrast, SettingValue::Bool(true)),
-            (
-                SettingId::ProxyEndpoint,
-                SettingValue::Text("https://custom.internal:8080".to_string()),
-            ),
-            (SettingId::ConfirmClose, SettingValue::Choice(99)),
-        ]);
-        assert_eq!(model.dirty_count(), 0);
-        assert!(!model.is_dirty());
-        assert_eq!(
-            model.value(SettingId::UiScale),
-            &SettingValue::Number(120.0)
-        );
-        assert!(model.bool_value(SettingId::HighContrast));
-        assert_eq!(
-            model.text_value(SettingId::ProxyEndpoint),
-            "https://custom.internal:8080"
-        );
-        assert_eq!(model.choice_value(SettingId::ConfirmClose), 2);
-
-        model.set_bool(SettingId::HighContrast, false);
-        assert_eq!(model.dirty_count(), 1);
-        model.reset();
-        assert_eq!(model.dirty_count(), 0);
-        assert!(model.bool_value(SettingId::HighContrast));
-        assert_eq!(
-            SettingsCategory::from_id(SettingsCategory::Network.id()),
-            SettingsCategory::Network
-        );
-    }
-}
+#[path = "settings_data_tests.rs"]
+mod tests;

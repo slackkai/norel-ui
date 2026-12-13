@@ -80,6 +80,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Live OS theme following**: `.follow_system_theme(SystemThemePolicy::FollowSystem | FollowSystemPreferOled | Manual)` (or `watch_system_theme` / `watch_system_theme_with`) tracks OS dark/light flips and reconciles Windows Mica polarity, High Contrast, and Reduced Motion automatically.
 - **Native file dialogs & drops**: use `NorelFileDialog::{open_file, open_files, open_folder, save_file, reveal_in_explorer}` for native OS prompts and `NorelFileDropZone::new("id").extensions(["rs", "md"]).on_drop_paths(...)` for token-driven external file drag-and-drop.
 
+### Business CRUD, Forms & Upstream List Interop (`norel_ui::business`)
+
+- **Upstream `List` / `ListDelegate`**: `NorelListRow` implements `gpui_kit::component::Selectable` (including `secondary_selected`) and `Disableable`, so set `type Item = NorelListRow;` directly in any `ListDelegate` (see `examples/contacts_crud.rs`).
+- **Drafts, validation & race-safe async saves**: wrap form models in `DraftController<T>` (implements `FormValidate` -> `FieldErrors`, `edit`, `undo`, `redo`, `revert`, `begin_save` -> `(SaveTicket, T)`, `complete_save` -> `SaveOutcome`). Edits typed while saving are preserved (`CommittedWithPendingEdits`), stale responses are ignored (`IgnoredStale`), and failures keep drafts intact for retry. Bind field errors cleanly via `NorelField::new(label, control).error_opt(draft.field_error("email"))`.
+- **Unsaved switch guard & layout**: combine `SelectionGuard<K>` + `open_unsaved_changes_dialog(...)` with `NorelMasterDetail` + `NorelDirtyBar` for responsive master-detail CRUD pages.
+- **Arbitrary settings schemas**: use `SettingsSchema` + `DynamicSettingsModel` when your app needs custom categories or more/fewer items than `SettingsPattern`'s 12 built-in preferences; on `SettingsPattern`, call `commit_snapshot(&persisted, cx)` after async saves to preserve concurrent edits.
+
 ---
 
 ## 3. Eight-Language Selection Table

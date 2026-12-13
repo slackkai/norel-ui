@@ -21,6 +21,7 @@ use super::settings_data::{
 };
 use super::settings_rows::render_settings_card;
 use super::{StageTier, effective_stage_width, is_narrow_stage, stage_width_probe};
+use crate::business::SaveOutcome;
 use crate::root::NorelRoot;
 use crate::smooth_scroll::NorelSmoothScroll;
 use crate::theme_bridge::active_design_preset;
@@ -166,6 +167,19 @@ impl SettingsPattern {
         self.sync_controls(window, cx);
     }
 
+    /// Reconcile an externally persisted snapshot from `on_apply_request` as the new committed
+    /// baseline WITHOUT overwriting newer edits typed while the async save was in flight.
+    pub fn commit_snapshot(
+        &mut self,
+        persisted: &SettingsModel,
+        cx: &mut Context<Self>,
+    ) -> SaveOutcome {
+        let outcome = self.model.commit_snapshot(persisted);
+        self.sync_dirty_display();
+        cx.notify();
+        outcome
+    }
+
     /// Exposes a read-only view of the underlying [`SettingsModel`].
     #[must_use]
     pub const fn model(&self) -> &SettingsModel {
@@ -279,34 +293,9 @@ impl SettingsPattern {
         self.model.reset();
         self.sync_controls(window, cx);
     }
-    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ui_scale = self.model.number_value(SettingId::UiScale);
-        let autosave = self.model.number_value(SettingId::AutosaveDelayMs);
-        let timeout = self.model.number_value(SettingId::TimeoutSecs);
-        let chord = self.model.text_value(SettingId::ChordPrefix).to_string();
-        let proxy = self.model.text_value(SettingId::ProxyEndpoint).to_string();
 
-        if (self.ui_scale_slider.read(cx).value().end() - ui_scale).abs() > f32::EPSILON {
-            self.ui_scale_slider
-                .update(cx, |s, cx| s.set_value(ui_scale, window, cx));
-        }
-        if (self.autosave_slider.read(cx).value().end() - autosave).abs() > f32::EPSILON {
-            self.autosave_slider
-                .update(cx, |s, cx| s.set_value(autosave, window, cx));
-        }
-        if (self.timeout_slider.read(cx).value().end() - timeout).abs() > f32::EPSILON {
-            self.timeout_slider
-                .update(cx, |s, cx| s.set_value(timeout, window, cx));
-        }
-        if self.chord_input.read(cx).value().as_str() != chord {
-            self.chord_input
-                .update(cx, |i, cx| i.set_value(chord, window, cx));
-        }
-        if self.proxy_input.read(cx).value().as_str() != proxy {
-            self.proxy_input
-                .update(cx, |i, cx| i.set_value(proxy, window, cx));
-        }
-        cx.notify();
+    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        bindings::sync_controls(self, window, cx);
     }
 
     pub(super) fn apply_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
