@@ -20,7 +20,7 @@ use crate::a11y_focus::{
 };
 use crate::button::{NorelButton, NorelButtonSize};
 use crate::form_inputs_style::{
-    render_stepper_readout, render_textarea_frame, resolve_textarea_visual,
+    TextareaBorder, render_stepper_readout, render_textarea_frame, resolve_textarea_visual,
 };
 use crate::scope::with_scoped_preset;
 use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
@@ -34,8 +34,10 @@ pub struct NorelTextareaFrame {
     state: Entity<TextareaState>,
     size: Option<Size>,
     height: Pixels,
+    invalid: bool,
     disabled: bool,
     readonly: bool,
+    aria_label: Option<SharedString>,
     input_style_override: Option<InputStyle>,
     scope: Option<NorelScope>,
     style: StyleRefinement,
@@ -55,8 +57,10 @@ impl NorelTextareaFrame {
             state: state.clone(),
             size: None,
             height: px(96.0),
+            invalid: false,
             disabled: false,
             readonly: false,
+            aria_label: None,
             input_style_override: None,
             scope: None,
             style: StyleRefinement::default(),
@@ -68,10 +72,14 @@ impl NorelTextareaFrame {
         size(v: Size) => size = Some(v);
         /// Sets the textarea viewport height (defaults to `px(96.0)`).
         height(v: Pixels) => height = v;
+        /// Highlights the textarea frame in validation-error state using the preset `danger` token.
+        invalid(v: bool) => invalid = v;
         /// Disables editing and pointer interaction.
         disabled(v: bool) => disabled = v;
         /// Marks the textarea read-only (selectable and copyable, rejects text mutations).
         readonly(v: bool) => readonly = v;
+        /// Sets the accessible label forwarded to the wrapped [`Textarea`].
+        aria_label(v: impl Into<SharedString>) => aria_label = Some(v.into());
         /// Overrides the active preset's [`InputStyle`].
         input_style(v: InputStyle) => input_style_override = Some(v);
         /// Applies an optional local [`NorelScope`] override.
@@ -95,7 +103,7 @@ impl RenderOnce for NorelTextareaFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scope = self.scope.unwrap_or_default();
         let focused = !self.disabled && self.state.read(cx).focus_handle(cx).is_focused(window);
-        let (size, visual) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+        let (size, mut visual, danger) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
             let style = &resolved.preset().style;
             let size = self
                 .size
@@ -103,15 +111,31 @@ impl RenderOnce for NorelTextareaFrame {
             let input_style = self.input_style_override.unwrap_or(style.input_style);
             let visual =
                 resolve_textarea_visual(style, input_style, focused, scope, resolved.backdrop());
-            (size, visual)
+            (size, visual, rgba_to_hsla(style.colors.danger))
         });
+        if self.invalid {
+            visual.border = match visual.border {
+                TextareaBorder::All1(_) => TextareaBorder::All1(danger),
+                TextareaBorder::All2(_) => TextareaBorder::All2(danger),
+                TextareaBorder::BottomOnly {
+                    thickness_px,
+                    pad_bottom_px,
+                    ..
+                } => TextareaBorder::BottomOnly {
+                    thickness_px,
+                    pad_bottom_px,
+                    color: danger,
+                },
+            };
+        }
         let inner = Textarea::new(&self.state)
             .appearance(false)
             .bordered(false)
             .with_size(size)
             .h(self.height)
             .disabled(self.disabled)
-            .readonly(self.readonly);
+            .readonly(self.readonly)
+            .when_some(self.aria_label, |this, label| this.aria_label(label));
         render_textarea_frame(visual, self.disabled, &self.style, inner)
     }
 }

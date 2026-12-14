@@ -24,6 +24,8 @@ pub struct NorelInputFrame {
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     cleanable: bool,
+    mask_toggle: bool,
+    invalid: bool,
     disabled: bool,
     readonly: bool,
     aria_label: Option<SharedString>,
@@ -42,6 +44,8 @@ impl NorelInputFrame {
             prefix: None,
             suffix: None,
             cleanable: false,
+            mask_toggle: false,
+            invalid: false,
             disabled: false,
             readonly: false,
             aria_label: None,
@@ -103,6 +107,20 @@ impl NorelInputFrame {
         self
     }
 
+    /// Shows the upstream password visibility toggle button (pair with `InputState::masked(true)`).
+    #[must_use]
+    pub fn mask_toggle(mut self, mask_toggle: bool) -> Self {
+        self.mask_toggle = mask_toggle;
+        self
+    }
+
+    /// Displays the field frame in validation-error state using the active preset's `danger` token.
+    #[must_use]
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
     /// Disables editing and pointer interaction on the input field.
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -155,23 +173,32 @@ impl RenderOnce for NorelInputFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scope = self.scope.unwrap_or_default();
         let focused = !self.disabled && self.state.read(cx).focus_handle(cx).is_focused(window);
-        let (size, visual, text_color) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
-            let style = &resolved.preset().style;
-            let effective_density = scope.density.unwrap_or(style.density);
-            let size = self
-                .size
-                .unwrap_or_else(|| density_control_size(effective_density));
-            let input_style = self.input_style_override.unwrap_or(style.input_style);
-            let visual = resolve_input_frame_visual(
-                style,
-                input_style,
-                focused,
-                size,
-                scope,
-                resolved.backdrop(),
-            );
-            (size, visual, rgba_to_hsla(style.colors.on_surface))
-        });
+        let (size, mut visual, text_color, danger) =
+            with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+                let style = &resolved.preset().style;
+                let effective_density = scope.density.unwrap_or(style.density);
+                let size = self
+                    .size
+                    .unwrap_or_else(|| density_control_size(effective_density));
+                let input_style = self.input_style_override.unwrap_or(style.input_style);
+                let visual = resolve_input_frame_visual(
+                    style,
+                    input_style,
+                    focused,
+                    size,
+                    scope,
+                    resolved.backdrop(),
+                );
+                (
+                    size,
+                    visual,
+                    rgba_to_hsla(style.colors.on_surface),
+                    rgba_to_hsla(style.colors.danger),
+                )
+            });
+        if self.invalid {
+            visual.border = recolor_frame_border(visual.border, danger);
+        }
 
         let inner_input = Input::new(&self.state)
             .appearance(false)
@@ -179,6 +206,7 @@ impl RenderOnce for NorelInputFrame {
             .focus_bordered(false)
             .with_size(size)
             .cleanable(self.cleanable)
+            .when(self.mask_toggle, Input::mask_toggle)
             .disabled(self.disabled)
             .readonly(self.readonly)
             .when_some(self.aria_label, |this, label| this.aria_label(label))
@@ -240,5 +268,21 @@ impl RenderOnce for NorelInputFrame {
                         .border_color(sheen),
                 )
             })
+    }
+}
+
+const fn recolor_frame_border(border: FrameBorder, color: gpui_kit::Hsla) -> FrameBorder {
+    match border {
+        FrameBorder::All1(_) => FrameBorder::All1(color),
+        FrameBorder::All2(_) => FrameBorder::All2(color),
+        FrameBorder::BottomOnly {
+            thickness_px,
+            pad_bottom_px,
+            ..
+        } => FrameBorder::BottomOnly {
+            thickness_px,
+            pad_bottom_px,
+            color,
+        },
     }
 }

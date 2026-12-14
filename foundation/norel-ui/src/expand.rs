@@ -13,7 +13,7 @@ use gpui_kit::{
 use norel_design::spec::{NorelScope, SpringSpec};
 
 use crate::switch::spring_config_from_spec;
-use crate::theme_bridge::active_design_preset;
+use crate::theme_bridge::with_active_design_state;
 
 /// Default height settling threshold in logical pixels (prevents sub-pixel tail frames).
 pub const DEFAULT_EXPAND_EPSILON_PX: f32 = 0.5;
@@ -76,6 +76,8 @@ pub fn step_expand_spring(
     }
 }
 
+type LazyExpandChild = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+
 /// Interruptible spring height + opacity expand/collapse container.
 #[derive(IntoElement)]
 pub struct NorelExpand {
@@ -85,6 +87,7 @@ pub struct NorelExpand {
     epsilon_px: f32,
     style: StyleRefinement,
     children: Vec<AnyElement>,
+    lazy_child: Option<LazyExpandChild>,
 }
 
 impl NorelExpand {
@@ -98,7 +101,19 @@ impl NorelExpand {
             epsilon_px: DEFAULT_EXPAND_EPSILON_PX,
             style: StyleRefinement::default(),
             children: Vec::new(),
+            lazy_child: None,
         }
+    }
+
+    /// Lazily builds the expanded body only when visible or animating (skipped completely while
+    /// settled closed).
+    #[must_use]
+    pub fn child_with<E: IntoElement + 'static>(
+        mut self,
+        build: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.lazy_child = Some(Box::new(move |w, cx| build(w, cx).into_any_element()));
+        self
     }
 
     /// Optional local scope override (reserved for consistent Norel container composition).
@@ -131,7 +146,7 @@ impl Styled for NorelExpand {
 impl RenderOnce for NorelExpand {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _ = self.scope;
-        let preset = active_design_preset(cx);
+        let spring_spec = with_active_design_state(cx, |p, _| p.motion.spring_control);
         let now = cx.background_executor().now();
         let entity =
             window.use_keyed_state((self.id.clone(), "expand-state"), cx, |_, _| ExpandState {
@@ -149,12 +164,20 @@ impl RenderOnce for NorelExpand {
         let instant = cx.reduce_motion() || !window.is_window_active();
 
         if instant {
-            return render_instant_expand(self.open, self.children, self.style, &entity, now, cx)
-                .into_any_element();
+            return render_instant_expand(
+                self.open,
+                self.children,
+                self.lazy_child,
+                self.style,
+                &entity,
+                now,
+                window,
+                cx,
+            )
+            .into_any_element();
         }
 
         let target_h = if self.open { snap.measured_height } else { 0.0 };
-        let awaiting_measure = self.open && snap.measured_height <= 0.5;
         let already_closed = !self.open
             && snap.spring.position <= self.epsilon_px
             && snap.spring.velocity.abs() <= self.epsilon_px * 8.0;
@@ -173,43 +196,17 @@ impl RenderOnce for NorelExpand {
             return div().w_full().h(px(0.0)).into_any_element();
         }
 
-        let (current_h, settled) = if awaiting_measure {
-            (0.0, false)
-        } else if self.open && !snap.initialized {
-            entity.update(cx, |s, _| {
-                s.spring = SpringState {
-                    position: snap.measured_height,
-                    velocity: 0.0,
-                };
-                s.target_open = true;
-                s.initialized = true;
-                s.updated_at = now;
-            });
-            (snap.measured_height, true)
-        } else {
-            let dt = if snap.target_open != self.open && snap.spring.velocity == 0.0 {
-                0.0
-            } else {
-                now.saturating_duration_since(snap.updated_at).as_secs_f32()
-            };
-            let (next, is_settled) = step_expand_spring(
-                preset.motion.spring_control,
-                snap.spring,
-                target_h,
-                dt,
-                self.epsilon_px,
-            );
-            entity.update(cx, |s, _| {
-                s.spring = next;
-                s.target_open = self.open;
-                s.initialized = true;
-                s.updated_at = now;
-            });
-            if !is_settled {
-                window.request_animation_frame();
-            }
-            (next.position, is_settled)
-        };
+        let (current_h, settled) = advance_expand_spring(
+            &entity,
+            snap,
+            self.open,
+            target_h,
+            spring_spec,
+            self.epsilon_px,
+            now,
+            window,
+            cx,
+        );
 
         let opacity = if snap.measured_height > 1.0 {
             (current_h / snap.measured_height).clamp(0.0, 1.0)
@@ -219,13 +216,17 @@ impl RenderOnce for NorelExpand {
             0.0
         };
 
+        let mut children = self.children;
+        if let Some(build) = self.lazy_child {
+            children.push(build(window, cx));
+        }
         let measure_overlay = build_height_measurer(entity.clone(), self.open);
         let inner = div()
             .relative()
             .w_full()
             .min_w(px(0.0))
             .flex_shrink_0()
-            .children(self.children)
+            .children(children)
             .child(measure_overlay);
 
         // Plain non-rounded clip container: ZERO `FastRoundedClip` compilation overhead.
@@ -238,38 +239,112 @@ impl RenderOnce for NorelExpand {
     }
 }
 
-fn render_instant_expand(
-    open: bool,
-    children: Vec<AnyElement>,
-    style: StyleRefinement,
+#[allow(clippy::too_many_arguments)]
+fn advance_expand_spring(
     entity: &gpui_kit::Entity<ExpandState>,
+    snap: ExpandState,
+    open: bool,
+    target_h: f32,
+    spring_spec: SpringSpec,
+    epsilon_px: f32,
     now: Instant,
+    window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement {
-    if !open {
+) -> (f32, bool) {
+    let awaiting_measure = open && snap.measured_height <= 0.5;
+    let already_open_settled = open
+        && snap.initialized
+        && snap.target_open
+        && (snap.spring.position - target_h).abs() <= epsilon_px
+        && snap.spring.velocity.abs() <= epsilon_px * 8.0;
+
+    if awaiting_measure {
+        (0.0, false)
+    } else if already_open_settled {
+        (target_h, true)
+    } else if open && !snap.initialized {
         entity.update(cx, |s, _| {
             s.spring = SpringState {
-                position: 0.0,
+                position: snap.measured_height,
                 velocity: 0.0,
             };
-            s.target_open = false;
+            s.target_open = true;
             s.initialized = true;
             s.updated_at = now;
         });
+        (snap.measured_height, true)
+    } else {
+        let dt = if snap.target_open != open && snap.spring.velocity == 0.0 {
+            0.0
+        } else {
+            now.saturating_duration_since(snap.updated_at).as_secs_f32()
+        };
+        let (next, is_settled) =
+            step_expand_spring(spring_spec, snap.spring, target_h, dt, epsilon_px);
+        entity.update(cx, |s, _| {
+            s.spring = next;
+            s.target_open = open;
+            s.initialized = true;
+            s.updated_at = now;
+        });
+        if !is_settled {
+            window.request_animation_frame();
+        }
+        (next.position, is_settled)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_instant_expand(
+    open: bool,
+    mut children: Vec<AnyElement>,
+    lazy_child: Option<LazyExpandChild>,
+    style: StyleRefinement,
+    entity: &gpui_kit::Entity<ExpandState>,
+    now: Instant,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let snap = *entity.read(cx);
+    if !open {
+        if snap.spring.position != 0.0
+            || snap.spring.velocity != 0.0
+            || snap.target_open
+            || !snap.initialized
+        {
+            entity.update(cx, |s, _| {
+                s.spring = SpringState {
+                    position: 0.0,
+                    velocity: 0.0,
+                };
+                s.target_open = false;
+                s.initialized = true;
+                s.updated_at = now;
+            });
+        }
         return div().w_full().h(px(0.0)).into_any_element();
     }
 
-    let measured = entity.read(cx).measured_height;
-    entity.update(cx, |s, _| {
-        s.spring = SpringState {
-            position: measured,
-            velocity: 0.0,
-        };
-        s.target_open = true;
-        s.initialized = true;
-        s.updated_at = now;
-    });
+    let measured = snap.measured_height;
+    if (snap.spring.position - measured).abs() > 0.5
+        || snap.spring.velocity != 0.0
+        || !snap.target_open
+        || !snap.initialized
+    {
+        entity.update(cx, |s, _| {
+            s.spring = SpringState {
+                position: measured,
+                velocity: 0.0,
+            };
+            s.target_open = true;
+            s.initialized = true;
+            s.updated_at = now;
+        });
+    }
 
+    if let Some(build) = lazy_child {
+        children.push(build(window, cx));
+    }
     let measurer = build_height_measurer(entity.clone(), true);
     let inner = div()
         .relative()
@@ -287,18 +362,11 @@ fn build_height_measurer(entity: gpui_kit::Entity<ExpandState>, open: bool) -> i
     canvas(
         move |bounds, window, cx| {
             let h = f32::from(bounds.size.height).max(0.0);
-            if h <= 0.0 {
+            if h <= 0.0 || (entity.read(cx).measured_height - h).abs() <= 0.5 {
                 return;
             }
-            let changed = entity.update(cx, |s, _| {
-                if (s.measured_height - h).abs() > 0.5 {
-                    s.measured_height = h;
-                    true
-                } else {
-                    false
-                }
-            });
-            if changed && open && window.is_window_active() {
+            entity.update(cx, |s, _| s.measured_height = h);
+            if open && window.is_window_active() {
                 window.request_animation_frame();
             }
         },

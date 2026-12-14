@@ -6,12 +6,14 @@
 //! persistence while avoiding repeated filter-index, selection-index, and `ListState` sync
 //! boilerplate.
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use crate::upstream::IndexPath;
 
 type KeyFn<T, K> = Box<dyn Fn(&T) -> K>;
 type MatchFn<T> = Box<dyn Fn(&T, &str) -> bool>;
+type SortFn<T> = Box<dyn Fn(&T, &T) -> Ordering>;
 
 /// Pure-Rust filtered list state indexed by a host-defined stable key `K`.
 ///
@@ -31,6 +33,7 @@ pub struct FilteredListModel<K, T> {
     cursor_row: Option<usize>,
     key_of: KeyFn<T, K>,
     matches: MatchFn<T>,
+    sort: Option<SortFn<T>>,
 }
 
 impl<K: fmt::Debug, T: fmt::Debug> fmt::Debug for FilteredListModel<K, T> {
@@ -68,9 +71,19 @@ where
             cursor_row: None,
             key_of: Box::new(key_of),
             matches: Box::new(matches),
+            sort: None,
         };
         model.recompute_filter();
         model
+    }
+
+    /// Builder method setting an optional stable sort comparator over visible items (sorts
+    /// filtered index slots without moving or cloning source records).
+    #[must_use]
+    pub fn with_sort(mut self, compare: impl Fn(&T, &T) -> Ordering + 'static) -> Self {
+        self.sort = Some(Box::new(compare));
+        self.recompute_filter();
+        self
     }
 
     /// Builder method setting the initial active stable key and aligning the cursor to it.
@@ -208,6 +221,67 @@ where
         self.active_index()
     }
 
+    /// Replaces the sort comparator, re-sorts visible rows, and re-aligns `active_row`/`cursor_row`.
+    pub fn set_sort(
+        &mut self,
+        compare: impl Fn(&T, &T) -> Ordering + 'static,
+    ) -> Option<IndexPath> {
+        self.sort = Some(Box::new(compare));
+        self.recompute_filter();
+        self.active_index()
+    }
+
+    /// Clears custom sorting (restoring source insertion order) and re-aligns `active_row`.
+    pub fn clear_sort(&mut self) -> Option<IndexPath> {
+        if self.sort.take().is_some() {
+            self.recompute_filter();
+        }
+        self.active_index()
+    }
+
+    /// Re-runs the active search filter and sort comparator (for example after external filter
+    /// state captured by the `matches` closure changed) and aligns the cursor to `active_key`.
+    pub fn recompute(&mut self) -> Option<IndexPath> {
+        self.recompute_filter();
+        self.active_index()
+    }
+
+    /// Updates an existing record in place by key or appends it if absent, avoiding a full
+    /// `Vec<T>` clone when updating one record in a large list.
+    pub fn upsert_item(&mut self, item: T, active_key: Option<K>) -> Option<IndexPath> {
+        let key = (self.key_of)(&item);
+        if let Some(slot) = self.items.iter_mut().find(|cur| (self.key_of)(cur) == key) {
+            *slot = item;
+        } else {
+            self.items.push(item);
+        }
+        self.active_key = active_key;
+        self.recompute_filter();
+        self.active_index()
+    }
+
+    /// Removes the record matching `key` in place, updates `active_key`, and recomputes visible rows.
+    pub fn remove_key(&mut self, key: &K, next_active: Option<K>) -> Option<IndexPath> {
+        self.items.retain(|item| (self.key_of)(item) != *key);
+        self.active_key = next_active;
+        self.recompute_filter();
+        self.active_index()
+    }
+
+    /// Chooses a sensible replacement key when deleting `key` from the current visible view:
+    /// prefers the next visible item, then the previous visible item, else `None`.
+    #[must_use]
+    pub fn visible_neighbor_after_delete(&self, key: &K) -> Option<K> {
+        let row = self.row_of_key(key)?;
+        if row + 1 < self.filtered.len() {
+            self.key_at(row + 1)
+        } else if row > 0 {
+            self.key_at(row - 1)
+        } else {
+            None
+        }
+    }
+
     /// Replaces source items while preserving both the active key and current search query,
     /// recomputing filtered rows and aligning the cursor to the active key's new visible row.
     pub fn replace_items(&mut self, items: Vec<T>) -> Option<IndexPath> {
@@ -261,21 +335,23 @@ where
 
     fn recompute_filter(&mut self) {
         self.filtered.clear();
-        let mut active_row = None;
         for (ix, item) in self.items.iter().enumerate() {
             if (self.matches)(item, &self.query) {
-                let visible_row = self.filtered.len();
                 self.filtered.push(ix);
-                if active_row.is_none()
-                    && self
-                        .active_key
-                        .as_ref()
-                        .is_some_and(|active| (self.key_of)(item) == *active)
-                {
-                    active_row = Some(visible_row);
-                }
             }
         }
+        if let Some(compare) = &self.sort {
+            let items = &self.items;
+            self.filtered
+                .sort_by(|&a, &b| compare(&items[a], &items[b]));
+        }
+        let active_row = self.active_key.as_ref().and_then(|active| {
+            self.filtered.iter().position(|&raw| {
+                self.items
+                    .get(raw)
+                    .is_some_and(|item| (self.key_of)(item) == *active)
+            })
+        });
         self.active_row = active_row;
         self.cursor_row = active_row;
     }
@@ -284,8 +360,9 @@ where
 #[path = "filtered_list_delegate.rs"]
 mod delegate;
 pub use delegate::{
-    FilteredListDelegate, restore_filtered_list_selection, set_filtered_list_active,
-    subscribe_filtered_list, sync_filtered_list,
+    FilteredListDelegate, clear_filtered_list_sort, remove_filtered_list_key,
+    restore_filtered_list_selection, set_filtered_list_active, set_filtered_list_sort,
+    subscribe_filtered_list, sync_filtered_list, upsert_filtered_list_item,
 };
 
 #[cfg(test)]

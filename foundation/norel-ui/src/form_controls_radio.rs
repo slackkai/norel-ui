@@ -14,8 +14,8 @@ use norel_design::spec::{NorelScope, SpringSpec};
 
 use crate::a11y_focus::{
     A11yProps, FocusRingPlacement, RovingAxis, RovingItem, RovingSelectHandler, RovingSelection,
-    ScopedItemKeys, ScopedKeyNamespace, attach_roving_key_handler, focus_ring_box_shadows,
-    is_keyboard_focused, roving_tab_stop_index, use_keyed_focus_handle,
+    ScopedItemKeys, ScopedKeyNamespace, SuppressMouseFocusExt as _, attach_roving_key_handler,
+    focus_ring_box_shadows, is_keyboard_focused, roving_tab_stop_index, use_keyed_focus_handle,
 };
 use crate::form_controls_style::{
     RadioVisual, render_option_copy, render_radio_indicator, resolve_radio_visual,
@@ -360,6 +360,7 @@ fn render_radio_item(
             .items_start()
             .gap(px(9.0))
             .min_w(px(0.0))
+            .suppress_mouse_focus()
             .when(!is_disabled || handle.is_focused(window), |t| {
                 t.track_focus(handle)
             })

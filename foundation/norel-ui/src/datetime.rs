@@ -185,6 +185,7 @@ pub struct NorelDatePicker {
     months: usize,
     presets: Option<Vec<DateRangePreset>>,
     size: Option<Size>,
+    invalid: bool,
     disabled: bool,
     input_style_override: Option<InputStyle>,
     scope: Option<NorelScope>,
@@ -202,6 +203,7 @@ impl NorelDatePicker {
             months: 1,
             presets: None,
             size: None,
+            invalid: false,
             disabled: false,
             input_style_override: None,
             scope: None,
@@ -220,6 +222,8 @@ impl NorelDatePicker {
         presets(p: Vec<DateRangePreset>) => presets = Some(p);
         /// Sets an explicit [`Size`] instead of tracking the preset density.
         size(s: Size) => size = Some(s);
+        /// Displays validation error state using the active preset's `danger` border token.
+        invalid(on: bool) => invalid = on;
         /// Disables pointer and keyboard interaction.
         disabled(d: bool) => disabled = d;
         /// Overrides the preset's [`InputStyle`] for the trigger frame.
@@ -232,7 +236,7 @@ impl NorelDatePicker {
 impl RenderOnce for NorelDatePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let fh = self.state.read(cx).focus_handle(cx);
-        let f = resolve_field_frame(
+        let mut f = resolve_field_frame(
             self.scope,
             (self.size, self.input_style_override),
             &fh,
@@ -240,6 +244,10 @@ impl RenderOnce for NorelDatePicker {
             window,
             cx,
         );
+        if self.invalid {
+            let danger = rgba_to_hsla(f.preset.style.colors.danger);
+            f.visual.border = recolor_border(f.visual.border, danger);
+        }
         let inner = DatePicker::new(&self.state)
             .appearance(false)
             .border_0()

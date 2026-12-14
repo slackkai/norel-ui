@@ -17,8 +17,9 @@ use gpui_kit::{
 };
 use norel_design::spec::{InputStyle, NorelScope};
 
+use crate::input_frame_style::FrameBorder;
 use crate::picker_style::{render_picker_frame, resolve_picker_visual};
-use crate::scope::{resolve_scoped_preset, scoped_backdrop};
+use crate::scope::with_scoped_preset;
 use crate::theme_bridge::{density_control_size, rgba_to_hsla};
 
 #[derive(Default)]
@@ -26,8 +27,10 @@ struct PickerCommonOptions {
     size: Option<Size>,
     placeholder: Option<SharedString>,
     search_placeholder: Option<SharedString>,
+    aria_label: Option<SharedString>,
     cleanable: bool,
     highlight_matches: bool,
+    invalid: bool,
     disabled: bool,
     menu_width: Option<Length>,
     menu_max_h: Option<Length>,
@@ -106,6 +109,20 @@ macro_rules! impl_picker_common {
             #[must_use]
             pub fn disabled(mut self, disabled: bool) -> Self {
                 self.opts.disabled = disabled;
+                self
+            }
+
+            /// Highlights the trigger frame in validation-error state using the preset `danger` token.
+            #[must_use]
+            pub fn invalid(mut self, invalid: bool) -> Self {
+                self.opts.invalid = invalid;
+                self
+            }
+
+            /// Sets the accessible label forwarded to the picker trigger.
+            #[must_use]
+            pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+                self.opts.aria_label = Some(label.into());
                 self
             }
 
@@ -203,19 +220,27 @@ where
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let opts = self.opts;
-        let preset = resolve_scoped_preset(opts.scope.as_ref(), cx);
-        let backdrop = scoped_backdrop(&preset, opts.scope.as_ref(), cx);
         let scope = opts.scope.unwrap_or_default();
-        let size = opts
-            .size
-            .unwrap_or_else(|| density_control_size(scope.density.unwrap_or(preset.style.density)));
-        let input_style = opts
-            .input_style_override
-            .unwrap_or(preset.style.input_style);
         let fh = self.state.read(cx).focus_handle(cx);
         let focused = !opts.disabled && (fh.is_focused(window) || fh.contains_focused(window, cx));
-        let visual =
-            resolve_picker_visual(&preset.style, input_style, focused, size, scope, backdrop);
+        let (size, mut visual, fg, danger) = with_scoped_preset(opts.scope.as_ref(), cx, |res| {
+            let style = &res.preset().style;
+            let size = opts
+                .size
+                .unwrap_or_else(|| density_control_size(scope.density.unwrap_or(style.density)));
+            let input_style = opts.input_style_override.unwrap_or(style.input_style);
+            let visual =
+                resolve_picker_visual(style, input_style, focused, size, scope, res.backdrop());
+            (
+                size,
+                visual,
+                rgba_to_hsla(style.colors.on_surface),
+                rgba_to_hsla(style.colors.danger),
+            )
+        });
+        if opts.invalid {
+            visual.border = recolor_picker_border(visual.border, danger);
+        }
 
         let inner = Select::new(&self.state)
             .appearance(false)
@@ -225,19 +250,14 @@ where
             .cleanable(opts.cleanable)
             .highlight_matches(opts.highlight_matches)
             .disabled(opts.disabled)
+            .when_some(opts.aria_label, |s, label| s.accessibility_label(label))
             .when_some(opts.placeholder, |s, p| s.placeholder(p))
             .when_some(opts.search_placeholder, |s, p| s.search_placeholder(p))
             .when_some(self.title_prefix, |s, p| s.title_prefix(p))
             .when_some(opts.menu_width, |s, w| s.menu_width(w))
             .when_some(opts.menu_max_h, |s, h| s.menu_max_h(h));
 
-        render_picker_frame(
-            visual,
-            rgba_to_hsla(preset.style.colors.on_surface),
-            opts.disabled,
-            opts.style,
-            inner,
-        )
+        render_picker_frame(visual, fg, opts.disabled, opts.style, inner)
     }
 }
 
@@ -275,19 +295,27 @@ where
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let opts = self.opts;
-        let preset = resolve_scoped_preset(opts.scope.as_ref(), cx);
-        let backdrop = scoped_backdrop(&preset, opts.scope.as_ref(), cx);
         let scope = opts.scope.unwrap_or_default();
-        let size = opts
-            .size
-            .unwrap_or_else(|| density_control_size(scope.density.unwrap_or(preset.style.density)));
-        let input_style = opts
-            .input_style_override
-            .unwrap_or(preset.style.input_style);
         let fh = self.state.read(cx).focus_handle(cx);
         let focused = !opts.disabled && (fh.is_focused(window) || fh.contains_focused(window, cx));
-        let visual =
-            resolve_picker_visual(&preset.style, input_style, focused, size, scope, backdrop);
+        let (size, mut visual, fg, danger) = with_scoped_preset(opts.scope.as_ref(), cx, |res| {
+            let style = &res.preset().style;
+            let size = opts
+                .size
+                .unwrap_or_else(|| density_control_size(scope.density.unwrap_or(style.density)));
+            let input_style = opts.input_style_override.unwrap_or(style.input_style);
+            let visual =
+                resolve_picker_visual(style, input_style, focused, size, scope, res.backdrop());
+            (
+                size,
+                visual,
+                rgba_to_hsla(style.colors.on_surface),
+                rgba_to_hsla(style.colors.danger),
+            )
+        });
+        if opts.invalid {
+            visual.border = recolor_picker_border(visual.border, danger);
+        }
 
         let inner = Combobox::new(&self.state)
             .appearance(false)
@@ -302,13 +330,23 @@ where
             .when_some(opts.menu_width, |c, w| c.menu_width(w))
             .when_some(opts.menu_max_h, |c, h| c.menu_max_h(h));
 
-        render_picker_frame(
-            visual,
-            rgba_to_hsla(preset.style.colors.on_surface),
-            opts.disabled,
-            opts.style,
-            inner,
-        )
+        render_picker_frame(visual, fg, opts.disabled, opts.style, inner)
+    }
+}
+
+const fn recolor_picker_border(border: FrameBorder, color: gpui_kit::Hsla) -> FrameBorder {
+    match border {
+        FrameBorder::All1(_) => FrameBorder::All1(color),
+        FrameBorder::All2(_) => FrameBorder::All2(color),
+        FrameBorder::BottomOnly {
+            thickness_px,
+            pad_bottom_px,
+            ..
+        } => FrameBorder::BottomOnly {
+            thickness_px,
+            pad_bottom_px,
+            color,
+        },
     }
 }
 

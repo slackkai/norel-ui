@@ -1,6 +1,10 @@
+use std::cmp::Ordering;
+
 use gpui_kit::component::list::{ListDelegate, ListEvent, ListState};
 use gpui_kit::component::{IconName, Selectable};
-use gpui_kit::{AnyElement, App, Context, Entity, IntoElement, Subscription, Task, Window};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, IntoElement, SharedString, Subscription, Task, Window,
+};
 
 use crate::data_primitives::NorelListRow;
 use crate::empty_state::NorelEmptyState;
@@ -22,6 +26,9 @@ pub struct FilteredListDelegate<K, T, I = NorelListRow> {
     model: FilteredListModel<K, T>,
     render_item: RenderItemFn<T, I>,
     render_empty: Option<RenderEmptyFn>,
+    empty_title: SharedString,
+    empty_description: SharedString,
+    no_match_title: SharedString,
     last_selected_index: Option<IndexPath>,
     pending_confirm: Option<(IndexPath, Option<K>)>,
 }
@@ -42,9 +49,26 @@ where
             model,
             render_item: Box::new(render_item),
             render_empty: None,
+            empty_title: "No Items".into(),
+            empty_description: "There are no records to display yet.".into(),
+            no_match_title: "No Matching Results".into(),
             last_selected_index: None,
             pending_confirm: None,
         }
+    }
+
+    /// Customizes default empty-state copy for localization or domain terminology.
+    #[must_use]
+    pub fn with_empty_copy(
+        mut self,
+        empty_title: impl Into<SharedString>,
+        empty_description: impl Into<SharedString>,
+        no_match_title: impl Into<SharedString>,
+    ) -> Self {
+        self.empty_title = empty_title.into();
+        self.empty_description = empty_description.into();
+        self.no_match_title = no_match_title.into();
+        self
     }
 
     /// Overrides the empty-list / zero-match view with a host renderer receiving the current query.
@@ -155,14 +179,14 @@ where
         if let Some(render_empty) = &self.render_empty {
             render_empty(self.model.query(), window, cx)
         } else if self.model.query().is_empty() {
-            NorelEmptyState::new("No Items")
-                .description("There are no records to display yet.")
+            NorelEmptyState::new(self.empty_title.clone())
+                .description(self.empty_description.clone())
                 .icon(IconName::Inbox)
                 .compact(true)
                 .framed(false)
                 .into_any_element()
         } else {
-            NorelEmptyState::new("No Matching Results")
+            NorelEmptyState::new(self.no_match_title.clone())
                 .description(format!("No items match \"{}\".", self.model.query()))
                 .icon(IconName::Search)
                 .compact(true)
@@ -234,6 +258,87 @@ pub fn set_filtered_list_active<K, T, I>(
 {
     list_state.update(cx, |state, cx| {
         let target = state.delegate_mut().model_mut().set_active_key(active_key);
+        state.set_selected_index(target, window, cx);
+        cx.notify();
+    });
+}
+
+/// Upserts one item in place on `list_state` without cloning the entire item list, updates
+/// `active_key`, and synchronizes `ListState`'s real selection.
+pub fn upsert_filtered_list_item<K, T, I>(
+    list_state: &Entity<ListState<FilteredListDelegate<K, T, I>>>,
+    item: T,
+    active_key: Option<K>,
+    window: &mut Window,
+    cx: &mut App,
+) where
+    K: Clone + Eq + 'static,
+    T: 'static,
+    I: Selectable + IntoElement + 'static,
+{
+    list_state.update(cx, |state, cx| {
+        let target = state
+            .delegate_mut()
+            .model_mut()
+            .upsert_item(item, active_key);
+        state.set_selected_index(target, window, cx);
+        cx.notify();
+    });
+}
+
+/// Removes one record by `key` in place on `list_state`, updates `active_key`, and synchronizes
+/// `ListState`'s real selection.
+pub fn remove_filtered_list_key<K, T, I>(
+    list_state: &Entity<ListState<FilteredListDelegate<K, T, I>>>,
+    key: &K,
+    next_active: Option<K>,
+    window: &mut Window,
+    cx: &mut App,
+) where
+    K: Clone + Eq + 'static,
+    T: 'static,
+    I: Selectable + IntoElement + 'static,
+{
+    list_state.update(cx, |state, cx| {
+        let target = state
+            .delegate_mut()
+            .model_mut()
+            .remove_key(key, next_active);
+        state.set_selected_index(target, window, cx);
+        cx.notify();
+    });
+}
+
+/// Applies a sort comparator to `list_state` while preserving query and active-key alignment.
+pub fn set_filtered_list_sort<K, T, I>(
+    list_state: &Entity<ListState<FilteredListDelegate<K, T, I>>>,
+    compare: impl Fn(&T, &T) -> Ordering + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) where
+    K: Clone + Eq + 'static,
+    T: 'static,
+    I: Selectable + IntoElement + 'static,
+{
+    list_state.update(cx, |state, cx| {
+        let target = state.delegate_mut().model_mut().set_sort(compare);
+        state.set_selected_index(target, window, cx);
+        cx.notify();
+    });
+}
+
+/// Clears custom sorting on `list_state` while preserving query and active-key alignment.
+pub fn clear_filtered_list_sort<K, T, I>(
+    list_state: &Entity<ListState<FilteredListDelegate<K, T, I>>>,
+    window: &mut Window,
+    cx: &mut App,
+) where
+    K: Clone + Eq + 'static,
+    T: 'static,
+    I: Selectable + IntoElement + 'static,
+{
+    list_state.update(cx, |state, cx| {
+        let target = state.delegate_mut().model_mut().clear_sort();
         state.set_selected_index(target, window, cx);
         cx.notify();
     });

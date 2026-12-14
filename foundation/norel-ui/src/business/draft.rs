@@ -1,6 +1,8 @@
 //! Generic form draft controller ([`DraftController`]) with dirty tracking, bounded undo/redo,
 //! validation gating, conflict-safe async saves, stale-response rejection, and failure recovery.
 
+use std::collections::VecDeque;
+
 use super::validation::{FieldErrors, FormValidate};
 
 const DEFAULT_MAX_HISTORY: usize = 64;
@@ -90,8 +92,9 @@ pub enum SaveOutcome {
 pub struct DraftController<T> {
     saved: T,
     draft: T,
+    dirty: bool,
     revision: u64,
-    undo_stack: Vec<T>,
+    undo_stack: VecDeque<T>,
     redo_stack: Vec<T>,
     max_history: usize,
     errors: FieldErrors,
@@ -107,8 +110,9 @@ impl<T: Clone + PartialEq> DraftController<T> {
         Self {
             saved: initial.clone(),
             draft: initial,
+            dirty: false,
             revision: 0,
-            undo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             max_history: DEFAULT_MAX_HISTORY,
             errors: FieldErrors::new(),
@@ -143,10 +147,10 @@ impl<T: Clone + PartialEq> DraftController<T> {
         self.revision
     }
 
-    /// Returns `true` when `draft != saved`.
+    /// Returns `true` when `draft != saved` (cached in O(1)).
     #[must_use]
-    pub fn is_dirty(&self) -> bool {
-        self.draft != self.saved
+    pub const fn is_dirty(&self) -> bool {
+        self.dirty
     }
 
     /// Returns `true` when at least one undo step is available.
@@ -194,16 +198,17 @@ impl<T: Clone + PartialEq> DraftController<T> {
     }
 
     /// Mutates a working copy of `draft`; pushes an undo snapshot and increments `revision`
-    /// only when the value actually changed.
+    /// only when the value actually changed (single-clone move into undo history).
     pub fn edit(&mut self, mutate: impl FnOnce(&mut T)) -> bool {
         let mut next = self.draft.clone();
         mutate(&mut next);
         if next == self.draft {
             return false;
         }
-        self.push_undo(self.draft.clone());
+        let previous = std::mem::replace(&mut self.draft, next);
+        self.push_undo(previous);
         self.redo_stack.clear();
-        self.draft = next;
+        self.dirty = self.draft != self.saved;
         self.revision = self.revision.saturating_add(1);
         if !self.save_state.is_saving() {
             self.save_state = SaveState::Idle;
@@ -230,6 +235,11 @@ impl<T: Clone + PartialEq> DraftController<T> {
         self.errors = errors;
     }
 
+    /// Clears all recorded validation errors.
+    pub fn clear_errors(&mut self) {
+        self.errors.clear();
+    }
+
     /// Validates the current draft using a custom validator and returns `true` when valid.
     pub fn validate_with(&mut self, validate: impl FnOnce(&T) -> FieldErrors) -> bool {
         self.errors = validate(&self.draft);
@@ -238,11 +248,12 @@ impl<T: Clone + PartialEq> DraftController<T> {
 
     /// Steps backward one edit in undo history.
     pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo_stack.pop() else {
+        let Some(previous) = self.undo_stack.pop_back() else {
             return false;
         };
-        self.redo_stack.push(self.draft.clone());
-        self.draft = previous;
+        let current = std::mem::replace(&mut self.draft, previous);
+        self.redo_stack.push(current);
+        self.dirty = self.draft != self.saved;
         self.revision = self.revision.saturating_add(1);
         if !self.save_state.is_saving() {
             self.save_state = SaveState::Idle;
@@ -255,8 +266,9 @@ impl<T: Clone + PartialEq> DraftController<T> {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.push_undo(self.draft.clone());
-        self.draft = next;
+        let current = std::mem::replace(&mut self.draft, next);
+        self.push_undo(current);
+        self.dirty = self.draft != self.saved;
         self.revision = self.revision.saturating_add(1);
         if !self.save_state.is_saving() {
             self.save_state = SaveState::Idle;
@@ -266,11 +278,12 @@ impl<T: Clone + PartialEq> DraftController<T> {
 
     /// Reverts `draft` back to the last committed `saved` baseline (undoable) and clears errors.
     pub fn revert(&mut self) -> bool {
-        let changed = self.draft != self.saved;
+        let changed = self.dirty;
         if changed {
-            self.push_undo(self.draft.clone());
+            let current = std::mem::replace(&mut self.draft, self.saved.clone());
+            self.push_undo(current);
             self.redo_stack.clear();
-            self.draft = self.saved.clone();
+            self.dirty = false;
             self.revision = self.revision.saturating_add(1);
         }
         self.errors.clear();
@@ -335,7 +348,8 @@ impl<T: Clone + PartialEq> DraftController<T> {
         match result {
             Ok(()) => {
                 self.saved = committed_snapshot;
-                if self.draft == self.saved {
+                self.dirty = self.draft != self.saved;
+                if !self.dirty {
                     self.save_state = SaveState::Saved {
                         revision: ticket.revision,
                     };
@@ -355,11 +369,23 @@ impl<T: Clone + PartialEq> DraftController<T> {
         }
     }
 
+    /// Updates the committed `saved` baseline from an external refresh WITHOUT overwriting the
+    /// user's in-progress `draft`. Returns `true` when the baseline actually changed.
+    pub fn update_saved_baseline(&mut self, next_saved: T) -> bool {
+        if self.saved == next_saved {
+            return false;
+        }
+        self.saved = next_saved;
+        self.dirty = self.draft != self.saved;
+        true
+    }
+
     /// Loads a new record cleanly, resetting draft, history, validation errors, and invalidating
     /// any in-flight save belonging to the previous record.
     pub fn reset_to(&mut self, next: T) {
         self.saved = next.clone();
         self.draft = next;
+        self.dirty = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.errors.clear();
@@ -371,9 +397,9 @@ impl<T: Clone + PartialEq> DraftController<T> {
 
     fn push_undo(&mut self, snapshot: T) {
         if self.undo_stack.len() >= self.max_history {
-            self.undo_stack.remove(0);
+            let _ = self.undo_stack.pop_front();
         }
-        self.undo_stack.push(snapshot);
+        self.undo_stack.push_back(snapshot);
     }
 }
 
