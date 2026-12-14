@@ -1,0 +1,2 @@
+# The reference contract must match DesignContract::to_toml() byte for byte.
+/docs/examples/norel.toml text eol=lf
