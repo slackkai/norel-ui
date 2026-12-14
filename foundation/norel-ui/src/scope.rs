@@ -1,5 +1,10 @@
 //! Honest local [`NorelScope`] resolution and [`NorelScopeBox`] subtree host.
 
+#[path = "scope_palette.rs"]
+mod scope_palette;
+
+use std::borrow::Cow;
+
 use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement, Refineable as _, RenderOnce, SharedString,
     StyleRefinement, Styled, Window,
@@ -12,18 +17,89 @@ use norel_design::spec::{BorderStyle, NorelScope, SurfaceLevel};
 use crate::surface::paint_surface_container;
 use crate::surface_style::{SurfaceRequest, SurfaceVisual, resolve_surface_visual};
 use crate::theme_bridge::{
-    active_backdrop_status, active_design_preset, norel_mono_font, norel_sans_font,
-    norel_serif_font, rgba_to_hsla,
+    norel_mono_font, norel_sans_font, norel_serif_font, rgba_to_hsla, with_active_design_state,
 };
+
+/// Borrow-first resolved scope view over the active global [`DesignPreset`] and
+/// [`BackdropCapability`].
+///
+/// Borrows the global preset directly when `scope` is absent or does not mutate preset-level
+/// tokens, and otherwise materializes a single scoped [`DesignPreset`] copy with divergence-aware
+/// backdrop fallback computed once for the render pass.
+#[derive(Debug)]
+pub(crate) struct ScopedDesign<'a> {
+    preset: Cow<'a, DesignPreset>,
+    backdrop: BackdropCapability,
+}
+
+impl<'a> ScopedDesign<'a> {
+    #[must_use]
+    pub(crate) fn preset(&self) -> &DesignPreset {
+        self.preset.as_ref()
+    }
+
+    #[must_use]
+    pub(crate) const fn backdrop(&self) -> BackdropCapability {
+        self.backdrop
+    }
+
+    #[must_use]
+    pub(crate) fn surface_bg(&self, level: SurfaceLevel) -> RgbaColor {
+        self.preset
+            .style
+            .surface_bg_for_backdrop(level, self.backdrop.is_translucent())
+    }
+
+    #[must_use]
+    pub(crate) fn into_owned(self) -> DesignPreset {
+        self.preset.into_owned()
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn is_borrowed(&self) -> bool {
+        matches!(self.preset, Cow::Borrowed(_))
+    }
+}
+
+/// Runs `f` against a borrow-first [`ScopedDesign`] resolved from a single global state read.
+pub(crate) fn with_scoped_preset<R>(
+    scope: Option<&NorelScope>,
+    cx: &App,
+    f: impl FnOnce(ScopedDesign<'_>) -> R,
+) -> R {
+    with_active_design_state(cx, |global, global_backdrop| {
+        f(resolve_scoped_design(global, global_backdrop, scope))
+    })
+}
+
+/// Resolves `scope` onto `global` without cloning [`DesignPreset`] unless `scope` mutates
+/// preset-level tokens, while honoring color/mode divergence opaque-backdrop fallback.
+#[must_use]
+pub(crate) fn resolve_scoped_design<'a>(
+    global: &'a DesignPreset,
+    global_backdrop: BackdropCapability,
+    scope: Option<&NorelScope>,
+) -> ScopedDesign<'a> {
+    match scope {
+        Some(sc) if scope_affects_preset(sc) => {
+            let applied = scope_palette::apply_scope_with_cached_palette(sc, global);
+            let backdrop = resolve_scoped_backdrop(&applied, global, Some(sc), global_backdrop);
+            ScopedDesign {
+                preset: Cow::Owned(applied),
+                backdrop,
+            }
+        }
+        _ => ScopedDesign {
+            preset: Cow::Borrowed(global),
+            backdrop: global_backdrop,
+        },
+    }
+}
 
 /// Resolves the effective [`DesignPreset`] for a component carrying an optional [`NorelScope`].
 #[must_use]
 pub fn resolve_scoped_preset(scope: Option<&NorelScope>, cx: &App) -> DesignPreset {
-    let base = active_design_preset(cx);
-    match scope {
-        Some(s) if !s.is_empty() => s.apply_to_preset(&base),
-        _ => base,
-    }
+    with_scoped_preset(scope, cx, |resolved| resolved.into_owned())
 }
 
 /// Resolves surface bg honoring local mode/color overrides (forces opaque on divergence).
@@ -34,8 +110,9 @@ pub fn scoped_surface_bg(
     level: SurfaceLevel,
     cx: &App,
 ) -> RgbaColor {
-    let g = active_design_preset(cx);
-    resolve_scoped_bg((preset, &g), scope, level, active_backdrop_status(cx).0)
+    with_active_design_state(cx, |global, backdrop| {
+        resolve_scoped_bg((preset, global), scope, level, backdrop)
+    })
 }
 
 /// Resolves the effective UI font for `preset` (`mono` when `use_mono_ui`, else `sans`).
@@ -63,11 +140,9 @@ pub(crate) fn scoped_backdrop(
     scope: Option<&NorelScope>,
     cx: &App,
 ) -> BackdropCapability {
-    if scope_diverges(preset, &active_design_preset(cx), scope) {
-        BackdropCapability::Opaque
-    } else {
-        active_backdrop_status(cx).0
-    }
+    with_active_design_state(cx, |global, backdrop| {
+        resolve_scoped_backdrop(preset, global, scope, backdrop)
+    })
 }
 
 /// Strips inherited card `show_border` from full-preset scopes (`colors.is_some()`).
@@ -81,12 +156,70 @@ pub(crate) const fn control_scope(scope: Option<NorelScope>) -> Option<NorelScop
     }
 }
 
+const fn scope_affects_preset(scope: &NorelScope) -> bool {
+    let NorelScope {
+        surface_policy,
+        surface_level: _,
+        density,
+        radius_override: _,
+        show_border,
+        accent_override: _,
+        ripple_enabled,
+        elastic_switch_thumb,
+        card_style,
+        switch_style,
+        interaction_signature,
+        button_style,
+        input_style,
+        nav_style,
+        border_style,
+        card_shadow,
+        overlay_shadow,
+        use_serif_headings,
+        use_mono_ui,
+        mode_override,
+        colors,
+    } = scope;
+
+    surface_policy.is_some()
+        || density.is_some()
+        || show_border.is_some()
+        || ripple_enabled.is_some()
+        || elastic_switch_thumb.is_some()
+        || card_style.is_some()
+        || switch_style.is_some()
+        || interaction_signature.is_some()
+        || button_style.is_some()
+        || input_style.is_some()
+        || nav_style.is_some()
+        || border_style.is_some()
+        || card_shadow.is_some()
+        || overlay_shadow.is_some()
+        || use_serif_headings.is_some()
+        || use_mono_ui.is_some()
+        || mode_override.is_some()
+        || colors.is_some()
+}
+
 fn scope_diverges(p: &DesignPreset, g: &DesignPreset, s: Option<&NorelScope>) -> bool {
     s.is_some_and(|sc| {
         sc.mode_override.is_some_and(|m| m != g.style.mode)
             || sc.colors.is_some_and(|c| c != g.style.colors)
     }) || p.style.mode != g.style.mode
         || p.style.colors != g.style.colors
+}
+
+fn resolve_scoped_backdrop(
+    preset: &DesignPreset,
+    global: &DesignPreset,
+    scope: Option<&NorelScope>,
+    global_backdrop: BackdropCapability,
+) -> BackdropCapability {
+    if scope_diverges(preset, global, scope) {
+        BackdropCapability::Opaque
+    } else {
+        global_backdrop
+    }
 }
 
 fn resolve_scoped_bg(
@@ -185,14 +318,19 @@ fn scope_box_font_override(
 
 impl RenderOnce for NorelScopeBox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(Some(&self.scope), cx);
         let level = self.scope.surface_level.unwrap_or(self.level);
-        let bg = scoped_surface_bg(&preset, Some(&self.scope), level, cx);
-        let bd = scoped_backdrop(&preset, Some(&self.scope), cx);
-        let visual = scope_box_visual(&preset, bg, self.scope, level, self.framed, bd);
-        let fg = rgba_to_hsla(preset.style.colors.on_surface);
+        let (visual, fg, font_override) = with_scoped_preset(Some(&self.scope), cx, |resolved| {
+            let preset = resolved.preset();
+            let bg = resolved.surface_bg(level);
+            let bd = resolved.backdrop();
+            let visual = scope_box_visual(preset, bg, self.scope, level, self.framed, bd);
+            let fg = rgba_to_hsla(preset.style.colors.on_surface);
+            let font_override =
+                scope_box_font_override(preset, &self.scope, |p| scoped_ui_font(p, cx));
+            (visual, fg, font_override)
+        });
         let mut style = StyleRefinement::default();
-        if let Some(f) = scope_box_font_override(&preset, &self.scope, |p| scoped_ui_font(p, cx)) {
+        if let Some(f) = font_override {
             style = style.font_family(f);
         }
         style.refine(&self.style);
@@ -201,78 +339,5 @@ impl RenderOnce for NorelScopeBox {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::surface_style::BorderKind;
-    use crate::theme_fonts::select_ui_font;
-    use gpui_kit::{div, point, px};
-    use norel_design::{pal::PlatformCapabilities, preset::SeedColor, spec::ThemeMode as M};
-
-    fn nested_vis(p: &DesignPreset, host: &DesignPreset, framed: bool) -> SurfaceVisual {
-        let (c, op) = (SurfaceLevel::Canvas, BackdropCapability::Opaque);
-        let s = NorelScope::from_preset(p);
-        let e = s.apply_to_preset(host);
-        let bg = resolve_scoped_bg((&e, host), Some(&s), c, op);
-        scope_box_visual(&e, bg, s, c, framed, op)
-    }
-
-    #[test]
-    fn scope_box_honors_border_styles_and_cross_mode_opacity() {
-        let w = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let (c, mica) = (SurfaceLevel::Canvas, BackdropCapability::Mica);
-        let atmo = DesignPreset::atmosphere(M::Dark, w);
-        let paper = DesignPreset::paper(M::Light);
-        let tac = DesignPreset::tactile(M::Dark);
-        let swiss = DesignPreset::swiss(M::Light);
-        let tonal = DesignPreset::tonal(M::Dark, SeedColor::Indigo);
-        let prec = DesignPreset::precision(M::Dark);
-        let tsc = NorelScope::from_preset(&tac);
-        let tbg = resolve_scoped_bg((&tsc.apply_to_preset(&atmo), &atmo), Some(&tsc), c, mica);
-        assert!(tbg.a == 255 && tbg == tac.style.colors.surfaces.surface);
-        assert!(resolve_scoped_bg((&atmo, &atmo), None, c, mica).a < 255);
-        let vis = |p, f| nested_vis(p, &paper, f);
-        let (vs, vt, vp) = (vis(&swiss, true), vis(&tac, true), vis(&paper, true));
-        let (vpr, vto, vu) = (vis(&prec, true), vis(&tonal, true), vis(&swiss, false));
-        assert!(vs.border_kind == BorderKind::Full2 && vs.bg.a == 255 && vs.radius == 0.0);
-        assert_eq!(vs.shadows[0].offset, point(px(3.0), px(3.0)));
-        assert!(vt.border_kind == BorderKind::Full1 && vt.specular_rim_color.is_some());
-        assert!(vt.bottom_bevel_color.is_some() && vp.border_kind == BorderKind::TopBottomOnly);
-        assert!(vpr.border_kind == BorderKind::Full1 && vto.border_kind == BorderKind::None);
-        assert!(vu.border_kind == BorderKind::None && vu.shadows.is_empty());
-        let host = NorelScopeBox::from_preset(&tac)
-            .level(SurfaceLevel::Default)
-            .framed(false)
-            .child_with_scope(|s| {
-                assert_eq!(s.border_style, Some(BorderStyle::BeveledChassis));
-                div()
-            });
-        assert!(host.level == SurfaceLevel::Default && !host.framed && host.children.len() == 1);
-    }
-
-    #[test]
-    fn nested_terminal_and_ceramic_scopes_switch_mono_font_and_shadows() {
-        let sans = SharedString::from(".SystemUIFont");
-        let mono = SharedString::from("Consolas");
-        let font_of = |p: &DesignPreset, s: &NorelScope| {
-            scope_box_font_override(p, s, |r| select_ui_font(r.style.use_mono_ui, &sans, &mono))
-        };
-        let term = DesignPreset::terminal(M::Dark);
-        let cer = DesignPreset::ceramic(M::Light);
-        let tsc = NorelScope::from_preset(&term);
-        let csc = NorelScope::from_preset(&cer);
-        let (t_in_c, c_in_t) = (tsc.apply_to_preset(&cer), csc.apply_to_preset(&term));
-        assert!(tsc.use_mono_ui == Some(true) && t_in_c.style.use_mono_ui);
-        assert!(csc.use_mono_ui == Some(false) && !c_in_t.style.use_mono_ui);
-        assert_eq!(font_of(&t_in_c, &tsc), Some(mono.clone()));
-        assert_eq!(font_of(&c_in_t, &csc), Some(sans.clone()));
-        let (tv, cv) = (nested_vis(&term, &cer, true), nested_vis(&cer, &term, true));
-        assert!(tv.border_kind == BorderKind::Full1 && tv.shadows.is_empty());
-        assert!(
-            cv.border_kind == BorderKind::Full1 && cv.shadows.len() == 3 && cv.shadows[2].inset
-        );
-        let partial = NorelScope::new().with_border(true);
-        let unmono = NorelScope::new().with_mono_ui(false);
-        assert!(font_of(&partial.apply_to_preset(&term), &partial).is_none());
-        assert_eq!(font_of(&unmono.apply_to_preset(&term), &unmono), Some(sans));
-    }
-}
+#[path = "scope_tests.rs"]
+mod tests;

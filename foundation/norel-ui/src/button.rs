@@ -3,25 +3,25 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{Disableable, Icon, IconName, Selectable};
+use gpui_kit::component::{Disableable, IconName, Selectable};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, Refineable as _,
-    RenderOnce, Role, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, IntoElement, ParentElement, Refineable as _,
+    RenderOnce, Role, SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
+    px,
 };
-use norel_design::spec::{ButtonStyle, NorelScope, SurfaceLevel};
+use norel_design::spec::{ButtonStyle, InteractionSignature, NorelScope, SurfaceLevel};
 
 use crate::a11y_focus::{
     A11yProps, FocusRingPlacement, element_id_fallback_label, focus_ring_box_shadows,
     use_keyed_focus_handle,
 };
 use crate::button_style::{
-    attach_button_overlays, build_active_press_style, resolve_button_paint, resolve_button_radius,
+    ButtonPaintTokens, ButtonSizeMetrics, attach_button_contents, attach_button_overlays,
+    build_active_press_style, resolve_button_paint, resolve_button_radius,
     resolve_button_signature, resolve_button_size,
 };
 use crate::feedback::NorelFeedbackLayer;
-use crate::scope::{control_scope, resolve_scoped_preset, scoped_surface_bg};
-use crate::stable_slot::NorelStableSlot;
+use crate::scope::{control_scope, with_scoped_preset};
 
 type ButtonClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -306,36 +306,65 @@ impl Styled for NorelButton {
     }
 }
 
+struct ButtonResolved {
+    signature: InteractionSignature,
+    radius: f32,
+    metrics: ButtonSizeMetrics,
+    paint: ButtonPaintTokens,
+    focus_ring: Vec<BoxShadow>,
+}
+
+impl NorelButton {
+    fn resolve_tokens(&self, cx: &App) -> ButtonResolved {
+        let scope = self.scope;
+        with_scoped_preset(scope.as_ref(), cx, |resolved| {
+            let preset = resolved.preset();
+            let glass_bg = resolved.surface_bg(SurfaceLevel::High);
+            let translucent = glass_bg.a < 255;
+            let resolved_style = self.button_style.unwrap_or(preset.style.button_style);
+            let signature = resolve_button_signature(resolved_style, scope.as_ref());
+            let radius = resolve_button_radius(resolved_style, &preset.style, scope.as_ref());
+            let metrics = resolve_button_size(self.size, resolved_style, preset, scope.as_ref());
+            let paint = resolve_button_paint(
+                resolved_style,
+                self.variant,
+                self.selected,
+                preset,
+                control_scope(scope).as_ref(),
+                glass_bg,
+                translucent,
+            );
+            let focus_ring = if !self.disabled {
+                focus_ring_box_shadows(&preset.style, &preset.feedback, FocusRingPlacement::Outset)
+            } else {
+                Vec::new()
+            };
+            ButtonResolved {
+                signature,
+                radius,
+                metrics,
+                paint,
+                focus_ring,
+            }
+        })
+    }
+}
+
 impl RenderOnce for NorelButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let glass_bg = scoped_surface_bg(&preset, self.scope.as_ref(), SurfaceLevel::High, cx);
-        let translucent = glass_bg.a < 255;
         let scope = self.scope;
-
-        let resolved_style = self.button_style.unwrap_or(preset.style.button_style);
-        let signature = resolve_button_signature(resolved_style, scope.as_ref());
-        let radius = resolve_button_radius(resolved_style, &preset.style, scope.as_ref());
-        let metrics = resolve_button_size(self.size, resolved_style, &preset, scope.as_ref());
-        let paint = resolve_button_paint(
-            resolved_style,
-            self.variant,
-            self.selected,
-            &preset,
-            control_scope(scope).as_ref(),
-            glass_bg,
-            translucent,
-        );
+        let ButtonResolved {
+            signature,
+            radius,
+            metrics,
+            paint,
+            focus_ring,
+        } = self.resolve_tokens(cx);
 
         let tab_stop = !self.disabled && self.tab_stop.unwrap_or(true);
         let focus_handle =
             use_keyed_focus_handle((self.id.clone(), "btn-focus"), tab_stop, window, cx);
         let is_focused = focus_handle.is_focused(window);
-        let focus_ring = if !self.disabled {
-            focus_ring_box_shadows(&preset.style, &preset.feedback, FocusRingPlacement::Outset)
-        } else {
-            Vec::new()
-        };
         let a11y = A11yProps {
             role: Some(Role::Button),
             label: Some(
@@ -406,39 +435,5 @@ impl RenderOnce for NorelButton {
             icon_fg,
         );
         attach_button_overlays(layer, radius, paint.specular_rim, paint.bottom_rule)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn attach_button_contents(
-    layer: NorelFeedbackLayer,
-    icon: Option<IconName>,
-    label: Option<SharedString>,
-    candidates: Option<Vec<SharedString>>,
-    children: Vec<AnyElement>,
-    trailing_icon: Option<IconName>,
-    icon_px: f32,
-    fg: gpui_kit::Hsla,
-) -> NorelFeedbackLayer {
-    layer
-        .when_some(icon, |this, ic| {
-            this.child(Icon::new(ic).size(px(icon_px)).text_color(fg))
-        })
-        .when_some(label, |this, text| {
-            this.child(render_button_label(text, candidates))
-        })
-        .children(children)
-        .when_some(trailing_icon, |this, ic| {
-            this.child(Icon::new(ic).size(px(icon_px)).text_color(fg))
-        })
-}
-
-fn render_button_label(text: SharedString, candidates: Option<Vec<SharedString>>) -> AnyElement {
-    if let Some(cands) = candidates
-        && !cands.is_empty()
-    {
-        NorelStableSlot::label(text, cands).into_any_element()
-    } else {
-        div().whitespace_nowrap().child(text).into_any_element()
     }
 }

@@ -2,8 +2,8 @@
 //! [`crate::form_inputs::NorelStepper`] (zero dependency on `input_frame_style`).
 
 use gpui_kit::{
-    BoxShadow, FontWeight, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    px,
+    BoxShadow, Div, FontWeight, Hsla, IntoElement, ParentElement as _, Refineable as _,
+    SharedString, StyleRefinement, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::color::RgbaColor;
 use norel_design::pal::BackdropCapability;
@@ -133,6 +133,62 @@ pub(crate) fn resolve_textarea_visual(
             },
             ..base
         },
+    }
+}
+
+/// Renders the outer 6-style chrome container for [`crate::form_inputs::NorelTextareaFrame`].
+pub(crate) fn render_textarea_frame(
+    visual: TextareaVisual,
+    disabled: bool,
+    style_refinement: &StyleRefinement,
+    inner: impl IntoElement,
+) -> Div {
+    let has_overlay = visual.top_overlay.is_some() || visual.bottom_overlay.is_some();
+    let inner_r = (visual.radius_px - 1.0).max(0.0);
+
+    let mut frame = div()
+        .when(has_overlay, |t| t.relative())
+        .w_full()
+        .min_w(px(0.0))
+        .rounded(px(visual.radius_px))
+        .when_some(visual.bg, |t, bg| t.bg(rgba_to_hsla(bg)))
+        .when(visual.pad_x_px > 0.0, |t| t.px(px(visual.pad_x_px)))
+        .when(!visual.shadows.is_empty(), |t| t.shadow(visual.shadows))
+        .when(disabled, |t| t.opacity(0.62));
+    frame = match visual.border {
+        TextareaBorder::All1(c) => frame.border_1().border_color(c),
+        TextareaBorder::All2(c) => frame.border_2().border_color(c),
+        TextareaBorder::BottomOnly {
+            thickness_px,
+            pad_bottom_px,
+            color,
+        } => frame
+            .when(thickness_px > 1.5, |t| t.border_b_2())
+            .when(thickness_px <= 1.5, |t| t.border_b_1())
+            .pb(px(pad_bottom_px))
+            .border_color(color),
+    };
+    frame.style().refine(style_refinement);
+    frame
+        .child(inner)
+        .when_some(visual.top_overlay, |t, c| {
+            t.child(ta_rim(inner_r, c, false))
+        })
+        .when_some(visual.bottom_overlay, |t, c| {
+            t.child(ta_rim(inner_r, c, true))
+        })
+}
+
+fn ta_rim(r: f32, color: Hsla, bottom: bool) -> Div {
+    let el = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(r))
+        .border_color(color);
+    if bottom {
+        el.border_b_1()
+    } else {
+        el.border_t_1()
     }
 }
 

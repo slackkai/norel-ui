@@ -167,3 +167,193 @@ fn indeterminate_linear_span_remains_smoothly_bounded_and_periodic() {
     assert!((s0 - sp).abs() < 1e-4 && (w0 - wp).abs() < 1e-4);
     assert_eq!(compute_indeterminate_linear_span(f32::NAN), (0.25, 0.35));
 }
+
+#[test]
+fn scoped_mode_and_color_overrides_resolve_dark_and_oled_tracks_and_labels_on_light_host() {
+    use norel_design::color::RgbaColor;
+    use norel_design::pal::BackdropCapability;
+    use norel_design::preset::DesignPreset;
+    use norel_design::spec::{CardStyle, SurfacePolicy, ThemeMode};
+
+    use crate::progress_render::resolve_progress_theme;
+    use crate::scope::resolve_scoped_design;
+    use crate::theme_bridge::rgba_to_hsla;
+
+    let light_host = DesignPreset::precision(ThemeMode::Light);
+    let light_theme = resolve_progress_theme(&light_host.style, None, NorelProgressTone::Primary);
+
+    // Absent or geometry/accent-only scopes borrow global DesignPreset without cloning.
+    let custom_accent = RgbaColor::from_hex(0x22_C5_5E);
+    let accent_radius_scope = NorelScope::new()
+        .with_accent(custom_accent)
+        .with_radius(4.0);
+    for scope in [None, Some(&accent_radius_scope)] {
+        let resolved = resolve_scoped_design(&light_host, BackdropCapability::Opaque, scope);
+        assert!(resolved.is_borrowed());
+    }
+    let accent_theme = resolve_progress_theme(
+        &light_host.style,
+        Some(&accent_radius_scope),
+        NorelProgressTone::Primary,
+    );
+    assert_eq!(accent_theme.fill_color, rgba_to_hsla(custom_accent));
+    assert_eq!(accent_theme.radius_override, Some(4.0));
+
+    // Light host + Dark / OLED local scope must resolve dark/OLED tracks, labels, and values.
+    for mode in [ThemeMode::Dark, ThemeMode::Oled] {
+        let scope = NorelScope::new().with_mode(mode);
+        let resolved = resolve_scoped_design(&light_host, BackdropCapability::Opaque, Some(&scope));
+        let theme = resolve_progress_theme(
+            &resolved.preset().style,
+            Some(&scope),
+            NorelProgressTone::Primary,
+        );
+        let expected_preset = DesignPreset::precision(mode);
+        let expected =
+            resolve_progress_theme(&expected_preset.style, None, NorelProgressTone::Primary);
+
+        assert_eq!(theme, expected);
+        assert_ne!(theme.label_color, light_theme.label_color);
+        assert_ne!(theme.linear_track_bg, light_theme.linear_track_bg);
+        assert_ne!(theme.circular_track_color, light_theme.circular_track_color);
+        assert!(
+            theme.label_color.l > 0.7,
+            "{mode:?} label must stay legible on dark surface, got l={}",
+            theme.label_color.l
+        );
+        assert!(
+            theme.linear_track_bg.l < 0.35,
+            "{mode:?} track must stay dark instead of white, got l={}",
+            theme.linear_track_bg.l
+        );
+    }
+
+    // Explicit colors + card_style / surface_policy overrides also project cleanly.
+    let swiss_dark = DesignPreset::swiss(ThemeMode::Dark);
+    let swiss_scope = NorelScope::new()
+        .with_colors(swiss_dark.style.colors)
+        .with_card_style(CardStyle::HardOffsetCard);
+    let swiss_resolved =
+        resolve_scoped_design(&light_host, BackdropCapability::Opaque, Some(&swiss_scope));
+    let swiss_theme = resolve_progress_theme(
+        &swiss_resolved.preset().style,
+        Some(&swiss_scope),
+        NorelProgressTone::Success,
+    );
+    assert_eq!(swiss_theme.card_style, CardStyle::HardOffsetCard);
+    assert!(swiss_theme.ring_butt_cap);
+    assert_eq!(
+        swiss_theme.fill_color,
+        rgba_to_hsla(swiss_dark.style.colors.success)
+    );
+    assert_eq!(
+        swiss_theme.linear_track_bg,
+        rgba_to_hsla(swiss_dark.style.colors.surfaces.surface)
+    );
+    assert_eq!(
+        swiss_theme.linear_track_border,
+        Some((2.0, rgba_to_hsla(swiss_dark.style.colors.outline)))
+    );
+
+    let tonal_policy = NorelScope::new().with_surface_policy(SurfacePolicy::TonalElevation);
+    let tonal_resolved =
+        resolve_scoped_design(&light_host, BackdropCapability::Opaque, Some(&tonal_policy));
+    let tonal_theme = resolve_progress_theme(
+        &tonal_resolved.preset().style,
+        Some(&tonal_policy),
+        NorelProgressTone::Neutral,
+    );
+    assert_eq!(tonal_theme.card_style, CardStyle::BorderlessTonal);
+    assert_eq!(tonal_theme.linear_track_border, None);
+}
+
+#[test]
+fn value_readout_and_mono_font_are_lazily_resolved_only_when_shown() {
+    let mut font_loads = 0usize;
+    let hidden_det = resolve_progress_value_readout(false, 0.64, false, || {
+        font_loads += 1;
+        SharedString::from("Consolas")
+    });
+    let hidden_indet = resolve_progress_value_readout(false, 0.0, true, || {
+        font_loads += 1;
+        SharedString::from("Consolas")
+    });
+    assert!(hidden_det.is_none());
+    assert!(hidden_indet.is_none());
+    assert_eq!(
+        font_loads, 0,
+        "mono font must not be fetched when show_value is false"
+    );
+
+    let shown_det = resolve_progress_value_readout(true, 0.644, false, || {
+        font_loads += 1;
+        SharedString::from("Consolas")
+    });
+    assert_eq!(font_loads, 1);
+    assert_eq!(
+        shown_det,
+        Some(ProgressValueReadout {
+            text: SharedString::from("64%"),
+            mono_font: SharedString::from("Consolas"),
+        })
+    );
+
+    let shown_indet = resolve_progress_value_readout(true, 0.644, true, || {
+        font_loads += 1;
+        SharedString::from("JetBrains Mono")
+    });
+    assert_eq!(font_loads, 2);
+    assert_eq!(
+        shown_indet,
+        Some(ProgressValueReadout {
+            text: SharedString::from("..."),
+            mono_font: SharedString::from("JetBrains Mono"),
+        })
+    );
+
+    assert_eq!(format_progress_value(0.0, false).as_ref(), "0%");
+    assert_eq!(format_progress_value(1.0, false).as_ref(), "100%");
+    assert_eq!(format_progress_value(1.5, false).as_ref(), "100%");
+    assert_eq!(format_progress_value(f32::NAN, false).as_ref(), "0%");
+}
+
+#[test]
+fn long_progress_labels_truncate_without_squeezing_value_readout() {
+    use gpui_kit::{Length, Overflow, TextOverflow, WhiteSpace, px, relative};
+    use norel_design::preset::DesignPreset;
+    use norel_design::spec::ThemeMode;
+
+    use crate::progress_render::{
+        build_circular_meta_label, build_linear_header_label, resolve_progress_theme,
+    };
+
+    let preset = DesignPreset::precision(ThemeMode::Dark);
+    let theme = resolve_progress_theme(&preset.style, None, NorelProgressTone::Primary);
+    let long = SharedString::from("超长下载任务名称 LongUnbrokenProgressLabelForEllipsisCheck");
+
+    let mut linear_label = build_linear_header_label(Some(long.clone()), &theme);
+    let ls = linear_label.style();
+    assert_eq!(ls.flex_grow, Some(1.0));
+    assert_eq!(ls.flex_shrink, Some(1.0));
+    assert_eq!(ls.min_size.width, Some(Length::Definite(px(0.0).into())));
+    assert_eq!(ls.overflow.x, Some(Overflow::Hidden));
+    assert_eq!(ls.overflow.y, Some(Overflow::Hidden));
+    assert_eq!(ls.text.white_space, Some(WhiteSpace::Nowrap));
+    assert!(matches!(
+        ls.text.text_overflow,
+        Some(TextOverflow::Truncate(_))
+    ));
+
+    let mut circular_label = build_circular_meta_label(long, &theme);
+    let cs = circular_label.style();
+    assert_eq!(cs.min_size.width, Some(Length::Definite(px(0.0).into())));
+    assert_eq!(cs.max_size.width, Some(Length::Definite(relative(1.0))));
+    assert_eq!(cs.flex_grow, None);
+    assert_eq!(cs.overflow.x, Some(Overflow::Hidden));
+    assert_eq!(cs.overflow.y, Some(Overflow::Hidden));
+    assert_eq!(cs.text.white_space, Some(WhiteSpace::Nowrap));
+    assert!(matches!(
+        cs.text.text_overflow,
+        Some(TextOverflow::Truncate(_))
+    ));
+}

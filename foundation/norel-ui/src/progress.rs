@@ -22,9 +22,11 @@ use norel_design::spec::{NorelScope, SpringSpec};
 
 use crate::expand::step_expand_spring;
 use crate::progress_render::{
-    ProgressRenderArgs, render_circular_progress, render_linear_progress,
+    ProgressRenderArgs, ProgressValueReadout, render_circular_progress, render_linear_progress,
+    resolve_progress_theme,
 };
-use crate::theme_bridge::{active_design_preset, norel_mono_font};
+use crate::scope::with_scoped_preset;
+use crate::theme_bridge::norel_mono_font;
 
 const LINEAR_INDETERMINATE_PERIOD_SECS: f32 = 1.4;
 /// Discrete partial-sweep buckets (`0.5%` steps) bounding the circular path cache.
@@ -332,10 +334,42 @@ pub(crate) fn plan_ring_arc(value: f32, indeterminate: bool, elapsed_secs: Optio
     }
 }
 
+/// Formats a progress percentage readout (`"..."` when indeterminate).
+#[must_use]
+pub(crate) fn format_progress_value(value: f32, indeterminate: bool) -> SharedString {
+    if indeterminate {
+        SharedString::from("...")
+    } else {
+        SharedString::from(format!(
+            "{}%",
+            (sanitize_progress(value) * 100.0).round() as u32
+        ))
+    }
+}
+
+/// Lazily formats the percentage readout and loads the monospace font only when `show_value` is set.
+#[must_use]
+pub(crate) fn resolve_progress_value_readout(
+    show_value: bool,
+    value: f32,
+    indeterminate: bool,
+    load_mono_font: impl FnOnce() -> SharedString,
+) -> Option<ProgressValueReadout> {
+    show_value.then(|| ProgressValueReadout {
+        text: format_progress_value(value, indeterminate),
+        mono_font: load_mono_font(),
+    })
+}
+
 impl RenderOnce for NorelProgress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let mono_font = norel_mono_font(cx);
+        let (theme, spring_control) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            let preset = resolved.preset();
+            (
+                resolve_progress_theme(&preset.style, self.scope.as_ref(), self.tone),
+                preset.motion.spring_control,
+            )
+        });
         let animating = should_animate_progress(
             self.indeterminate,
             window.is_window_active(),
@@ -352,30 +386,25 @@ impl RenderOnce for NorelProgress {
         let value = if self.indeterminate {
             self.value
         } else {
-            self.spring_display_value(preset.motion.spring_control, window, cx)
+            self.spring_display_value(spring_control, window, cx)
         };
-        let value_text = if self.indeterminate {
-            SharedString::from("...")
-        } else {
-            SharedString::from(format!("{}%", (value * 100.0).round() as u32))
-        };
+        let value_readout =
+            resolve_progress_value_readout(self.show_value, value, self.indeterminate, || {
+                norel_mono_font(cx)
+            });
         let args = ProgressRenderArgs {
             value,
             indeterminate: self.indeterminate,
-            tone: self.tone,
             label: self.label,
-            show_value: self.show_value,
             thickness_px: self.thickness_px,
             diameter_px: self.diameter_px,
-            scope: self.scope,
             elapsed_secs,
-            value_text,
-            mono_font,
+            value_readout,
             style: self.style,
         };
         match self.kind {
-            NorelProgressKind::Linear => render_linear_progress(args, &preset.style),
-            NorelProgressKind::Circular => render_circular_progress(args, &preset.style),
+            NorelProgressKind::Linear => render_linear_progress(args, &theme),
+            NorelProgressKind::Circular => render_circular_progress(args, &theme),
         }
     }
 }

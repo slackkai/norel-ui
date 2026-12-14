@@ -2,13 +2,19 @@
 //! both implementing `Default`, `ParentElement`, and `Styled`, with `.flex_wrap()` narrow-window safety.
 
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, Refineable as _, RenderOnce, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Hsla, IntoElement, ParentElement, Refineable as _, RenderOnce,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use norel_design::spec::NorelScope;
+use norel_design::pal::BackdropCapability;
+use norel_design::preset::DesignPreset;
+use norel_design::spec::{Density, NorelScope, StyleSpec};
 
-use crate::bars_style::{ToolbarBorder, resolve_status_bar_visual, resolve_toolbar_visual};
-use crate::theme_bridge::{active_backdrop_status, active_design_preset, rgba_to_hsla};
+use crate::bars_style::{
+    StatusBarVisual, ToolbarBorder, ToolbarVisual, resolve_status_bar_visual,
+    resolve_toolbar_visual,
+};
+use crate::scope::resolve_scoped_design;
+use crate::theme_bridge::{rgba_to_hsla, with_active_design_state};
 
 /// Wrapping horizontal action toolbar with leading, center, trailing, and child slots.
 #[derive(IntoElement)]
@@ -91,35 +97,137 @@ impl Styled for NorelToolbar {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarJustify {
+    Start,
+    Center,
+    End,
+    Between,
+}
+
+const fn resolve_bar_justify(
+    has_leading: bool,
+    has_center: bool,
+    has_trailing: bool,
+) -> BarJustify {
+    match (has_leading, has_center, has_trailing) {
+        (false, true, false) => BarJustify::Center,
+        (false, false, true) => BarJustify::End,
+        (true, false, false) | (false, false, false) => BarJustify::Start,
+        _ => BarJustify::Between,
+    }
+}
+
+fn toolbar_inner_radius(radius_px: f32, border: ToolbarBorder) -> f32 {
+    match border {
+        ToolbarBorder::All1 => (radius_px - 1.0).max(0.0),
+        ToolbarBorder::All2 => (radius_px - 2.0).max(0.0),
+        ToolbarBorder::None | ToolbarBorder::Bottom1 => radius_px.max(0.0),
+    }
+}
+
+fn toolbar_min_height(style: &StyleSpec, scope: NorelScope) -> f32 {
+    match scope.density {
+        Some(density) if density != style.density => match density {
+            Density::Compact => 38.0,
+            Density::Standard => 44.0,
+            Density::Comfortable => 48.0,
+        },
+        _ => style.spacing.control_height + 10.0,
+    }
+}
+
+struct ToolbarRenderTokens {
+    visual: ToolbarVisual,
+    min_h_px: f32,
+    fg: Hsla,
+}
+
+fn resolve_toolbar_tokens(
+    base: &DesignPreset,
+    bordered: bool,
+    scope: NorelScope,
+    backdrop: BackdropCapability,
+) -> ToolbarRenderTokens {
+    let resolved = resolve_scoped_design(base, backdrop, Some(&scope));
+    let style = &resolved.preset().style;
+    ToolbarRenderTokens {
+        visual: resolve_toolbar_visual(style, bordered, scope, resolved.backdrop()),
+        // A local density override changes the density token but not the base spacing scale.
+        min_h_px: toolbar_min_height(&base.style, scope),
+        fg: rgba_to_hsla(style.colors.on_surface),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StatusBarRenderTokens {
+    visual: StatusBarVisual,
+    caption_px: f32,
+    fg: Hsla,
+}
+
+fn resolve_status_bar_tokens(
+    base: &DesignPreset,
+    scope: NorelScope,
+    backdrop: BackdropCapability,
+) -> StatusBarRenderTokens {
+    let resolved = resolve_scoped_design(base, backdrop, Some(&scope));
+    let style = &resolved.preset().style;
+    StatusBarRenderTokens {
+        visual: resolve_status_bar_visual(style, scope, resolved.backdrop()),
+        caption_px: style.typography.caption_px,
+        fg: rgba_to_hsla(style.colors.on_surface_muted),
+    }
+}
+
+fn apply_bar_justify(bar: gpui_kit::Div, justify: BarJustify) -> gpui_kit::Div {
+    match justify {
+        BarJustify::Start => bar.justify_start(),
+        BarJustify::Center => bar.justify_center(),
+        BarJustify::End => bar.justify_end(),
+        BarJustify::Between => bar.justify_between(),
+    }
+}
+
 impl RenderOnce for NorelToolbar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let (backdrop, _) = active_backdrop_status(cx);
-        let style = &preset.style;
         let scope = self.scope.unwrap_or_default();
-        let visual = resolve_toolbar_visual(style, self.bordered, scope, backdrop);
+        let tokens = with_active_design_state(cx, |preset, backdrop| {
+            resolve_toolbar_tokens(preset, self.bordered, scope, backdrop)
+        });
+        let visual = tokens.visual;
         let has_overlay = visual.top_overlay.is_some() || visual.bottom_lip.is_some();
-        let inner_r = (visual.radius_px - 1.0).max(0.0);
+        let inner_r = toolbar_inner_radius(visual.radius_px, visual.border);
 
-        let mut bar = div()
-            .when(has_overlay, |this| this.relative())
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .w_full()
-            .min_w(px(0.0))
-            .min_h(px(style.spacing.control_height + 10.0))
-            .px(px(10.0))
-            .py(px(6.0))
-            .gap(px(8.0))
-            .rounded(px(visual.radius_px))
-            .bg(visual.bg)
-            .text_color(rgba_to_hsla(style.colors.on_surface))
-            .when(!visual.shadows.is_empty(), |this| {
-                this.shadow(visual.shadows)
-            });
+        let mut leading = self.leading;
+        leading.extend(self.children);
+        let justify = resolve_bar_justify(
+            !leading.is_empty(),
+            !self.center.is_empty(),
+            !self.trailing.is_empty(),
+        );
+
+        let mut bar = apply_bar_justify(
+            div()
+                .when(has_overlay, |this| this.relative())
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center(),
+            justify,
+        )
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(tokens.min_h_px))
+        .px(px(10.0))
+        .py(px(6.0))
+        .gap(px(8.0))
+        .rounded(px(visual.radius_px))
+        .bg(visual.bg)
+        .text_color(tokens.fg)
+        .when(!visual.shadows.is_empty(), |this| {
+            this.shadow(visual.shadows)
+        });
 
         bar = match visual.border {
             ToolbarBorder::None => bar,
@@ -129,8 +237,6 @@ impl RenderOnce for NorelToolbar {
         };
         bar.style().refine(&self.style);
 
-        let mut leading = self.leading;
-        leading.extend(self.children);
         bar.when(!leading.is_empty(), |this| {
             this.child(render_bar_cluster(leading, 6.0, false, false))
         })
@@ -178,6 +284,7 @@ fn render_bar_cluster(
         .when(end, |this| this.justify_end())
         .gap(px(gap_px))
         .min_w(px(0.0))
+        .max_w_full()
         .children(items)
 }
 
@@ -246,39 +353,43 @@ impl Styled for NorelStatusBar {
 
 impl RenderOnce for NorelStatusBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let (backdrop, _) = active_backdrop_status(cx);
-        let style = &preset.style;
         let scope = self.scope.unwrap_or_default();
-        let visual = resolve_status_bar_visual(style, scope, backdrop);
-
-        let mut bar = div()
-            .when(visual.top_sheen.is_some(), |this| this.relative())
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .w_full()
-            .min_w(px(0.0))
-            .min_h(px(visual.min_h_px))
-            .px(px(10.0))
-            .py(px(3.0))
-            .gap(px(8.0))
-            .bg(visual.bg)
-            .text_size(px(style.typography.caption_px))
-            .text_color(rgba_to_hsla(style.colors.on_surface_muted))
-            .when(visual.top_border_px > 1.5, |this| {
-                this.border_t_2().border_color(visual.border_color)
-            })
-            .when(
-                visual.top_border_px > 0.0 && visual.top_border_px <= 1.5,
-                |this| this.border_t_1().border_color(visual.border_color),
-            );
-        bar.style().refine(&self.style);
+        let tokens = with_active_design_state(cx, |preset, backdrop| {
+            resolve_status_bar_tokens(preset, scope, backdrop)
+        });
+        let visual = tokens.visual;
 
         let mut leading = self.leading;
         leading.extend(self.children);
+        let justify = resolve_bar_justify(!leading.is_empty(), false, !self.trailing.is_empty());
+
+        let mut bar = apply_bar_justify(
+            div()
+                .when(visual.top_sheen.is_some(), |this| this.relative())
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center(),
+            justify,
+        )
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(visual.min_h_px))
+        .px(px(10.0))
+        .py(px(3.0))
+        .gap(px(8.0))
+        .bg(visual.bg)
+        .text_size(px(tokens.caption_px))
+        .text_color(tokens.fg)
+        .when(visual.top_border_px > 1.5, |this| {
+            this.border_t_2().border_color(visual.border_color)
+        })
+        .when(
+            visual.top_border_px > 0.0 && visual.top_border_px <= 1.5,
+            |this| this.border_t_1().border_color(visual.border_color),
+        );
+        bar.style().refine(&self.style);
+
         bar.when(!leading.is_empty(), |this| {
             this.child(render_bar_cluster(leading, 8.0, false, false))
         })
@@ -292,23 +403,5 @@ impl RenderOnce for NorelStatusBar {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bar_defaults_and_builders_preserve_slots() {
-        let tb = NorelToolbar::default()
-            .leading(div())
-            .center(div())
-            .trailing(div())
-            .bordered(false);
-        assert!(!tb.bordered);
-        assert_eq!(tb.leading.len(), 1);
-        assert_eq!(tb.center.len(), 1);
-        assert_eq!(tb.trailing.len(), 1);
-
-        let sb = NorelStatusBar::default().leading(div()).trailing(div());
-        assert_eq!(sb.leading.len(), 1);
-        assert_eq!(sb.trailing.len(), 1);
-    }
-}
+#[path = "bars_tests.rs"]
+mod tests;

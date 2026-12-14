@@ -13,7 +13,7 @@ use gpui_kit::{
 use norel_design::spec::{InputStyle, NorelScope};
 
 use crate::input_frame_style::{FrameBorder, resolve_input_frame_visual};
-use crate::scope::{resolve_scoped_preset, scoped_backdrop};
+use crate::scope::with_scoped_preset;
 use crate::theme_bridge::{density_control_size, rgba_to_hsla};
 
 /// Adaptive single-line text input frame morphing cleanly across all six [`InputStyle`] paradigms.
@@ -153,26 +153,25 @@ impl Styled for NorelInputFrame {
 
 impl RenderOnce for NorelInputFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let effective_backdrop = scoped_backdrop(&preset, self.scope.as_ref(), cx);
         let scope = self.scope.unwrap_or_default();
-        let style = &preset.style;
-
-        let effective_density = scope.density.unwrap_or(style.density);
-        let size = self
-            .size
-            .unwrap_or_else(|| density_control_size(effective_density));
-        let input_style = self.input_style_override.unwrap_or(style.input_style);
         let focused = !self.disabled && self.state.read(cx).focus_handle(cx).is_focused(window);
-
-        let visual = resolve_input_frame_visual(
-            style,
-            input_style,
-            focused,
-            size,
-            scope,
-            effective_backdrop,
-        );
+        let (size, visual, text_color) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            let style = &resolved.preset().style;
+            let effective_density = scope.density.unwrap_or(style.density);
+            let size = self
+                .size
+                .unwrap_or_else(|| density_control_size(effective_density));
+            let input_style = self.input_style_override.unwrap_or(style.input_style);
+            let visual = resolve_input_frame_visual(
+                style,
+                input_style,
+                focused,
+                size,
+                scope,
+                resolved.backdrop(),
+            );
+            (size, visual, rgba_to_hsla(style.colors.on_surface))
+        });
 
         let inner_input = Input::new(&self.state)
             .appearance(false)
@@ -196,7 +195,7 @@ impl RenderOnce for NorelInputFrame {
             .w_full()
             .min_w(px(0.0))
             .rounded(px(visual.radius_px))
-            .text_color(rgba_to_hsla(style.colors.on_surface))
+            .text_color(text_color)
             .when_some(visual.bg, |this, bg| this.bg(rgba_to_hsla(bg)))
             .when(visual.extra_px > 0.0, |this| this.px(px(visual.extra_px)))
             .when(!visual.shadows.is_empty(), |this| {

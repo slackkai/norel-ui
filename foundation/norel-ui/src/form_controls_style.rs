@@ -12,6 +12,13 @@ use norel_design::spec::{CardStyle, Density, NorelScope, StyleSpec, SurfaceLevel
 
 use crate::theme_bridge::{color_with_alpha, hard_offset_box_shadow, rgba_to_hsla};
 
+#[path = "form_controls_indicators.rs"]
+mod indicators;
+
+#[cfg(test)]
+pub(crate) use indicators::{lerp_hsla, lerp_opt_hsla};
+pub(crate) use indicators::{render_checkbox_box, render_radio_indicator};
+
 /// Resolved paint and geometry parameters for a checkbox indicator box.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckboxVisual {

@@ -1,5 +1,9 @@
 //! Keyboard-only focus-visible rings, keyed focus handles, roving tabindex & AccessKit helpers.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui_kit::{
     App, BoxShadow, Div, ElementId, FocusHandle, InteractiveElement, Keystroke, Orientation, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled, Toggled, Window, point,
@@ -262,6 +266,151 @@ pub fn roving_tab_stop_index(
         return Some(ix);
     }
     (0..len).find(|&i| !is_disabled(i))
+}
+
+const SMALL_DUPLICATE_SCAN_LIMIT: usize = 32;
+const STATIC_DUP_SUFFIXES: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+
+/// Parent-scoped namespace deriving stable, collision-free child [`ElementId`]s from logical IDs.
+pub(crate) struct ScopedKeyNamespace {
+    root: Arc<ElementId>,
+}
+
+impl ScopedKeyNamespace {
+    #[must_use]
+    pub(crate) fn new(parent: &ElementId, namespace: &'static str) -> Self {
+        Self {
+            root: Arc::new(ElementId::NamedChild(
+                Arc::new(parent.clone()),
+                SharedString::new_static(namespace),
+            )),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn key(&self, logical_id: &SharedString, occurrence: usize) -> ElementId {
+        let base = ElementId::NamedChild(Arc::clone(&self.root), logical_id.clone());
+        if occurrence == 0 {
+            base
+        } else {
+            let suffix = STATIC_DUP_SUFFIXES
+                .get(occurrence - 1)
+                .map(|&s| SharedString::new_static(s))
+                .unwrap_or_else(|| SharedString::from(occurrence.to_string()));
+            ElementId::NamedChild(Arc::new(base), suffix)
+        }
+    }
+}
+
+/// Parent-scoped generator yielding isolated `(item_el_id, focus_key, occurrence)` triples.
+pub(crate) struct ScopedItemKeys {
+    item_ns: ScopedKeyNamespace,
+    focus_ns: ScopedKeyNamespace,
+    large_counts: Option<HashMap<SharedString, usize>>,
+}
+
+impl ScopedItemKeys {
+    #[must_use]
+    pub(crate) fn new(
+        parent: &ElementId,
+        item_ns: &'static str,
+        focus_ns: &'static str,
+        item_count: usize,
+    ) -> Self {
+        Self {
+            item_ns: ScopedKeyNamespace::new(parent, item_ns),
+            focus_ns: ScopedKeyNamespace::new(parent, focus_ns),
+            large_counts: (item_count > SMALL_DUPLICATE_SCAN_LIMIT)
+                .then(|| HashMap::with_capacity(item_count)),
+        }
+    }
+
+    pub(crate) fn next_keys<T>(
+        &mut self,
+        logical_id: &SharedString,
+        prior: &[T],
+        id_of: impl Fn(&T) -> &SharedString,
+    ) -> (ElementId, ElementId, usize) {
+        let occ = if let Some(counts) = &mut self.large_counts {
+            let entry = counts.entry(logical_id.clone()).or_insert(0);
+            let occ = *entry;
+            *entry += 1;
+            occ
+        } else {
+            prior.iter().filter(|it| id_of(it) == logical_id).count()
+        };
+        (
+            self.item_ns.key(logical_id, occ),
+            self.focus_ns.key(logical_id, occ),
+            occ,
+        )
+    }
+}
+
+/// Single composite item's focus handle, logical key, and disabled flag for roving navigation.
+pub(crate) struct RovingItem {
+    pub handle: FocusHandle,
+    pub id: SharedString,
+    pub disabled: bool,
+}
+
+pub(crate) type RovingSelectHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App) + 'static>;
+
+/// Only the first matching item owns the indicator and AccessKit selection.
+/// Activating another occurrence of the same value is still a no-op.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RovingSelection {
+    Active,
+    Duplicate,
+    Other,
+}
+
+impl RovingSelection {
+    pub(crate) fn for_item(
+        value: &SharedString,
+        selected: &SharedString,
+        occurrence: usize,
+    ) -> Self {
+        if value != selected {
+            Self::Other
+        } else if occurrence == 0 {
+            Self::Active
+        } else {
+            Self::Duplicate
+        }
+    }
+}
+
+/// Attaches roving-tabindex keyboard navigation backed by a single [`RovingItem`] vector.
+pub(crate) fn attach_roving_key_handler(
+    container: Stateful<Div>,
+    items: Vec<RovingItem>,
+    active_idx: Option<usize>,
+    current_active: SharedString,
+    axis: RovingAxis,
+    on_select: Option<RovingSelectHandler>,
+) -> Stateful<Div> {
+    container.on_key_down(move |ev, win, cx| {
+        let Some(mv) = roving_move_for_key(&ev.keystroke, axis) else {
+            return;
+        };
+        let cur = items
+            .iter()
+            .position(|it| it.handle.is_focused(win))
+            .or(active_idx)
+            .unwrap_or(0);
+        let Some(next) = roving_step_index(cur, items.len(), |i| items[i].disabled, mv, true)
+        else {
+            return;
+        };
+        items[next].handle.focus(win, cx);
+        if let Some(cb) = &on_select
+            && items[next].id != current_active
+        {
+            cb(&items[next].id, win, cx);
+        }
+        cx.stop_propagation();
+    })
 }
 
 /// Extracts a clean human-readable fallback accessible name from an [`ElementId`].

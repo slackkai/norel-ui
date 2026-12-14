@@ -5,23 +5,24 @@ use std::rc::Rc;
 
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::{
-    App, BoxShadow, ElementId, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    Orientation, ParentElement as _, Refineable as _, RenderOnce, Rgba, Role, SharedString,
+    App, BoxShadow, ElementId, Hsla, InteractiveElement as _, IntoElement, Orientation,
+    ParentElement as _, Refineable as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Toggled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use norel_design::spec::{NorelScope, SpringSpec};
 
 use crate::a11y_focus::{
-    A11yProps, FocusRingPlacement, RovingAxis, focus_ring_box_shadows, is_keyboard_focused,
-    roving_move_for_key, roving_step_index, roving_tab_stop_index, use_keyed_focus_handle,
+    A11yProps, FocusRingPlacement, RovingAxis, RovingItem, RovingSelectHandler, RovingSelection,
+    ScopedItemKeys, ScopedKeyNamespace, attach_roving_key_handler, focus_ring_box_shadows,
+    is_keyboard_focused, roving_tab_stop_index, use_keyed_focus_handle,
 };
-use crate::form_controls_style::{RadioVisual, render_option_copy, resolve_radio_visual};
-use crate::scope::resolve_scoped_preset;
+use crate::form_controls_style::{
+    RadioVisual, render_option_copy, render_radio_indicator, resolve_radio_visual,
+};
+use crate::scope::{ScopedDesign, with_scoped_preset};
 use crate::switch::sample_unit_spring;
-use crate::theme_bridge::{active_backdrop_status, rgba_to_hsla};
-
-type RadioChangeHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App) + 'static>;
+use crate::theme_bridge::rgba_to_hsla;
 
 /// Arrangement direction for [`NorelRadioGroup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -36,7 +37,8 @@ pub enum RadioLayout {
 /// Single selectable option inside a [`NorelRadioGroup`].
 #[derive(Clone, Debug)]
 pub struct NorelRadioOption {
-    /// Machine value emitted to [`NorelRadioGroup::on_change`].
+    /// Machine value emitted to [`NorelRadioGroup::on_change`]. Use unique values;
+    /// when repeated, only the first occurrence can display the selected state.
     pub value: SharedString,
     /// Primary display label.
     pub label: SharedString,
@@ -82,7 +84,7 @@ pub struct NorelRadioGroup {
     disabled: bool,
     aria_label: Option<SharedString>,
     scope: Option<NorelScope>,
-    on_change: Option<RadioChangeHandler>,
+    on_change: Option<RovingSelectHandler>,
     style: StyleRefinement,
 }
 
@@ -144,30 +146,77 @@ impl Styled for NorelRadioGroup {
     }
 }
 
+struct RadioResolved {
+    visuals: (RadioVisual, RadioVisual),
+    spring_control: SpringSpec,
+    focus_ring: Vec<BoxShadow>,
+    body_px: f32,
+    caption_px: f32,
+    on_surface: Hsla,
+    on_surface_muted: Hsla,
+}
+
+fn resolve_radio_tokens(
+    scope_opt: Option<&NorelScope>,
+    kb_focused: bool,
+    resolved: &ScopedDesign<'_>,
+) -> RadioResolved {
+    let preset = resolved.preset();
+    let style = &preset.style;
+    let scope = scope_opt.copied().unwrap_or_default();
+    let backdrop = resolved.backdrop();
+    let visuals = (
+        resolve_radio_visual(style, false, scope, backdrop),
+        resolve_radio_visual(style, true, scope, backdrop),
+    );
+    let focus_ring = if kb_focused {
+        focus_ring_box_shadows(style, &preset.feedback, FocusRingPlacement::Outset)
+    } else {
+        Vec::new()
+    };
+    RadioResolved {
+        visuals,
+        spring_control: preset.motion.spring_control,
+        focus_ring,
+        body_px: style.typography.body_px,
+        caption_px: style.typography.caption_px,
+        on_surface: rgba_to_hsla(style.colors.on_surface),
+        on_surface_muted: rgba_to_hsla(style.colors.on_surface_muted),
+    }
+}
+
+fn radio_key_generators(
+    parent_id: &ElementId,
+    item_count: usize,
+) -> (ScopedItemKeys, ScopedKeyNamespace) {
+    (
+        ScopedItemKeys::new(parent_id, "radio-opt", "radio-focus", item_count),
+        ScopedKeyNamespace::new(parent_id, "radio-spring"),
+    )
+}
+
+fn radio_hover_group(
+    parent_id: &ElementId,
+    value: &SharedString,
+    occurrence: usize,
+) -> SharedString {
+    SharedString::from(format!(
+        "norel-radio-{parent_id:?}-{}:{value}-{occurrence}",
+        value.len()
+    ))
+}
+
 impl RenderOnce for NorelRadioGroup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let (backdrop, _) = active_backdrop_status(cx);
-        let (style, scope) = (&preset.style, self.scope.unwrap_or_default());
-        let visuals = (
-            resolve_radio_visual(style, false, scope, backdrop),
-            resolve_radio_visual(style, true, scope, backdrop),
-        );
         let len = self.options.len();
         let selected_idx = self.options.iter().position(|o| o.value == self.selected);
-        let disabled: Vec<bool> = self
-            .options
-            .iter()
-            .map(|o| self.disabled || o.disabled)
-            .collect();
-        let stop_idx = roving_tab_stop_index(selected_idx, len, |i| disabled[i]);
-        let handles: Vec<FocusHandle> = (0..len)
-            .map(|ix| {
-                let id = (self.id.clone(), format!("radio-focus-{ix}"));
-                use_keyed_focus_handle(id, stop_idx == Some(ix), window, cx)
-            })
-            .collect();
-        let values: Vec<SharedString> = self.options.iter().map(|o| o.value.clone()).collect();
+        let stop_idx = roving_tab_stop_index(selected_idx, len, |i| {
+            self.disabled || self.options[i].disabled
+        });
+        let resolved = with_scoped_preset(self.scope.as_ref(), cx, |scoped| {
+            resolve_radio_tokens(self.scope.as_ref(), !self.disabled && len > 0, &scoped)
+        });
+        let mut focus_ring = (!resolved.focus_ring.is_empty()).then_some(resolved.focus_ring);
         let is_horiz = self.layout == RadioLayout::Horizontal;
         let orient = if is_horiz {
             Orientation::Horizontal
@@ -189,31 +238,59 @@ impl RenderOnce for NorelRadioGroup {
                 .when(!is_horiz, |d| d.flex_col().gap(px(8.0)))
                 .when(is_horiz, |d| d.flex_row().flex_wrap().gap(px(14.0))),
         );
-        if !self.disabled && len > 0 {
-            let keys = (handles.clone(), values, disabled.clone());
-            let sel = (selected_idx, self.selected.clone());
-            root = attach_radio_roving_keys(root, keys, sel, self.on_change.clone());
-        }
         root.style().refine(&self.style);
 
+        let (mut item_keys, spring_ns) = radio_key_generators(&self.id, len);
+        let mut roving = Vec::with_capacity(len);
         let ctx = RadioRenderCtx {
             id: &self.id,
-            preset: &preset,
-            visuals: &visuals,
+            visuals: &resolved.visuals,
+            spring_control: resolved.spring_control,
+            body_px: resolved.body_px,
+            caption_px: resolved.caption_px,
+            on_surface: resolved.on_surface,
+            on_surface_muted: resolved.on_surface_muted,
             selected: &self.selected,
             on_change: self.on_change.as_ref(),
             len,
         };
-        for (idx, (option, handle)) in self.options.into_iter().zip(handles).enumerate() {
+        for (idx, option) in self.options.into_iter().enumerate() {
+            let (option_id, focus_id, occurrence) =
+                item_keys.next_keys(&option.value, &roving, |e: &RovingItem| &e.id);
+            let spring_id = spring_ns.key(&option.value, occurrence);
+            let is_disabled = self.disabled || option.disabled;
+            let handle = use_keyed_focus_handle(focus_id, stop_idx == Some(idx), window, cx);
+            let ring = if !is_disabled && is_keyboard_focused(&handle, window) {
+                focus_ring.take().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let entry_value = option.value.clone();
             root = root.child(render_radio_item(
                 &ctx,
                 idx,
                 option,
-                handle,
-                disabled[idx],
+                (option_id, spring_id, occurrence),
+                (&handle, is_disabled),
+                ring,
                 window,
                 cx,
             ));
+            roving.push(RovingItem {
+                handle,
+                id: entry_value,
+                disabled: is_disabled,
+            });
+        }
+        if !self.disabled && len > 0 {
+            root = attach_roving_key_handler(
+                root,
+                roving,
+                selected_idx,
+                self.selected,
+                RovingAxis::Both,
+                self.on_change,
+            );
         }
         root.a11y_disabled(self.disabled)
     }
@@ -221,67 +298,38 @@ impl RenderOnce for NorelRadioGroup {
 
 struct RadioRenderCtx<'a> {
     id: &'a ElementId,
-    preset: &'a norel_design::preset::DesignPreset,
     visuals: &'a (RadioVisual, RadioVisual),
+    spring_control: SpringSpec,
+    body_px: f32,
+    caption_px: f32,
+    on_surface: Hsla,
+    on_surface_muted: Hsla,
     selected: &'a SharedString,
-    on_change: Option<&'a RadioChangeHandler>,
+    on_change: Option<&'a RovingSelectHandler>,
     len: usize,
 }
 
-type RovingKeyData = (Vec<FocusHandle>, Vec<SharedString>, Vec<bool>);
-
-fn attach_radio_roving_keys(
-    root: gpui_kit::Stateful<gpui_kit::Div>,
-    (handles, values, disabled): RovingKeyData,
-    (selected_idx, current_selected): (Option<usize>, SharedString),
-    on_change: Option<RadioChangeHandler>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    root.on_key_down(move |ev, win, cx| {
-        let Some(mv) = roving_move_for_key(&ev.keystroke, RovingAxis::Both) else {
-            return;
-        };
-        let cur = handles
-            .iter()
-            .position(|h| h.is_focused(win))
-            .or(selected_idx)
-            .unwrap_or(0);
-        let Some(next) = roving_step_index(cur, values.len(), |i| disabled[i], mv, true) else {
-            return;
-        };
-        handles[next].focus(win, cx);
-        if let Some(cb) = &on_change
-            && values[next] != current_selected
-        {
-            cb(&values[next], win, cx);
-        }
-        cx.stop_propagation();
-    })
-}
-
+#[allow(clippy::too_many_arguments)]
 fn render_radio_item(
     ctx: &RadioRenderCtx<'_>,
     idx: usize,
     option: NorelRadioOption,
-    handle: FocusHandle,
-    is_disabled: bool,
+    (option_id, spring_id, occurrence): (ElementId, ElementId, usize),
+    (handle, is_disabled): (&gpui_kit::FocusHandle, bool),
+    ring: Vec<BoxShadow>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let style = &ctx.preset.style;
-    let is_selected = option.value == *ctx.selected;
+    let selection = RovingSelection::for_item(&option.value, ctx.selected, occurrence);
+    let is_selected = selection == RovingSelection::Active;
     let progress = sample_control_spring(
-        ElementId::from((ctx.id.clone(), format!("radio-spring-{idx}"))),
+        spring_id,
         if is_selected { 1.0 } else { 0.0 },
-        ctx.preset.motion.spring_control,
+        ctx.spring_control,
         window,
         cx,
     );
-    let ring = if !is_disabled && is_keyboard_focused(&handle, window) {
-        focus_ring_box_shadows(style, &ctx.preset.feedback, FocusRingPlacement::Outset)
-    } else {
-        Vec::new()
-    };
-    let grp = SharedString::from(format!("norel-radio-{:?}-{idx}", ctx.id));
+    let grp = (!is_disabled).then(|| radio_hover_group(ctx.id, &option.value, occurrence));
     let cb = (!is_disabled).then(|| ctx.on_change.cloned()).flatten();
     let (value, a11y_label) = (option.value, option.label.clone());
     let toggled = if is_selected {
@@ -292,10 +340,10 @@ fn render_radio_item(
     let copy = render_option_copy(
         Some(option.label),
         option.description,
-        style.typography.body_px,
-        style.typography.caption_px,
-        rgba_to_hsla(style.colors.on_surface),
-        rgba_to_hsla(style.colors.on_surface_muted),
+        ctx.body_px,
+        ctx.caption_px,
+        ctx.on_surface,
+        ctx.on_surface_muted,
     );
     A11yProps {
         role: Some(Role::RadioButton),
@@ -306,98 +354,29 @@ fn render_radio_item(
     }
     .apply(
         div()
-            .id((ctx.id.clone(), format!("opt-{idx}")))
+            .id(option_id)
             .flex()
             .flex_row()
             .items_start()
             .gap(px(9.0))
             .min_w(px(0.0))
             .when(!is_disabled || handle.is_focused(window), |t| {
-                t.track_focus(&handle)
+                t.track_focus(handle)
             })
-            .when(!is_disabled, |t| t.group(grp.clone()).cursor_pointer())
+            .when(!is_disabled, |t| t.cursor_pointer())
+            .when_some(grp.clone(), |t, g| t.group(g))
             .when(is_disabled, |t| t.cursor_not_allowed().opacity(0.48))
             .when_some(cb, move |t, h| {
                 t.on_click(move |_, w, cx| {
-                    if !is_selected {
+                    if selection == RovingSelection::Other {
                         h(&value, w, cx)
                     }
                 })
             })
-            .child(render_radio_indicator(
-                ctx.visuals,
-                progress,
-                !is_disabled,
-                grp,
-                ring,
-            ))
+            .child(render_radio_indicator(ctx.visuals, progress, grp, ring))
             .when_some(copy, |t, c| t.child(c)),
     )
     .a11y_disabled(is_disabled)
-}
-
-fn render_radio_indicator(
-    (off, on): &(RadioVisual, RadioVisual),
-    progress: f32,
-    interactive: bool,
-    group_name: SharedString,
-    focus_ring: Vec<BoxShadow>,
-) -> impl IntoElement {
-    let t = progress.clamp(0.0, 1.0);
-    let (bg, border_color) = (
-        lerp_hsla(off.bg, on.bg, t),
-        lerp_hsla(off.border_color, on.border_color, t),
-    );
-    let (hover_bg, hover_border) = (
-        lerp_hsla(off.hover_bg, on.hover_bg, t),
-        lerp_hsla(off.hover_border_color, on.hover_border_color, t),
-    );
-    let border_px = off.border_px + (on.border_px - off.border_px) * t;
-    let inner_r = (on.radius_px - border_px).max(0.0);
-    let max_dot = (on.outer_px - border_px * 2.0 - 2.0).max(2.0);
-    let dot_size = (on.dot_px * progress.clamp(0.0, 1.15))
-        .min(max_dot)
-        .max(1.0);
-    let top_overlay = lerp_opt_hsla(off.top_overlay, on.top_overlay, t);
-    let mut shadows = on.shadows.clone();
-    shadows.extend(focus_ring);
-
-    div()
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .mt(px(1.0))
-        .size(px(on.outer_px))
-        .rounded(px(on.radius_px))
-        .bg(bg)
-        .border(px(border_px))
-        .border_color(border_color)
-        .when(!shadows.is_empty(), |d| d.shadow(shadows))
-        .when(interactive, move |d| {
-            d.group_hover(group_name, move |s| {
-                s.bg(hover_bg).border_color(hover_border)
-            })
-        })
-        .when(progress > 0.02, |d| {
-            d.child(
-                div()
-                    .size(px(dot_size))
-                    .rounded(px(on.dot_radius_px))
-                    .bg(on.dot_color.opacity(t)),
-            )
-        })
-        .when_some(top_overlay, |d, c| {
-            d.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(inner_r))
-                    .border_t_1()
-                    .border_color(c),
-            )
-        })
 }
 
 /// Samples a keyed 1D analytic control spring (`0.0 <-> 1.0`), snapping immediately on Frame 0,
@@ -412,36 +391,6 @@ pub(crate) fn sample_control_spring(
     sample_unit_spring(id, target, spec, window, cx).position
 }
 
-/// Smooth sRGB linear interpolation between two [`Hsla`] colors with clean transparent endpoints.
-pub(crate) fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    let t = t.clamp(0.0, 1.0);
-    if t <= 0.0 {
-        return a;
-    }
-    if t >= 1.0 {
-        return b;
-    }
-    if a.a <= 1e-4 {
-        return b.alpha(b.a * t);
-    }
-    if b.a <= 1e-4 {
-        return a.alpha(a.a * (1.0 - t));
-    }
-    let (ca, cb) = (Rgba::from(a), Rgba::from(b));
-    let m = |x: f32, y: f32| x + (y - x) * t;
-    Hsla::from(Rgba {
-        r: m(ca.r, cb.r),
-        g: m(ca.g, cb.g),
-        b: m(ca.b, cb.b),
-        a: m(ca.a, cb.a),
-    })
-}
-
-pub(crate) fn lerp_opt_hsla(a: Option<Hsla>, b: Option<Hsla>, t: f32) -> Option<Hsla> {
-    match (a, b) {
-        (Some(ca), Some(cb)) => Some(lerp_hsla(ca, cb, t)),
-        (None, Some(cb)) => (t > 0.01).then(|| cb.opacity(t)),
-        (Some(ca), None) => (t < 0.99).then(|| ca.opacity(1.0 - t)),
-        (None, None) => None,
-    }
-}
+#[cfg(test)]
+#[path = "form_controls_radio_tests.rs"]
+mod tests;

@@ -6,23 +6,22 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::base::{LayoutDirection, Switch as BaseSwitch, SwitchThumb, SwitchTrack};
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::base::{LayoutDirection, Switch as BaseSwitch};
 use gpui_kit::{
-    App, ClickEvent, ElementId, IntoElement, ParentElement as _, Refineable as _, RenderOnce,
-    SharedString, SpringState, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
-    px,
+    App, BoxShadow, ClickEvent, ElementId, Hsla, IntoElement, ParentElement as _, Refineable as _,
+    RenderOnce, SharedString, SpringState, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use norel_design::preset::DesignPreset;
+use norel_design::color::RgbaColor;
 use norel_design::spec::{NorelScope, SpringSpec, SwitchStyle};
 
 use crate::a11y_focus::{
     FocusRingPlacement, SuppressMouseFocusExt as _, element_id_fallback_label,
     focus_ring_box_shadows, is_keyboard_focused, use_keyed_focus_handle,
 };
-use crate::scope::resolve_scoped_preset;
+use crate::scope::{ScopedDesign, with_scoped_preset};
 use crate::switch_physics::switch_spring_spec;
-use crate::switch_visuals::resolve_switch_visuals;
+use crate::switch_visuals::{SwitchVisuals, build_switch_track, resolve_switch_visuals};
 use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
 pub use crate::switch_physics::{
@@ -140,49 +139,100 @@ impl Styled for NorelSwitch {
     }
 }
 
+struct SwitchResolved {
+    resolved_style: SwitchStyle,
+    spring_spec: SpringSpec,
+    accent: RgbaColor,
+    visuals: SwitchVisuals,
+    show_focus_ring: bool,
+    focus_ring_color: Hsla,
+    focus_ring_shadows: Vec<BoxShadow>,
+    body_px: f32,
+    label_fg: Hsla,
+}
+
+fn resolve_switch_tokens(
+    checked: bool,
+    disabled: bool,
+    kb_focused: bool,
+    style_override: Option<SwitchStyle>,
+    elastic_override: Option<bool>,
+    scope: Option<&NorelScope>,
+    resolved: &ScopedDesign<'_>,
+) -> SwitchResolved {
+    let preset = resolved.preset();
+    let resolved_style = resolve_switch_style(style_override, elastic_override, scope, preset);
+    let spring_spec = switch_spring_spec(resolved_style);
+    let accent = scope
+        .and_then(|s| s.accent_override)
+        .unwrap_or(preset.style.colors.primary);
+    let visuals = resolve_switch_visuals(resolved_style, checked, accent, resolved);
+    let focus_ring_shadows = if kb_focused && !disabled {
+        focus_ring_box_shadows(&preset.style, &preset.feedback, FocusRingPlacement::Outset)
+    } else {
+        Vec::new()
+    };
+    let colors = &preset.style.colors;
+    let label_fg = if disabled {
+        rgba_to_hsla(colors.on_surface_muted)
+    } else {
+        rgba_to_hsla(colors.on_surface)
+    };
+    SwitchResolved {
+        resolved_style,
+        spring_spec,
+        accent,
+        visuals,
+        show_focus_ring: preset.style.show_focus_ring,
+        focus_ring_color: color_with_alpha(accent, 0.55),
+        focus_ring_shadows,
+        body_px: preset.style.typography.body_px,
+        label_fg,
+    }
+}
+
 impl RenderOnce for NorelSwitch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let scope = self.scope;
+        let focus_handle =
+            use_keyed_focus_handle((self.id.clone(), "focus"), !self.disabled, window, cx);
+        let kb_focused = !self.disabled && is_keyboard_focused(&focus_handle, window);
+        let is_rtl = LayoutDirection::global(cx).is_rtl();
+        let resolved = with_scoped_preset(self.scope.as_ref(), cx, |scoped| {
+            resolve_switch_tokens(
+                self.checked,
+                self.disabled,
+                kb_focused,
+                self.style_override,
+                self.elastic_override,
+                self.scope.as_ref(),
+                &scoped,
+            )
+        });
 
-        let resolved_style = resolve_switch_style(
-            self.style_override,
-            self.elastic_override,
-            scope.as_ref(),
-            &preset,
-        );
-        let spring_spec = switch_spring_spec(resolved_style);
         let target = if self.checked { 1.0 } else { 0.0 };
         let spring_state = sample_unit_spring(
             ElementId::from((self.id.clone(), "switch-spring")),
             target,
-            spring_spec,
+            resolved.spring_spec,
             window,
             cx,
         );
-        let metrics = compute_thumb_metrics_for_style(spring_state, resolved_style);
+        let metrics = compute_thumb_metrics_for_style(spring_state, resolved.resolved_style);
 
-        let focus_handle =
-            use_keyed_focus_handle((self.id.clone(), "focus"), !self.disabled, window, cx);
-        let kb_focused = !self.disabled && is_keyboard_focused(&focus_handle, window);
         let track = build_switch_track(
             &self.id,
             self.checked,
             self.disabled,
-            resolved_style,
             kb_focused,
+            is_rtl,
             metrics,
-            scope,
-            &preset,
-            cx,
+            resolved.resolved_style,
+            resolved.accent,
+            resolved.show_focus_ring,
+            resolved.focus_ring_color,
+            resolved.focus_ring_shadows,
+            resolved.visuals,
         );
-
-        let colors = &preset.style.colors;
-        let label_fg = if self.disabled {
-            rgba_to_hsla(colors.on_surface_muted)
-        } else {
-            rgba_to_hsla(colors.on_surface)
-        };
 
         let a11y_label = self
             .aria_label
@@ -210,8 +260,8 @@ impl RenderOnce for NorelSwitch {
                     div()
                         .min_w(px(0.0))
                         .flex_1()
-                        .text_size(px(preset.style.typography.body_px))
-                        .text_color(label_fg)
+                        .text_size(px(resolved.body_px))
+                        .text_color(resolved.label_fg)
                         .child(text),
                 )
             });
@@ -219,140 +269,6 @@ impl RenderOnce for NorelSwitch {
         base.style().refine(&self.style);
         base
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_switch_track(
-    id: &ElementId,
-    checked: bool,
-    disabled: bool,
-    style: SwitchStyle,
-    is_focused: bool,
-    metrics: SwitchThumbMetrics,
-    scope: Option<NorelScope>,
-    preset: &DesignPreset,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let accent = scope
-        .and_then(|s| s.accent_override)
-        .unwrap_or(preset.style.colors.primary);
-    let visuals = resolve_switch_visuals(style, checked, accent, preset, cx);
-    let geom = switch_geometry(style);
-    let focus_ring_color = color_with_alpha(accent, 0.55);
-
-    let (inner_w, inner_h) = (
-        geom.track_w - geom.border_w * 2.0,
-        geom.track_h - geom.border_w * 2.0,
-    );
-    let thumb_x = if LayoutDirection::global(cx).is_rtl() {
-        (inner_w - metrics.left_px - metrics.width_px).max(0.0)
-    } else {
-        metrics.left_px
-    };
-    let thumb_y = ((inner_h - metrics.height_px) * 0.5).max(0.0);
-
-    let thumb = build_switch_thumb(
-        checked, disabled, style, metrics, geom, &visuals, accent, thumb_x, thumb_y,
-    );
-    let mut track_shadows = visuals.track_shadows;
-    if is_focused && !disabled {
-        track_shadows.extend(focus_ring_box_shadows(
-            &preset.style,
-            &preset.feedback,
-            FocusRingPlacement::Outset,
-        ));
-    }
-
-    SwitchTrack::new((id.clone(), "track"))
-        .checked(checked)
-        .disabled(disabled)
-        .relative()
-        .flex_shrink_0()
-        .w(px(geom.track_w))
-        .h(px(geom.track_h))
-        .rounded(px(geom.track_radius))
-        .border(px(geom.border_w))
-        .border_color(if is_focused && preset.style.show_focus_ring {
-            focus_ring_color
-        } else {
-            visuals.track_border
-        })
-        .bg(visuals.track_bg)
-        .when(!track_shadows.is_empty(), |this| this.shadow(track_shadows))
-        .when(disabled, |this| this.opacity(0.5))
-        .when_some(visuals.specular_rim, |this, rim| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(geom.track_radius))
-                    .border_t_1()
-                    .border_color(rim),
-            )
-        })
-        .child(thumb)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_switch_thumb(
-    checked: bool,
-    disabled: bool,
-    style: SwitchStyle,
-    metrics: SwitchThumbMetrics,
-    geom: SwitchGeometry,
-    visuals: &crate::switch_visuals::SwitchVisuals,
-    accent: norel_design::color::RgbaColor,
-    thumb_x: f32,
-    thumb_y: f32,
-) -> impl IntoElement + use<> {
-    SwitchThumb::new(checked)
-        .disabled(disabled)
-        .absolute()
-        .left(px(thumb_x))
-        .top(px(thumb_y))
-        .w(px(metrics.width_px))
-        .h(px(metrics.height_px))
-        .rounded(px(geom.thumb_radius))
-        .bg(visuals.thumb_bg)
-        .when_some(visuals.thumb_border, |this, border| {
-            this.border_1().border_color(border)
-        })
-        .when(!visuals.thumb_shadows.is_empty(), |this| {
-            this.shadow(visuals.thumb_shadows.clone())
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .when_some(visuals.thumb_rim, |this, rim| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px((geom.thumb_radius - 1.0).max(0.0)))
-                    .border_t_1()
-                    .border_color(rim),
-            )
-        })
-        .when_some(visuals.led_dot.clone(), |this, (led_color, led_glow)| {
-            this.child(
-                div()
-                    .w(px(5.0))
-                    .h(px(5.0))
-                    .rounded(px(999.0))
-                    .bg(led_color)
-                    .when_some(led_glow, |d, glow| d.shadow(vec![glow])),
-            )
-        })
-        .when(
-            style == SwitchStyle::MaterialElastic && metrics.check_opacity > 0.05,
-            |this| {
-                this.child(
-                    Icon::new(IconName::Check)
-                        .size(px(13.0))
-                        .text_color(rgba_to_hsla(accent).alpha(metrics.check_opacity)),
-                )
-            },
-        )
 }
 
 pub(crate) fn sample_unit_spring(
@@ -400,3 +316,7 @@ pub(crate) fn sample_unit_spring(
     }
     next
 }
+
+#[cfg(test)]
+#[path = "switch_tests.rs"]
+mod tests;

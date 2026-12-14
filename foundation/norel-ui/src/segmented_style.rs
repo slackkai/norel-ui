@@ -4,11 +4,10 @@
 use gpui_kit::{BoxShadow, FontWeight, Hsla, transparent_black};
 use norel_design::color::RgbaColor;
 use norel_design::preset::DesignPreset;
-use norel_design::spec::{
-    CardStyle, Density, NorelScope, ShadowElevation, StyleSpec, SurfacePolicy,
-};
+use norel_design::spec::{CardStyle, Density, NorelScope, ShadowElevation, StyleSpec};
 
 use crate::segmented::NorelSegmentSize;
+pub(crate) use crate::surface_style::resolve_scoped_card_style as resolve_card_style;
 use crate::theme_bridge::{
     color_with_alpha, hard_offset_box_shadow, rgba_to_hsla, shadow_box_shadows,
 };
@@ -46,22 +45,6 @@ pub(crate) struct SegmentedVisual {
     pub hover_bg: Hsla,
     pub hover_fg: Hsla,
     pub editorial_inactive_pb: bool,
-}
-
-pub(crate) const fn resolve_card_style(scope: Option<&NorelScope>, style: &StyleSpec) -> CardStyle {
-    if let Some(sc) = scope {
-        if let Some(cs) = sc.card_style {
-            return cs;
-        }
-        if let Some(policy) = sc.surface_policy {
-            return match policy {
-                SurfacePolicy::Hairline => CardStyle::HairlineBox,
-                SurfacePolicy::TonalElevation => CardStyle::BorderlessTonal,
-                SurfacePolicy::TranslucentBackdrop => CardStyle::SpecularGlass,
-            };
-        }
-    }
-    style.card_style
 }
 
 #[must_use]
@@ -167,7 +150,6 @@ fn apply_glass_chassis_or_swiss(
     let c = &style.colors;
     let is_dark = style.mode.is_dark();
     let rim = resolve_specular_rim(style);
-    let subtle = shadow_box_shadows(ShadowElevation::Subtle, is_dark);
     let border_a = if translucent {
         style.backdrop_alpha.border_alpha
     } else {
@@ -187,7 +169,7 @@ fn apply_glass_chassis_or_swiss(
                 color_with_alpha(c.primary_container, if translucent { 0.80 } else { 1.0 });
             v.active_border = Some(color_with_alpha(accent, 0.68));
             v.active_top_rim = Some(rim);
-            v.active_shadows = subtle;
+            v.active_shadows = shadow_box_shadows(ShadowElevation::Subtle, is_dark);
             v.hover_bg = color_with_alpha(c.on_surface, 0.08);
         }
         CardStyle::BeveledChassis => {
@@ -206,7 +188,7 @@ fn apply_glass_chassis_or_swiss(
                 c.outline,
                 if is_dark { 0.90 } else { 0.72 },
             ));
-            v.active_shadows = subtle;
+            v.active_shadows = shadow_box_shadows(ShadowElevation::Subtle, is_dark);
             v.active_led = Some(rgba_to_hsla(accent));
             v.hover_bg = color_with_alpha(c.on_surface, 0.07);
         }

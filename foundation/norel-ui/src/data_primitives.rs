@@ -2,17 +2,16 @@
 //! morphing across all six Norel design languages with zero permanent rounded overflow clips.
 
 use gpui_kit::{
-    AnyElement, App, FontWeight, ImageSource, IntoElement, ObjectFit, ParentElement as _,
+    AnyElement, App, Div, FontWeight, ImageSource, IntoElement, ObjectFit, ParentElement as _,
     Refineable as _, RenderOnce, SharedString, StyleRefinement, Styled, StyledImage as _, Window,
     div, img, prelude::FluentBuilder as _, px, relative,
 };
 use norel_design::spec::NorelScope;
 
 pub use crate::data_primitives_rows::{NorelBreadcrumb, NorelBreadcrumbItem, NorelListRow};
-use crate::data_primitives_style::resolve_avatar_visual;
-use crate::theme_bridge::{
-    active_backdrop_status, active_design_preset, active_heading_font, rgba_to_hsla,
-};
+use crate::data_primitives_style::{AvatarVisual, resolve_avatar_visual};
+use crate::scope::{scoped_heading_font, with_scoped_preset};
+use crate::theme_bridge::rgba_to_hsla;
 
 /// Discrete size tokens for [`NorelAvatar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -121,14 +120,12 @@ const fn is_cjk_char(ch: char) -> bool {
 /// - Single Latin/Unicode words take up to the first two characters (uppercased).
 #[must_use]
 pub fn avatar_initials(name: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let Some(first_word) = words.first() else {
+    let mut words = name.split_whitespace();
+    let Some(first_word) = words.next() else {
         return "?".to_string();
     };
-    if words.len() >= 2
-        && let Some(last_word) = words.last()
-    {
-        let mut out = String::new();
+    if let Some(last_word) = words.next_back() {
+        let mut out = String::with_capacity(4);
         if let Some(ch) = first_word.chars().next() {
             out.extend(ch.to_uppercase());
         }
@@ -212,23 +209,21 @@ impl Styled for NorelAvatar {
     }
 }
 
-impl RenderOnce for NorelAvatar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let (backdrop, _) = active_backdrop_status(cx);
-        let style = &preset.style;
-        let colors = &style.colors;
-        let scope = self.scope.unwrap_or_default();
-        let visual = resolve_avatar_visual(style, scope, backdrop);
+fn avatar_needs_heading_font(has_image: bool, style: &StyleRefinement) -> bool {
+    !has_image && style.text.font_family.is_none()
+}
+
+impl NorelAvatar {
+    fn build_element(
+        self,
+        visual: AvatarVisual,
+        status_dot: Option<Div>,
+        heading_font: Option<SharedString>,
+    ) -> Div {
         let dim = self.size.pixels();
         let inner_dim = (dim - visual.border_px * 2.0).max(8.0);
         let inner_r = (visual.radius_px - visual.border_px).max(0.0);
-        let initials = avatar_initials(&self.name);
-        let heading_font = active_heading_font(cx);
-
-        let status_dot = self.status.map(|status| {
-            render_avatar_status_dot(status, self.size, visual.status_radius_px, colors)
-        });
+        let has_image = self.image.is_some();
 
         let mut root = div()
             .relative()
@@ -241,6 +236,11 @@ impl RenderOnce for NorelAvatar {
             .rounded(px(visual.radius_px))
             .bg(visual.bg)
             .text_color(visual.fg)
+            .when(!has_image, |this| {
+                this.when_some(heading_font, |d, font| d.font_family(font))
+                    .text_size(px(self.size.font_px()))
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
             .when(visual.border_px > 0.0, |this| {
                 this.border(px(visual.border_px))
                     .border_color(visual.border_color)
@@ -258,12 +258,9 @@ impl RenderOnce for NorelAvatar {
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
-                .font_family(heading_font)
-                .text_size(px(self.size.font_px()))
-                .font_weight(FontWeight::SEMIBOLD)
                 .line_height(relative(1.0))
                 .whitespace_nowrap()
-                .child(initials)
+                .child(avatar_initials(&self.name))
                 .into_any_element(),
         };
 
@@ -292,12 +289,36 @@ impl RenderOnce for NorelAvatar {
     }
 }
 
+impl RenderOnce for NorelAvatar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scope = self.scope.unwrap_or_default();
+        let needs_font = avatar_needs_heading_font(self.image.is_some(), &self.style);
+        let (visual, status_dot, heading_font) =
+            with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+                let preset = resolved.preset();
+                let style = &preset.style;
+                let visual = resolve_avatar_visual(style, scope, resolved.backdrop());
+                let status_dot = self.status.map(|status| {
+                    render_avatar_status_dot(
+                        status,
+                        self.size,
+                        visual.status_radius_px,
+                        &style.colors,
+                    )
+                });
+                let heading_font = needs_font.then(|| scoped_heading_font(preset, cx));
+                (visual, status_dot, heading_font)
+            });
+        self.build_element(visual, status_dot, heading_font)
+    }
+}
+
 fn render_avatar_status_dot(
     status: AvatarStatus,
     size: AvatarSize,
     radius_px: f32,
     colors: &norel_design::spec::ColorRoles,
-) -> impl IntoElement {
+) -> Div {
     let color = match status {
         AvatarStatus::Online => colors.success,
         AvatarStatus::Busy => colors.danger,
@@ -318,28 +339,5 @@ fn render_avatar_status_dot(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn avatar_initials_handles_latin_unicode_cjk_and_empty_inputs() {
-        assert_eq!(avatar_initials("Ada Lovelace"), "AL");
-        assert_eq!(avatar_initials("  dieter   rams  "), "DR");
-        assert_eq!(avatar_initials("John von Neumann"), "JN");
-        assert_eq!(avatar_initials("norel"), "NO");
-        assert_eq!(avatar_initials("élan"), "ÉL");
-        assert_eq!(avatar_initials("X"), "X");
-        assert_eq!(avatar_initials("林清玄"), "林");
-        assert_eq!(avatar_initials("张 三"), "张三");
-        assert_eq!(avatar_initials(""), "?");
-        assert_eq!(avatar_initials("   \t\n  "), "?");
-
-        let av = NorelAvatar::new("Ada Lovelace")
-            .size(AvatarSize::Large)
-            .status(AvatarStatus::Online);
-        assert_eq!(av.size, AvatarSize::Large);
-        assert_eq!(av.status, Some(AvatarStatus::Online));
-        assert!((AvatarSize::XSmall.pixels() - 22.0).abs() < 1e-5);
-        assert!((AvatarSize::Large.pixels() - 48.0).abs() < 1e-5);
-    }
-}
+#[path = "data_primitives_tests.rs"]
+mod tests;

@@ -6,11 +6,12 @@ use gpui_kit::{
     RenderOnce, SharedString, StyleRefinement, Styled, Window, canvas, div, fill, point,
     prelude::FluentBuilder as _, px, size,
 };
-use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfaceLevel, SurfacePolicy};
+use norel_design::pal::BackdropCapability;
+use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfaceLevel};
 
-use crate::theme_bridge::{
-    active_design_preset, active_heading_font, active_surface_bg, color_with_alpha, rgba_to_hsla,
-};
+use crate::scope::with_scoped_preset;
+use crate::surface_style::resolve_scoped_card_style;
+use crate::theme_bridge::{color_with_alpha, norel_serif_font, rgba_to_hsla};
 
 /// Default dash segment length in logical pixels for [`DividerStyle::Dashed`].
 pub(crate) const DASH_LENGTH_PX: f32 = 6.0;
@@ -96,7 +97,7 @@ impl NorelDivider {
     /// Overrides line thickness in logical pixels (defaults to `2px` on `HardOffsetCard`, `1px` otherwise).
     #[must_use]
     pub fn thickness(mut self, px_val: f32) -> Self {
-        self.thickness_px = Some(px_val.max(1.0));
+        self.thickness_px = sanitize_thickness(px_val);
         self
     }
 
@@ -120,20 +121,64 @@ impl Styled for NorelDivider {
     }
 }
 
-const fn resolve_card_style(scope: Option<&NorelScope>, style: &StyleSpec) -> CardStyle {
-    if let Some(sc) = scope {
-        if let Some(cs) = sc.card_style {
-            return cs;
-        }
-        if let Some(policy) = sc.surface_policy {
-            return match policy {
-                SurfacePolicy::Hairline => CardStyle::HairlineBox,
-                SurfacePolicy::TonalElevation => CardStyle::BorderlessTonal,
-                SurfacePolicy::TranslucentBackdrop => CardStyle::SpecularGlass,
-            };
-        }
+fn sanitize_thickness(px_val: f32) -> Option<f32> {
+    px_val.is_finite().then(|| px_val.max(1.0))
+}
+
+fn effective_divider_label(label: Option<SharedString>) -> Option<SharedString> {
+    label.filter(|text| !text.trim().is_empty())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DividerVisual {
+    thickness: f32,
+    line_color: Hsla,
+    label_color: Hsla,
+    label_font_px: f32,
+    label_bold: bool,
+    use_serif_headings: bool,
+}
+
+fn resolve_divider_visual(
+    style: &StyleSpec,
+    scope: Option<&NorelScope>,
+    thickness_override: Option<f32>,
+    backdrop: BackdropCapability,
+) -> DividerVisual {
+    let colors = &style.colors;
+    let translucent = style
+        .surface_bg_for_backdrop(SurfaceLevel::Default, backdrop.is_translucent())
+        .a
+        < 255;
+    let card_style = resolve_scoped_card_style(scope, style);
+    let thickness = thickness_override.unwrap_or_else(|| default_divider_thickness(card_style));
+    let border_alpha = if translucent {
+        style.backdrop_alpha.border_alpha
+    } else {
+        1.0
+    };
+    let line_color = if let Some(accent) = scope.and_then(|s| s.accent_override) {
+        color_with_alpha(accent, 0.55 * border_alpha)
+    } else if card_style == CardStyle::HardOffsetCard {
+        rgba_to_hsla(colors.outline)
+    } else if card_style == CardStyle::BeveledChassis {
+        color_with_alpha(colors.outline, 0.65)
+    } else {
+        color_with_alpha(colors.outline_variant, border_alpha)
+    };
+    let is_swiss = card_style == CardStyle::HardOffsetCard;
+    DividerVisual {
+        thickness,
+        line_color,
+        label_color: if is_swiss {
+            rgba_to_hsla(colors.on_surface)
+        } else {
+            rgba_to_hsla(colors.on_surface_muted)
+        },
+        label_font_px: style.typography.caption_px.max(11.0),
+        label_bold: is_swiss,
+        use_serif_headings: style.use_serif_headings,
     }
-    style.card_style
 }
 
 /// Resolves default divider thickness (`2.0px` for `HardOffsetCard`, `1.0px` otherwise).
@@ -220,14 +265,14 @@ fn render_line_segment(
             .flex_shrink_0()
             .w(px(thickness))
             .h_full()
-            .min_h(px(16.0))
+            .min_h(px(0.0))
             .bg(color)
             .into_any_element(),
         (DividerOrientation::Vertical, DividerStyle::Dashed) => div()
             .flex_shrink_0()
             .w(px(thickness))
             .h_full()
-            .min_h(px(16.0))
+            .min_h(px(0.0))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -255,34 +300,18 @@ fn render_line_segment(
 
 impl RenderOnce for NorelDivider {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let style = &preset.style;
-        let colors = &style.colors;
-        let translucent = active_surface_bg(SurfaceLevel::Default, cx).a < 255;
-        let card_style = resolve_card_style(self.scope.as_ref(), style);
-        let thickness = self
-            .thickness_px
-            .unwrap_or_else(|| default_divider_thickness(card_style));
-        let border_alpha = if translucent {
-            style.backdrop_alpha.border_alpha
-        } else {
-            1.0
-        };
-        let line_color = if let Some(accent) = self.scope.and_then(|s| s.accent_override) {
-            color_with_alpha(accent, 0.55 * border_alpha)
-        } else if card_style == CardStyle::HardOffsetCard {
-            rgba_to_hsla(colors.outline)
-        } else if card_style == CardStyle::BeveledChassis {
-            color_with_alpha(colors.outline, 0.65)
-        } else {
-            color_with_alpha(colors.outline_variant, border_alpha)
-        };
+        let visual = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            resolve_divider_visual(
+                &resolved.preset().style,
+                self.scope.as_ref(),
+                self.thickness_px,
+                resolved.backdrop(),
+            )
+        });
 
         if self.orientation == DividerOrientation::Horizontal
-            && let Some(label) = self.label
+            && let Some(label) = effective_divider_label(self.label)
         {
-            let heading_font = active_heading_font(cx);
-            let is_swiss = card_style == CardStyle::HardOffsetCard;
             let mut row = div()
                 .w_full()
                 .min_w(px(0.0))
@@ -293,51 +322,53 @@ impl RenderOnce for NorelDivider {
                 .child(render_line_segment(
                     DividerOrientation::Horizontal,
                     self.divider_style,
-                    thickness,
-                    line_color,
+                    visual.thickness,
+                    visual.line_color,
                 ))
                 .child(
                     div()
-                        .flex_shrink_0()
+                        .min_w(px(0.0))
+                        .max_w_full()
+                        .overflow_hidden()
+                        .text_ellipsis()
                         .whitespace_nowrap()
-                        .when(style.use_serif_headings, |d| d.font_family(heading_font))
-                        .text_size(px(style.typography.caption_px.max(11.0)))
-                        .font_weight(if is_swiss {
+                        .when(visual.use_serif_headings, |d| {
+                            d.font_family(norel_serif_font(cx))
+                        })
+                        .text_size(px(visual.label_font_px))
+                        .font_weight(if visual.label_bold {
                             FontWeight::BOLD
                         } else {
                             FontWeight::MEDIUM
                         })
-                        .text_color(if is_swiss {
-                            rgba_to_hsla(colors.on_surface)
-                        } else {
-                            rgba_to_hsla(colors.on_surface_muted)
-                        })
+                        .text_color(visual.label_color)
                         .child(label),
                 )
                 .child(render_line_segment(
                     DividerOrientation::Horizontal,
                     self.divider_style,
-                    thickness,
-                    line_color,
+                    visual.thickness,
+                    visual.line_color,
                 ));
             row.style().refine(&self.style);
             return row.into_any_element();
         }
 
+        let explicit_height = self.style.size.height.is_some();
         let mut wrapper = match self.orientation {
             DividerOrientation::Horizontal => div().w_full().min_w(px(0.0)).flex().items_center(),
             DividerOrientation::Vertical => div()
                 .flex_shrink_0()
                 .h_full()
-                .min_h(px(16.0))
+                .when(!explicit_height, |d| d.min_h(px(16.0)))
                 .flex()
                 .items_stretch(),
         }
         .child(render_line_segment(
             self.orientation,
             self.divider_style,
-            thickness,
-            line_color,
+            visual.thickness,
+            visual.line_color,
         ));
         wrapper.style().refine(&self.style);
         wrapper.into_any_element()
@@ -345,38 +376,5 @@ impl RenderOnce for NorelDivider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dash_segments_tile_cleanly_and_clip_tail_without_overflow() {
-        assert!(compute_dash_segments(0.0, DASH_LENGTH_PX, DASH_GAP_PX).is_empty());
-        assert!(compute_dash_segments(f32::NAN, DASH_LENGTH_PX, DASH_GAP_PX).is_empty());
-
-        let segs = compute_dash_segments(24.0, 6.0, 4.0);
-        assert_eq!(segs, vec![(0.0, 6.0), (10.0, 6.0), (20.0, 4.0)]);
-        for &(offset, len) in &segs {
-            assert!(offset >= 0.0 && offset + len <= 24.0 + 1e-4);
-        }
-    }
-
-    #[test]
-    fn divider_defaults_and_builders_match_contract() {
-        assert_eq!(default_divider_thickness(CardStyle::HairlineBox), 1.0);
-        assert_eq!(default_divider_thickness(CardStyle::BeveledChassis), 1.0);
-        assert_eq!(default_divider_thickness(CardStyle::HardOffsetCard), 2.0);
-
-        let d = NorelDivider::horizontal()
-            .dashed()
-            .label("Section")
-            .thickness(2.0);
-        assert_eq!(d.orientation, DividerOrientation::Horizontal);
-        assert_eq!(d.divider_style, DividerStyle::Dashed);
-        assert_eq!(d.label.as_deref(), Some("Section"));
-        assert_eq!(d.thickness_px, Some(2.0));
-
-        let v = NorelDivider::vertical().dashed();
-        assert_eq!(v.orientation, DividerOrientation::Vertical);
-        assert_eq!(v.divider_style, DividerStyle::Dashed);
-    }
-}
+#[path = "divider_tests.rs"]
+mod tests;

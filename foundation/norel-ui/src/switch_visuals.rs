@@ -4,15 +4,19 @@
 //! `HardwareRocker` (Tactile beveled rocker with 5px signal LED), and `BrutalistToggle`
 //! (Swiss 0px 2px-bordered square block with hard offset shadow).
 
-use gpui_kit::{App, BoxShadow, Hsla, point, px, transparent_black};
+use gpui_kit::base::{SwitchThumb, SwitchTrack};
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::{
+    BoxShadow, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, div, point,
+    prelude::FluentBuilder as _, px, transparent_black,
+};
 use norel_design::color::RgbaColor;
 use norel_design::preset::DesignPreset;
 use norel_design::spec::{SurfaceLevel, SwitchStyle};
 
-use crate::theme_bridge::{
-    active_backdrop_status, active_surface_bg, color_with_alpha, hard_offset_box_shadow,
-    rgba_to_hsla,
-};
+use crate::scope::ScopedDesign;
+use crate::switch_physics::{SwitchGeometry, SwitchThumbMetrics, switch_geometry};
+use crate::theme_bridge::{color_with_alpha, hard_offset_box_shadow, rgba_to_hsla};
 
 pub(crate) struct SwitchVisuals {
     pub track_bg: Hsla,
@@ -30,11 +34,11 @@ pub(crate) fn resolve_switch_visuals(
     style: SwitchStyle,
     checked: bool,
     accent: RgbaColor,
-    preset: &DesignPreset,
-    cx: &App,
+    resolved: &ScopedDesign<'_>,
 ) -> SwitchVisuals {
+    let preset = resolved.preset();
     match style {
-        SwitchStyle::FrostedGlass => frosted_glass_visuals(checked, accent, preset, cx),
+        SwitchStyle::FrostedGlass => frosted_glass_visuals(checked, accent, resolved),
         SwitchStyle::HardwareRocker => hardware_rocker_visuals(checked, accent, preset),
         SwitchStyle::BrutalistToggle => brutalist_toggle_visuals(checked, accent, preset),
         SwitchStyle::EditorialInk => {
@@ -85,11 +89,11 @@ pub(crate) fn resolve_switch_visuals(
 fn frosted_glass_visuals(
     checked: bool,
     accent: RgbaColor,
-    preset: &DesignPreset,
-    cx: &App,
+    resolved: &ScopedDesign<'_>,
 ) -> SwitchVisuals {
+    let preset = resolved.preset();
     let is_dark = preset.style.mode.is_dark();
-    let translucent = active_backdrop_status(cx).0.is_translucent();
+    let translucent = resolved.backdrop().is_translucent();
     let rim_a = if preset.style.specular_rim_alpha > 0.01 {
         preset.style.specular_rim_alpha
     } else if is_dark {
@@ -100,7 +104,7 @@ fn frosted_glass_visuals(
     let track_bg = if checked {
         color_with_alpha(accent, if translucent { 0.80 } else { 0.94 })
     } else {
-        rgba_to_hsla(active_surface_bg(SurfaceLevel::High, cx))
+        rgba_to_hsla(resolved.surface_bg(SurfaceLevel::High))
     };
     let track_border = if checked {
         color_with_alpha(accent, 0.95)
@@ -221,4 +225,154 @@ fn brutalist_toggle_visuals(
         thumb_shadows: Vec::new(),
         led_dot: None,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_switch_track(
+    id: &ElementId,
+    checked: bool,
+    disabled: bool,
+    is_focused: bool,
+    is_rtl: bool,
+    metrics: SwitchThumbMetrics,
+    style: SwitchStyle,
+    accent: RgbaColor,
+    show_focus_ring: bool,
+    focus_ring_color: Hsla,
+    focus_ring_shadows: Vec<BoxShadow>,
+    visuals: SwitchVisuals,
+) -> impl IntoElement + use<> {
+    let geom = switch_geometry(style);
+    let SwitchVisuals {
+        track_bg,
+        track_border,
+        mut track_shadows,
+        thumb_bg,
+        thumb_border,
+        specular_rim,
+        thumb_rim,
+        thumb_shadows,
+        led_dot,
+    } = visuals;
+
+    let (inner_w, inner_h) = (
+        geom.track_w - geom.border_w * 2.0,
+        geom.track_h - geom.border_w * 2.0,
+    );
+    let thumb_x = if is_rtl {
+        (inner_w - metrics.left_px - metrics.width_px).max(0.0)
+    } else {
+        metrics.left_px
+    };
+    let thumb_y = ((inner_h - metrics.height_px) * 0.5).max(0.0);
+
+    let thumb = build_switch_thumb(
+        checked,
+        disabled,
+        style,
+        metrics,
+        geom,
+        thumb_bg,
+        thumb_border,
+        thumb_rim,
+        thumb_shadows,
+        led_dot,
+        accent,
+        thumb_x,
+        thumb_y,
+    );
+    track_shadows.extend(focus_ring_shadows);
+
+    SwitchTrack::new((id.clone(), "track"))
+        .checked(checked)
+        .disabled(disabled)
+        .relative()
+        .flex_shrink_0()
+        .w(px(geom.track_w))
+        .h(px(geom.track_h))
+        .rounded(px(geom.track_radius))
+        .border(px(geom.border_w))
+        .border_color(if is_focused && show_focus_ring {
+            focus_ring_color
+        } else {
+            track_border
+        })
+        .bg(track_bg)
+        .when(!track_shadows.is_empty(), |this| this.shadow(track_shadows))
+        .when(disabled, |this| this.opacity(0.5))
+        .when_some(specular_rim, |this, rim| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(geom.track_radius))
+                    .border_t_1()
+                    .border_color(rim),
+            )
+        })
+        .child(thumb)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_switch_thumb(
+    checked: bool,
+    disabled: bool,
+    style: SwitchStyle,
+    metrics: SwitchThumbMetrics,
+    geom: SwitchGeometry,
+    thumb_bg: Hsla,
+    thumb_border: Option<Hsla>,
+    thumb_rim: Option<Hsla>,
+    thumb_shadows: Vec<BoxShadow>,
+    led_dot: Option<(Hsla, Option<BoxShadow>)>,
+    accent: RgbaColor,
+    thumb_x: f32,
+    thumb_y: f32,
+) -> impl IntoElement + use<> {
+    SwitchThumb::new(checked)
+        .disabled(disabled)
+        .absolute()
+        .left(px(thumb_x))
+        .top(px(thumb_y))
+        .w(px(metrics.width_px))
+        .h(px(metrics.height_px))
+        .rounded(px(geom.thumb_radius))
+        .bg(thumb_bg)
+        .when_some(thumb_border, |this, border| {
+            this.border_1().border_color(border)
+        })
+        .when(!thumb_shadows.is_empty(), |this| this.shadow(thumb_shadows))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(thumb_rim, |this, rim| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px((geom.thumb_radius - 1.0).max(0.0)))
+                    .border_t_1()
+                    .border_color(rim),
+            )
+        })
+        .when_some(led_dot, |this, (led_color, led_glow)| {
+            this.child(
+                div()
+                    .w(px(5.0))
+                    .h(px(5.0))
+                    .rounded(px(999.0))
+                    .bg(led_color)
+                    .when_some(led_glow, |d, glow| d.shadow(vec![glow])),
+            )
+        })
+        .when(
+            style == SwitchStyle::MaterialElastic && metrics.check_opacity > 0.05,
+            |this| {
+                this.child(
+                    Icon::new(IconName::Check)
+                        .size(px(13.0))
+                        .text_color(rgba_to_hsla(accent).alpha(metrics.check_opacity)),
+                )
+            },
+        )
 }

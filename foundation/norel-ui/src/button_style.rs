@@ -1,8 +1,9 @@
 //! Pure style, sizing, and 6-paradigm visual token resolution for [`crate::button::NorelButton`].
 
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    BoxShadow, FontWeight, Hsla, ParentElement as _, StyleRefinement, Styled as _, div, point,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, BoxShadow, FontWeight, Hsla, IntoElement as _, ParentElement as _, SharedString,
+    StyleRefinement, Styled as _, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use norel_design::color::RgbaColor;
 use norel_design::preset::DesignPreset;
@@ -12,6 +13,7 @@ use norel_design::spec::{
 
 use crate::button::{NorelButtonSize, NorelButtonVariant};
 use crate::feedback::NorelFeedbackLayer;
+use crate::stable_slot::NorelStableSlot;
 use crate::theme_bridge::{
     color_with_alpha, hard_offset_box_shadow, rgba_to_hsla, shadow_box_shadows,
 };
@@ -360,6 +362,37 @@ fn neutral_paint(
         (_, V::Outline) => mk(transparent_black(), Some(ol), Fw::NORMAL),
         _ => mk(transparent_black(), None, Fw::NORMAL),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attach_button_contents(
+    layer: NorelFeedbackLayer,
+    icon: Option<IconName>,
+    label: Option<SharedString>,
+    candidates: Option<Vec<SharedString>>,
+    children: Vec<AnyElement>,
+    trailing_icon: Option<IconName>,
+    icon_px: f32,
+    fg: Hsla,
+) -> NorelFeedbackLayer {
+    layer
+        .when_some(icon, |this, ic| {
+            this.child(Icon::new(ic).size(px(icon_px)).text_color(fg))
+        })
+        .when_some(label, |this, text| {
+            let label_el = if let Some(cands) = candidates
+                && !cands.is_empty()
+            {
+                NorelStableSlot::label(text, cands).into_any_element()
+            } else {
+                div().whitespace_nowrap().child(text).into_any_element()
+            };
+            this.child(label_el)
+        })
+        .children(children)
+        .when_some(trailing_icon, |this, ic| {
+            this.child(Icon::new(ic).size(px(icon_px)).text_color(fg))
+        })
 }
 
 pub(crate) fn attach_button_overlays(

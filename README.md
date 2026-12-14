@@ -78,7 +78,7 @@ Norel is organized around three cohesive pillars (detailed in [docs/SUITE_BLUEPR
 
 | Pillar | Purpose | Location |
 | --- | --- | --- |
-| **Norel UI** | Strict `gpui-kit 0.13` superset & programmable design system: **8** structurally distinct `DesignPreset` languages (`+ Terminal`, `+ Ceramic`) + `DesignPresetBuilder` / `ContrastReport`, 140/140 `ThemeColor` sync, HCT `DataPalette` & `NamedPalette`, 21-axis `NorelScope` / `NorelScopeBox`, 6-paradigm keyboard-only `FocusRingKind` + full keyboard nav & AccessKit UIA roles, single `backend.rs` capability seam, zero `PresetId` widget branching, core primitives + 10 Slice 4B heavy desktop wrappers (`DockSkin`/`DockFrame`, `DiffFrame`, `CalendarFrame`/`DatePicker`/`TimeField`, `ColorPicker`, `Accordion`, `Pagination`, `Rating`, `HoverCard`) + overlay/data wrappers, curated `syntect`-free re-exports, `NorelApp` launcher (**4** standalone examples), and 5 caller-driven patterns | [`foundation/`](foundation/README.md) |
+| **Norel UI** | Strict `gpui-kit 0.13` superset & programmable design system: **8** structurally distinct `DesignPreset` languages (`+ Terminal`, `+ Ceramic`) + `DesignPresetBuilder` / `ContrastReport`, 140/140 `ThemeColor` sync, HCT `DataPalette` & `NamedPalette`, 21-axis `NorelScope` / `NorelScopeBox`, 6-paradigm keyboard-only `FocusRingKind` + full keyboard nav & AccessKit UIA roles, single `backend.rs` capability seam, zero `PresetId` widget branching, core primitives + 10 Slice 4B heavy desktop wrappers (`DockSkin`/`DockFrame`, `DiffFrame`, `CalendarFrame`/`DatePicker`/`TimeField`, `ColorPicker`, `Accordion`, `Pagination`, `Rating`, `HoverCard`) + overlay/data wrappers, curated `syntect`-free re-exports, `NorelApp` launcher (**5** standalone examples), and 5 caller-driven patterns | [`foundation/`](foundation/README.md) |
 | **Norel Studio** | Three-pane native desktop workbench with 6 `ShellLayoutKind` topologies across 8 design languages (1180px bar + narrow 8-preset `NorelDropdownMenu`, 4×2 Inspector + single-row 8 seed swatches), 18 lazily initialized pages with zero-drift pixel-snapped transitions, global `Ctrl/Cmd+K` command palette (`55` bilingual commands), unified `Customize \| Code & Contract` drawer (`Rust \| Props & A11y \| norel.toml \| JSON`, compact `Rust \| A11y \| TOML \| JSON` at `720×520`, `Ctrl/Cmd+Shift+E`), and headless CLI `--export-registry` / `--export-contract` | [`apps/norel-studio`](apps/README.md) |
 | **Norel Registry & Contracts** | Agent-Native **69**-entry `ComponentRegistry` (with **37** CI compile-checked & drift-guarded verbatim snippets), zero-dependency `norel.toml` `DesignContract` parser / canonical formatter / 15-rule validator (`E001–I051`), verified reference contract ([`docs/examples/norel.toml`](docs/examples/norel.toml)), and coding-agent guide ([`docs/agent/norel-ui-skill.md`](docs/agent/norel-ui-skill.md)) | [`docs/agent/norel-ui-skill.md`](docs/agent/norel-ui-skill.md) |
 
@@ -95,7 +95,7 @@ foundation/norel-design    Zero-UI programmable pure-Rust design kernel (Win / m
 ```
 
 - **`foundation/norel-design`** — Pure Rust (`#![forbid(unsafe_code)]`, **exact 3 crates**: `material-colors 0.5`, `serde`, `serde_json`; zero GPUI, `toml`, `jiff`, or OS FFI). Provides **8 structurally distinct presets** (`Precision`, `Tonal`, `Paper`, `Atmosphere`, `Tactile`, `Swiss`, `Terminal`, `Ceramic`), **8 curated seeds** (`Indigo`, `Cobalt`, `Sage`, `Terracotta`, `Rose`, `Signal #E85D04`, `Phosphor #16A34A`, `Celadon #2E8B7A`) + Custom Hex, `ShadowElevation::SoftSculpted`, `StyleSpec::use_mono_ui`, 6-paradigm `FocusRingKind` / `FocusRingSpec` (including 1px surface-gapped `CrispPerimeter`), order-independent `DesignPresetBuilder` + `ContrastReport`, `BorderStyle`, HCT `DataPalette` & `NamedPalette`, 21-axis composable `NorelScope`, **69-entry `ComponentRegistry`**, zero-dependency `norel.toml` `DesignContract` parser / canonical formatter / 15-rule validator (`E001–I051`), `PlatformCapabilities`, logical `keymap`, and `pane` workspace intents.
-- **`foundation/norel-ui`** — Strict `gpui-kit 0.13` superset isolating all `backend-gpui-*` differences behind a single internal `backend.rs` capability seam with **zero `PresetId` widget branching**, **zero direct `accesskit` dep**, and **zero `syntect`**. Synchronizes **140/140 `ThemeColor`** fields + `use_mono_ui` font projection + `SoftSculpted` glaze shadows (`theme_shadows.rs`), delivers keyboard-only `.focus_visible` rings + roving Arrow/Home/End navigation + AccessKit UIA roles (`a11y_focus.rs`), provides honest subtree scoping (`NorelScopeBox`), exports the full 8-language core kit + **10 Slice 4B heavy desktop wrappers** (`NorelDockSkin`/`NorelDockFrame`, `NorelDiffFrame`, `NorelCalendarFrame`, `NorelDatePicker`, `NorelTimeField`, `NorelColorPicker`, `NorelAccordion`, `NorelPagination`, `NorelRating`, `NorelHoverCard`) + overlay/data wrappers + curated `syntect`-free upstream re-exports, `NorelApp` launcher (`run` + mobile-ready `run_with_platform`), **4 standalone examples** (`+ desktop_workspace`), 5 caller-driven patterns, and CI integration tests (`registry_snippets.rs` **37** verbatim snippets + `reference_contract.rs`).
+- **`foundation/norel-ui`** — Strict `gpui-kit 0.13` superset isolating all `backend-gpui-*` differences behind a single internal `backend.rs` capability seam with **zero `PresetId` widget branching**, **zero direct `accesskit` dep**, and **zero `syntect`**. Synchronizes **140/140 `ThemeColor`** fields + `use_mono_ui` font projection + `SoftSculpted` glaze shadows (`theme_shadows.rs`), delivers keyboard-only `.focus_visible` rings + roving Arrow/Home/End navigation + AccessKit UIA roles (`a11y_focus.rs`), provides honest subtree scoping (`NorelScopeBox`), exports the full 8-language core kit + **10 Slice 4B heavy desktop wrappers** (`NorelDockSkin`/`NorelDockFrame`, `NorelDiffFrame`, `NorelCalendarFrame`, `NorelDatePicker`, `NorelTimeField`, `NorelColorPicker`, `NorelAccordion`, `NorelPagination`, `NorelRating`, `NorelHoverCard`) + overlay/data wrappers + curated `syntect`-free upstream re-exports, `NorelApp` launcher (`run` + mobile-ready `run_with_platform`), **5 standalone examples** (`+ desktop_workspace`, `contacts_crud`), 5 caller-driven patterns, and CI integration tests (`registry_snippets.rs` **37** verbatim snippets + `reference_contract.rs`).
 - **`apps/norel-studio`** — Hosts all 8 languages across 18 fine-grained lazily initialized Studio pages with stable-ID, device-pixel-snapped transitions, 1180px adaptive preset bar + narrow 8-preset `NorelDropdownMenu` picker, 4×2 Inspector + single-row 8 seed swatches, global `Ctrl/Cmd+K` palette (`55` bilingual commands), unified `Customize | Code & Contract` right drawer (`Rust | Props & A11y | norel.toml | JSON`, compact single-row `Rust | A11y | TOML | JSON` at `720×520`, `Ctrl/Cmd+Shift+E`, live validation badge & `Copy` toast), and headless CLI `--export-registry` (`69` entries) / `--export-contract`.
 
 ---
@@ -156,7 +156,7 @@ Use `cargo run -p norel-studio -- --check-renderers` on a desktop to test native
 - **Rust** stable toolchain supporting **Edition 2024** (Rust 1.85+; verified on `rustc 1.100.1`)
 - **Windows 10/11 (MSVC)** for full native desktop execution of `norel-studio` (macOS, Linux & Android targets verify `norel-design` pure-Rust portability)
 
-### Run Standalone `norel-ui` Examples (`NorelApp`, 4 Examples)
+### Run Standalone `norel-ui` Examples (`NorelApp`, 5 Examples)
 
 ```bash
 # Minimal 8-language desktop app + Ctrl/Cmd+K command palette
@@ -170,6 +170,9 @@ cargo run -p norel-ui --example data_and_overlays
 
 # Heavy desktop workspace: NorelDockSkin/Frame, NorelDiffFrame, DatePicker, TimeField, ColorPicker, Pagination & Rating
 cargo run -p norel-ui --example desktop_workspace
+
+# Stable-key searchable contacts CRUD, draft/validation/save and guarded navigation (simulated local save)
+cargo run -p norel-ui --example contacts_crud
 ```
 
 ### Run Norel Studio
@@ -208,7 +211,7 @@ cargo test --workspace
 cargo clippy -p norel-ui -p norel-studio --no-default-features --features backend-gpui-pre --all-targets -- -D warnings
 cargo test -p norel-ui -p norel-studio --no-default-features --features backend-gpui-pre
 
-# Windows full 17-gate workspace audit (includes dual-backend --examples, zero syntect, SPDX license check, 4-target core check)
+# Windows full 17-gate workspace audit (includes dual-backend --examples, contacts CRUD state tests on both backends, zero syntect, SPDX license check, 4-target core check)
 pwsh -NoLogo -NoProfile -File tools/check_workspace.ps1 -RequireDualBackend
 ```
 

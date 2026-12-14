@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use norel_design::spec::{CardStyle, NorelScope, SurfaceLevel};
 
-use crate::scope::{resolve_scoped_preset, scoped_backdrop};
+use crate::scope::with_scoped_preset;
 use crate::surface_style::{BorderKind, SurfaceRequest, SurfaceVisual, resolve_surface_visual};
 use crate::theme_bridge::rgba_to_hsla;
 
@@ -104,27 +104,23 @@ impl Styled for NorelSurface {
 
 impl RenderOnce for NorelSurface {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let backdrop = scoped_backdrop(&preset, self.scope.as_ref(), cx);
-        let visual = resolve_surface_visual(
-            &preset.style,
-            &preset.feedback,
-            SurfaceRequest {
-                level: self.level,
-                is_card: self.is_card,
-                card_style_override: self.card_style_override,
-                specular_rim_override: self.specular_rim,
-                scope: self.scope.unwrap_or_default(),
-                backdrop,
-            },
-        );
-        paint_surface_container(
-            visual,
-            rgba_to_hsla(preset.style.colors.on_surface),
-            self.interactive,
-            self.style,
-            self.children,
-        )
+        let (visual, fg) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            let preset = resolved.preset();
+            let visual = resolve_surface_visual(
+                &preset.style,
+                &preset.feedback,
+                SurfaceRequest {
+                    level: self.level,
+                    is_card: self.is_card,
+                    card_style_override: self.card_style_override,
+                    specular_rim_override: self.specular_rim,
+                    scope: self.scope.unwrap_or_default(),
+                    backdrop: resolved.backdrop(),
+                },
+            );
+            (visual, rgba_to_hsla(preset.style.colors.on_surface))
+        });
+        paint_surface_container(visual, fg, self.interactive, self.style, self.children)
     }
 }
 

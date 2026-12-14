@@ -65,6 +65,42 @@ pub fn color_with_alpha(color: RgbaColor, alpha: f32) -> Hsla {
     rgba_to_hsla(color).alpha(alpha.clamp(0.0, 1.0))
 }
 
+pub(crate) const MIN_TEXT_CONTRAST: f64 = 4.5;
+
+/// Keep passing tokens intact. Otherwise mix toward the preferred ink just enough
+/// to pass against the supplied solid surface, including the foreground's alpha.
+#[must_use]
+pub(crate) fn ensure_contrast(
+    fg: RgbaColor,
+    bg: RgbaColor,
+    target: RgbaColor,
+    min_ratio: f64,
+) -> RgbaColor {
+    let passes = |color: RgbaColor| color.composite_over(bg).contrast_ratio(bg) >= min_ratio;
+    if passes(fg) {
+        return fg;
+    }
+    let black = RgbaColor::from_hex(0x00_00_00);
+    let white = RgbaColor::from_hex(0xFF_FF_FF);
+    let fallback = if passes(target) {
+        target
+    } else if bg.contrast_ratio(black) >= bg.contrast_ratio(white) {
+        black
+    } else {
+        white
+    };
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..8 {
+        let mid = (low + high) * 0.5;
+        if passes(fg.blend(fallback, mid)) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    fg.blend(fallback, high)
+}
+
 /// Maps a Norel [`Density`] to the matching upstream `gpui-component` [`Size`].
 #[must_use]
 pub const fn density_control_size(density: Density) -> Size {
@@ -195,6 +231,20 @@ pub fn apply_design_preset(preset: DesignPreset, window: Option<&mut Window>, cx
     }
 }
 
+/// Runs `f` against the active global [`DesignPreset`] and effective [`BackdropCapability`]
+/// without cloning [`DesignPreset`] when [`NorelDesignState`] is initialized.
+pub(crate) fn with_active_design_state<R>(
+    cx: &App,
+    f: impl FnOnce(&DesignPreset, BackdropCapability) -> R,
+) -> R {
+    if let Some(state) = cx.try_global::<NorelDesignState>() {
+        f(&state.preset, state.effective_backdrop)
+    } else {
+        let fallback = DesignPreset::resolve_current(DesignConfig::default());
+        f(&fallback, BackdropCapability::Opaque)
+    }
+}
+
 /// Returns the active [`DesignPreset`] from [`NorelDesignState`], falling back cleanly to the
 /// default `Precision` dark preset if called before [`init_norel_ui`].
 #[must_use]
@@ -219,18 +269,18 @@ pub fn active_backdrop_status(cx: &App) -> (BackdropCapability, BackdropFallback
 /// `active_backdrop_status(cx).0.is_translucent()`, otherwise strictly opaque (`a = 255`).
 #[must_use]
 pub fn active_surface_bg(level: SurfaceLevel, cx: &App) -> RgbaColor {
-    let preset = active_design_preset(cx);
-    let (effective_backdrop, _) = active_backdrop_status(cx);
-    resolve_surface_bg(&preset.style, level, effective_backdrop)
+    with_active_design_state(cx, |preset, backdrop| {
+        resolve_surface_bg(&preset.style, level, backdrop)
+    })
 }
 
 /// Returns the effective background color for a `FloatingIsland` stage/inspector container
 /// (`backdrop_alpha.island` when translucent, strictly opaque `a = 255` when opaque).
 #[must_use]
 pub fn active_island_bg(cx: &App) -> RgbaColor {
-    let preset = active_design_preset(cx);
-    let (effective_backdrop, _) = active_backdrop_status(cx);
-    resolve_island_bg(&preset.style, effective_backdrop)
+    with_active_design_state(cx, |preset, backdrop| {
+        resolve_island_bg(&preset.style, backdrop)
+    })
 }
 
 #[must_use]
@@ -306,13 +356,19 @@ pub(crate) fn select_heading_font(
 /// [`norel_ui_font`] (which resolves to monospace when `use_mono_ui` is enabled).
 #[must_use]
 pub fn active_heading_font(cx: &App) -> SharedString {
-    let preset = active_design_preset(cx);
-    select_heading_font(
-        &preset.style,
-        &norel_sans_font(cx),
-        &norel_mono_font(cx),
-        &norel_serif_font(cx),
-    )
+    if let Some(state) = cx.try_global::<NorelDesignState>() {
+        return select_heading_font(
+            &state.preset.style,
+            &state.ui_font,
+            &state.mono_font,
+            &state.serif_font,
+        );
+    }
+    let fallback = DesignPreset::resolve_current(DesignConfig::default());
+    let sans = SharedString::from(default_ui_fallback());
+    let mono = SharedString::from(default_mono_fallback());
+    let serif = SharedString::from(default_serif_fallback());
+    select_heading_font(&fallback.style, &sans, &mono, &serif)
 }
 
 #[cfg(test)]

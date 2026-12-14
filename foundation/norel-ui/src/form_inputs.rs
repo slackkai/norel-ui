@@ -19,12 +19,11 @@ use crate::a11y_focus::{
     focus_ring_box_shadows, use_keyed_focus_handle,
 };
 use crate::button::{NorelButton, NorelButtonSize};
-use crate::form_inputs_style::{TextareaBorder, render_stepper_readout, resolve_textarea_visual};
-use crate::scope::resolve_scoped_preset;
-use crate::theme_bridge::{
-    active_backdrop_status, active_design_preset, density_control_size, norel_mono_font,
-    rgba_to_hsla,
+use crate::form_inputs_style::{
+    render_stepper_readout, render_textarea_frame, resolve_textarea_visual,
 };
+use crate::scope::with_scoped_preset;
+use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
 
 type StepperChangeHandler = Rc<dyn Fn(f64, &mut Window, &mut App) + 'static>;
 
@@ -94,15 +93,18 @@ impl Styled for NorelTextareaFrame {
 
 impl RenderOnce for NorelTextareaFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let (backdrop, _) = active_backdrop_status(cx);
-        let (scope, style) = (self.scope.unwrap_or_default(), &preset.style);
-        let size = self
-            .size
-            .unwrap_or_else(|| density_control_size(scope.density.unwrap_or(style.density)));
-        let input_style = self.input_style_override.unwrap_or(style.input_style);
+        let scope = self.scope.unwrap_or_default();
         let focused = !self.disabled && self.state.read(cx).focus_handle(cx).is_focused(window);
-        let visual = resolve_textarea_visual(style, input_style, focused, scope, backdrop);
+        let (size, visual) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            let style = &resolved.preset().style;
+            let size = self
+                .size
+                .unwrap_or_else(|| density_control_size(scope.density.unwrap_or(style.density)));
+            let input_style = self.input_style_override.unwrap_or(style.input_style);
+            let visual =
+                resolve_textarea_visual(style, input_style, focused, scope, resolved.backdrop());
+            (size, visual)
+        });
         let inner = Textarea::new(&self.state)
             .appearance(false)
             .bordered(false)
@@ -110,53 +112,7 @@ impl RenderOnce for NorelTextareaFrame {
             .h(self.height)
             .disabled(self.disabled)
             .readonly(self.readonly);
-        let has_overlay = visual.top_overlay.is_some() || visual.bottom_overlay.is_some();
-        let inner_r = (visual.radius_px - 1.0).max(0.0);
-
-        let mut frame = div()
-            .when(has_overlay, |t| t.relative())
-            .w_full()
-            .min_w(px(0.0))
-            .rounded(px(visual.radius_px))
-            .when_some(visual.bg, |t, bg| t.bg(rgba_to_hsla(bg)))
-            .when(visual.pad_x_px > 0.0, |t| t.px(px(visual.pad_x_px)))
-            .when(!visual.shadows.is_empty(), |t| t.shadow(visual.shadows))
-            .when(self.disabled, |t| t.opacity(0.62));
-        frame = match visual.border {
-            TextareaBorder::All1(c) => frame.border_1().border_color(c),
-            TextareaBorder::All2(c) => frame.border_2().border_color(c),
-            TextareaBorder::BottomOnly {
-                thickness_px,
-                pad_bottom_px,
-                color,
-            } => frame
-                .when(thickness_px > 1.5, |t| t.border_b_2())
-                .when(thickness_px <= 1.5, |t| t.border_b_1())
-                .pb(px(pad_bottom_px))
-                .border_color(color),
-        };
-        frame.style().refine(&self.style);
-        frame
-            .child(inner)
-            .when_some(visual.top_overlay, |t, c| {
-                t.child(ta_rim(inner_r, c, false))
-            })
-            .when_some(visual.bottom_overlay, |t, c| {
-                t.child(ta_rim(inner_r, c, true))
-            })
-    }
-}
-
-fn ta_rim(r: f32, color: gpui_kit::Hsla, bottom: bool) -> gpui_kit::Div {
-    let el = div()
-        .absolute()
-        .inset_0()
-        .rounded(px(r))
-        .border_color(color);
-    if bottom {
-        el.border_b_1()
-    } else {
-        el.border_t_1()
+        render_textarea_frame(visual, self.disabled, &self.style, inner)
     }
 }
 
@@ -332,8 +288,7 @@ fn attach_stepper_controls(
 
 impl RenderOnce for NorelStepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let (style, scope) = (&preset.style, self.scope.unwrap_or_default());
+        let scope = self.scope.unwrap_or_default();
         let (lo, hi) = (self.min.min(self.max), self.min.max(self.max));
         let current = clamp_step_value(self.value, 0.0, lo, hi, self.precision);
         let dec_val = clamp_step_value(current, -self.step, lo, hi, self.precision);
@@ -342,11 +297,6 @@ impl RenderOnce for NorelStepper {
         let at_max = self.disabled || (hi - current).abs() < 1e-9 || current >= hi;
         let fh = use_keyed_focus_handle((self.id.clone(), "stepper"), !self.disabled, window, cx);
         let is_focused = fh.is_focused(window);
-        let ring = if !self.disabled {
-            focus_ring_box_shadows(style, &preset.feedback, FocusRingPlacement::Outset)
-        } else {
-            Vec::new()
-        };
         let sfx = self.suffix.as_deref();
         let active_text = format_stepper_value(current, self.precision, sfx);
         let mut candidates = vec![active_text.clone()];
@@ -356,6 +306,27 @@ impl RenderOnce for NorelStepper {
                 .filter(|v| v.is_finite())
                 .map(|v| format_stepper_value(v, self.precision, sfx)),
         );
+        let mono_font = norel_mono_font(cx);
+        let (ring, readout, radius_sm) = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            let preset = resolved.preset();
+            let style = &preset.style;
+            let ring = if !self.disabled {
+                focus_ring_box_shadows(style, &preset.feedback, FocusRingPlacement::Outset)
+            } else {
+                Vec::new()
+            };
+            let readout = render_stepper_readout(
+                active_text.clone(),
+                candidates,
+                scope.card_style.unwrap_or(style.card_style),
+                style,
+                scope,
+                mono_font,
+                rgba_to_hsla(style.colors.on_surface),
+            )
+            .into_any_element();
+            (ring, readout, style.radius.sm)
+        });
         let mk_btn = |tag, spec| {
             stepper_btn(
                 (self.id.clone(), tag).into(),
@@ -366,15 +337,6 @@ impl RenderOnce for NorelStepper {
         };
         let dec_btn = mk_btn("dec", (IconName::Minus, "Decrement", at_min, dec_val));
         let inc_btn = mk_btn("inc", (IconName::Plus, "Increment", at_max, inc_val));
-        let readout = render_stepper_readout(
-            active_text.clone(),
-            candidates,
-            scope.card_style.unwrap_or(style.card_style),
-            style,
-            scope,
-            norel_mono_font(cx),
-            rgba_to_hsla(style.colors.on_surface),
-        );
         let a11y_label = self
             .aria_label
             .unwrap_or_else(|| element_id_fallback_label(&self.id));
@@ -386,7 +348,7 @@ impl RenderOnce for NorelStepper {
                 .items_center()
                 .flex_shrink_0()
                 .gap(px(6.0))
-                .rounded(px(style.radius.sm))
+                .rounded(px(radius_sm))
                 .role(Role::SpinButton)
                 .aria_label(a11y_label)
                 .aria_numeric_value(current)

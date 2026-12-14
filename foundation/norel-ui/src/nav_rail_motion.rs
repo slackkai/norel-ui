@@ -30,7 +30,7 @@ pub(crate) struct RelativeSlot {
 #[derive(Default)]
 pub(crate) struct NavBoundsBook {
     pub stack_origin: Option<Point<Pixels>>,
-    pub slots: Vec<(SharedString, Bounds<Pixels>)>,
+    slots: Vec<(SharedString, Bounds<Pixels>)>,
 }
 
 impl NavBoundsBook {
@@ -40,11 +40,10 @@ impl NavBoundsBook {
     }
 
     pub(crate) fn record_slot(&mut self, id: SharedString, bounds: Bounds<Pixels>) {
-        if let Some(existing) = self.slots.iter_mut().find(|(k, _)| *k == id) {
-            existing.1 = bounds;
-        } else {
-            self.slots.push((id, bounds));
-        }
+        // Append-only per prepaint pass: `record_stack` clears and reuses `slots` before each
+        // pass, so skipping linear deduplication avoids O(n^2) prepaint work; `relative_slot`
+        // searches in reverse so the last recorded bounds for a duplicate key wins.
+        self.slots.push((id, bounds));
     }
 
     /// Computes exact indicator coordinates relative to `stack_origin`.
@@ -55,7 +54,7 @@ impl NavBoundsBook {
         centered_height: Option<f32>,
     ) -> Option<RelativeSlot> {
         let origin = self.stack_origin?;
-        let (_, bounds) = self.slots.iter().find(|(k, _)| k == id)?;
+        let (_, bounds) = self.slots.iter().rev().find(|(k, _)| k == id)?;
         let raw_x = f32::from(bounds.origin.x - origin.x);
         let raw_y = f32::from(bounds.origin.y - origin.y);
         let raw_w = f32::from(bounds.size.width).max(0.0);
@@ -366,5 +365,82 @@ mod tests {
             .any(|s| sample(&c, NavStyle::FloatingGlassRail, None, true, 112 + s * 16).is_none());
         assert!(settled, "spring must settle back to native layout child");
         assert!(sample(&a, NavStyle::TonalNavRail, None, false, 2000).is_none());
+    }
+
+    #[test]
+    fn bounds_book_handles_multiple_items_last_write_wins_missing_and_stack_reuse() {
+        let [a, b, c, missing] = ["a", "b", "c", "missing"].map(SharedString::from);
+        let rect = |x, y, w, h| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let mut book = NavBoundsBook::default();
+        assert!(book.relative_slot(&a, None).is_none());
+
+        book.record_stack(point(px(10.0), px(20.0)));
+        book.record_slot(a.clone(), rect(12.0, 30.0, 100.0, 28.0));
+        book.record_slot(b.clone(), rect(14.0, 64.0, 110.0, 30.0));
+        book.record_slot(a.clone(), rect(16.0, 98.0, 120.0, 32.0));
+        book.record_slot(c.clone(), rect(18.0, 134.0, 130.0, 34.0));
+
+        assert_eq!(
+            book.relative_slot(&a, None),
+            Some(RelativeSlot {
+                x: 6.0,
+                y: 78.0,
+                width: 120.0,
+                height: 32.0,
+            })
+        );
+        assert_eq!(
+            book.relative_slot(&a, Some(20.0)),
+            Some(RelativeSlot {
+                x: 0.0,
+                y: 84.0,
+                width: PRECISION_BAR_WIDTH,
+                height: 20.0,
+            })
+        );
+        assert_eq!(
+            book.relative_slot(&b, None),
+            Some(RelativeSlot {
+                x: 4.0,
+                y: 44.0,
+                width: 110.0,
+                height: 30.0,
+            })
+        );
+        assert_eq!(
+            book.relative_slot(&c, None),
+            Some(RelativeSlot {
+                x: 8.0,
+                y: 114.0,
+                width: 130.0,
+                height: 34.0,
+            })
+        );
+        assert!(book.relative_slot(&missing, None).is_none());
+
+        let prev_cap = book.slots.capacity();
+        let prev_ptr = book.slots.as_ptr();
+        assert!(prev_cap >= 4);
+
+        book.record_stack(point(px(24.0), px(50.0)));
+        assert!(book.slots.is_empty());
+        assert_eq!(book.slots.capacity(), prev_cap);
+        assert!(book.relative_slot(&a, None).is_none());
+        assert!(book.relative_slot(&b, None).is_none());
+
+        book.record_slot(b.clone(), rect(30.0, 82.0, 90.0, 26.0));
+        assert_eq!(book.slots.capacity(), prev_cap);
+        assert!(std::ptr::eq(book.slots.as_ptr(), prev_ptr));
+        assert_eq!(
+            book.relative_slot(&b, None),
+            Some(RelativeSlot {
+                x: 6.0,
+                y: 32.0,
+                width: 90.0,
+                height: 26.0,
+            })
+        );
+        assert!(book.relative_slot(&a, None).is_none());
+        assert!(book.relative_slot(&c, None).is_none());
     }
 }

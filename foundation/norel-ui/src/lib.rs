@@ -141,10 +141,12 @@ pub use badge::{NorelBadge, NorelBadgeSize, NorelBadgeVariant, NorelChip};
 pub use bars::{NorelStatusBar, NorelToolbar};
 pub use business::{
     CustomSettingDescriptor, CustomSettingKind, CustomSettingsCategory, DraftController,
-    DraftSaveBlocked, DynamicSettingsModel, FieldErrors, FormValidate, NorelDirtyBar,
-    NorelMasterDetail, SaveOutcome, SaveState, SaveTicket, SelectionGuard, SettingsSchema,
-    SwitchDecision, UnsavedDialogOptions, open_unsaved_changes_dialog, require_email,
-    require_http_url, require_max_chars, require_min_chars, require_non_empty, require_range,
+    DraftSaveBlocked, DynamicSettingsModel, FieldErrors, FilteredListDelegate, FilteredListModel,
+    FormValidate, NorelDirtyBar, NorelMasterDetail, SaveOutcome, SaveState, SaveTicket,
+    SelectionGuard, SettingsSchema, SwitchDecision, UnsavedDialogOptions,
+    open_unsaved_changes_dialog, require_email, require_http_url, require_max_chars,
+    require_min_chars, require_non_empty, require_range, restore_filtered_list_selection,
+    set_filtered_list_active, subscribe_filtered_list, sync_filtered_list,
 };
 pub use button::{NorelButton, NorelButtonSize, NorelButtonVariant};
 pub use callout::{NorelCallout, NorelCalloutTone};

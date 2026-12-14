@@ -3,15 +3,17 @@
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement as _, Refineable as _, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, FontWeight, Hsla, IntoElement, ParentElement as _, Refineable as _,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px, relative,
 };
-use norel_design::spec::{NorelScope, SurfaceLevel, SurfacePolicy};
+use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfaceLevel, SurfacePolicy};
 
+use crate::scope::with_scoped_preset;
 use crate::surface::NorelSurface;
-use crate::theme_bridge::{active_design_preset, color_with_alpha, rgba_to_hsla};
+use crate::theme_bridge::{color_with_alpha, norel_serif_font, rgba_to_hsla};
 
-/// Structured empty state responding to all 4 Norel presets and local [`NorelScope`] overrides.
+/// Structured empty state responding to the active preset and local [`NorelScope`] overrides.
 #[derive(IntoElement)]
 pub struct NorelEmptyState {
     title: SharedString,
@@ -89,36 +91,111 @@ impl Styled for NorelEmptyState {
     }
 }
 
-impl RenderOnce for NorelEmptyState {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let style = &preset.style;
-        let colors = &style.colors;
-        let spacing = &style.spacing;
-        let typography = &style.typography;
-        let scope = self.scope.unwrap_or_default();
-        let policy = scope.surface_policy.unwrap_or(style.surface_policy);
+fn non_blank_text(text: SharedString) -> Option<SharedString> {
+    (!text.trim().is_empty()).then_some(text)
+}
 
-        let pad_y = if self.compact {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EmptyStateVisual {
+    pad_x: f32,
+    pad_y: f32,
+    gap: f32,
+    title_px: f32,
+    title_max_w: f32,
+    title_line_height: f32,
+    title_bold: bool,
+    desc_px: f32,
+    desc_line_height: f32,
+    action_mt: f32,
+    title_color: Hsla,
+    desc_color: Hsla,
+    icon_well_px: f32,
+    icon_px: f32,
+    icon_bg: Hsla,
+    icon_fg: Hsla,
+    icon_radius: f32,
+    use_serif_headings: bool,
+}
+
+fn resolve_empty_state_visual(
+    style: &StyleSpec,
+    compact: bool,
+    scope: NorelScope,
+) -> EmptyStateVisual {
+    let colors = &style.colors;
+    let spacing = &style.spacing;
+    let typography = &style.typography;
+    let policy = style.surface_policy;
+    let card_style = style.card_style;
+    let is_swiss = card_style == CardStyle::HardOffsetCard;
+    let is_tonal_well =
+        matches!(policy, SurfacePolicy::TonalElevation) || card_style == CardStyle::BorderlessTonal;
+
+    let (icon_bg, icon_fg) = if let Some(accent) = scope.accent_override {
+        (color_with_alpha(accent, 0.16), rgba_to_hsla(accent))
+    } else if is_tonal_well {
+        (
+            rgba_to_hsla(colors.primary_container),
+            rgba_to_hsla(colors.on_primary_container),
+        )
+    } else {
+        (
+            rgba_to_hsla(colors.surfaces.surface_container_high),
+            rgba_to_hsla(colors.on_surface_muted),
+        )
+    };
+    let icon_radius = if is_swiss {
+        0.0
+    } else if is_tonal_well {
+        style.radius.pill
+    } else {
+        style.radius.md
+    };
+
+    EmptyStateVisual {
+        pad_x: if compact { spacing.md } else { spacing.lg },
+        pad_y: if compact {
             spacing.lg
         } else {
             spacing.xl + spacing.sm
-        };
-        let pad_x = if self.compact { spacing.md } else { spacing.lg };
-        let gap = if self.compact {
+        },
+        gap: if compact {
             spacing.xs + 2.0
         } else {
             spacing.sm + 2.0
-        };
-        let title_px = if self.compact {
+        },
+        title_px: if compact {
             typography.body_px
         } else {
             typography.subheading_px
-        };
-        let desc_px = typography.caption_px.max(12.0);
-        let icon_badge = self
-            .icon
-            .map(|icon| render_empty_icon(icon, self.compact, policy, scope, style));
+        },
+        title_max_w: if compact { 320.0 } else { 420.0 },
+        title_line_height: typography.heading_line_height,
+        title_bold: is_swiss,
+        desc_px: typography.caption_px.max(12.0),
+        desc_line_height: typography.body_line_height,
+        action_mt: if compact { 4.0 } else { 8.0 },
+        title_color: rgba_to_hsla(colors.on_surface),
+        desc_color: rgba_to_hsla(colors.on_surface_muted),
+        icon_well_px: if compact { 34.0 } else { 44.0 },
+        icon_px: if compact { 16.0 } else { 20.0 },
+        icon_bg,
+        icon_fg,
+        icon_radius,
+        use_serif_headings: style.use_serif_headings,
+    }
+}
+
+impl RenderOnce for NorelEmptyState {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scope = self.scope.unwrap_or_default();
+        let visual = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            resolve_empty_state_visual(&resolved.preset().style, self.compact, scope)
+        });
+        let title = non_blank_text(self.title);
+        let description = self.description.and_then(non_blank_text);
+        let has_preceding = self.icon.is_some() || title.is_some() || description.is_some();
+        let icon_badge = self.icon.map(|icon| render_empty_icon(icon, visual));
 
         let content = div()
             .flex()
@@ -128,44 +205,65 @@ impl RenderOnce for NorelEmptyState {
             .text_center()
             .w_full()
             .min_w(px(0.0))
-            .px(px(pad_x))
-            .py(px(pad_y))
-            .gap(px(gap))
+            .px(px(visual.pad_x))
+            .py(px(visual.pad_y))
+            .gap(px(visual.gap))
             .when_some(icon_badge, |this, badge| this.child(badge))
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .text_size(px(title_px))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgba_to_hsla(colors.on_surface))
-                    .child(self.title),
-            )
-            .when_some(self.description, |this, description| {
+            .when_some(title, |this, title| {
+                this.child(
+                    div()
+                        .w_full()
+                        .max_w(px(visual.title_max_w))
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .when(visual.use_serif_headings, |d| {
+                            d.font_family(norel_serif_font(cx))
+                        })
+                        .text_size(px(visual.title_px))
+                        .line_height(relative(visual.title_line_height))
+                        .font_weight(if visual.title_bold {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::SEMIBOLD
+                        })
+                        .text_color(visual.title_color)
+                        .child(title),
+                )
+            })
+            .when_some(description, |this, description| {
                 this.child(
                     div()
                         .w_full()
                         .max_w(px(360.0))
                         .min_w(px(0.0))
-                        .text_size(px(desc_px))
-                        .line_height(relative(typography.body_line_height))
-                        .text_color(rgba_to_hsla(colors.on_surface_muted))
+                        .overflow_hidden()
+                        .text_size(px(visual.desc_px))
+                        .line_height(relative(visual.desc_line_height))
+                        .text_color(visual.desc_color)
                         .child(description),
                 )
             })
             .when_some(self.action, |this, action| {
                 this.child(
                     div()
-                        .mt(px(if self.compact { 4.0 } else { 8.0 }))
+                        .when(has_preceding, |d| d.mt(px(visual.action_mt)))
+                        .w_full()
+                        .min_w(px(0.0))
+                        .max_w_full()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_center()
+                        .gap(px(8.0))
                         .child(action),
                 )
             });
 
         if self.framed {
-            let mut surface = NorelSurface::new(SurfaceLevel::Low).card().w_full();
+            let mut surface = NorelSurface::new(SurfaceLevel::Low)
+                .card()
+                .w_full()
+                .min_w(px(0.0));
             if let Some(scope) = self.scope {
                 surface = surface.scope(scope);
             }
@@ -179,50 +277,29 @@ impl RenderOnce for NorelEmptyState {
     }
 }
 
-fn render_empty_icon(
-    icon: IconName,
-    compact: bool,
-    policy: SurfacePolicy,
-    scope: NorelScope,
-    style: &norel_design::spec::StyleSpec,
-) -> impl IntoElement {
-    let colors = &style.colors;
-    let icon_well_px = if compact { 34.0 } else { 44.0 };
-    let icon_px = if compact { 16.0 } else { 20.0 };
-    let (icon_bg, icon_fg) = if let Some(accent) = scope.accent_override {
-        (color_with_alpha(accent, 0.16), rgba_to_hsla(accent))
-    } else if matches!(policy, SurfacePolicy::TonalElevation) {
-        (
-            rgba_to_hsla(colors.primary_container),
-            rgba_to_hsla(colors.on_primary_container),
-        )
-    } else {
-        (
-            rgba_to_hsla(colors.surfaces.surface_container_high),
-            rgba_to_hsla(colors.on_surface_muted),
-        )
-    };
-    let icon_radius = if matches!(policy, SurfacePolicy::TonalElevation) {
-        style.radius.pill
-    } else {
-        style.radius.md
-    };
-
+fn render_empty_icon(icon: IconName, visual: EmptyStateVisual) -> impl IntoElement {
     div()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .w(px(icon_well_px))
-        .h(px(icon_well_px))
-        .rounded(px(icon_radius))
-        .bg(icon_bg)
-        .child(Icon::new(icon).size(px(icon_px)).text_color(icon_fg))
+        .w(px(visual.icon_well_px))
+        .h(px(visual.icon_well_px))
+        .rounded(px(visual.icon_radius))
+        .bg(visual.icon_bg)
+        .child(
+            Icon::new(icon)
+                .size(px(visual.icon_px))
+                .text_color(visual.icon_fg),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use norel_design::color::RgbaColor;
+    use norel_design::preset::{DesignPreset, SeedColor};
+    use norel_design::spec::ThemeMode;
 
     #[test]
     fn empty_state_builders_preserve_defaults_and_overrides() {
@@ -248,5 +325,51 @@ mod tests {
         assert!(!custom.framed);
         assert!(custom.icon.is_some());
         assert_eq!(custom.scope.and_then(|s| s.show_border), Some(false));
+    }
+
+    #[test]
+    fn empty_state_filters_blank_copy_and_resolves_preset_and_scope_visuals() {
+        assert!(non_blank_text(SharedString::from("")).is_none());
+        assert!(non_blank_text(SharedString::from("  \n\t ")).is_none());
+        assert_eq!(
+            non_blank_text(SharedString::from("No matches")).as_deref(),
+            Some("No matches")
+        );
+
+        let tonal = DesignPreset::tonal(ThemeMode::Dark, SeedColor::Indigo);
+        let paper = DesignPreset::paper(ThemeMode::Light);
+        let swiss = DesignPreset::swiss(ThemeMode::Light);
+
+        let tonal_vis = resolve_empty_state_visual(&tonal.style, false, NorelScope::new());
+        assert_eq!(tonal_vis.icon_radius, tonal.style.radius.pill);
+        assert_eq!(tonal_vis.icon_well_px, 44.0);
+        assert_eq!(tonal_vis.title_max_w, 420.0);
+        assert!(!tonal_vis.title_bold);
+        assert!(!tonal_vis.use_serif_headings);
+
+        let compact_swiss = resolve_empty_state_visual(&swiss.style, true, NorelScope::new());
+        assert_eq!(compact_swiss.icon_radius, 0.0);
+        assert_eq!(compact_swiss.icon_well_px, 34.0);
+        assert_eq!(compact_swiss.title_max_w, 320.0);
+        assert!(compact_swiss.title_bold);
+
+        let accent = RgbaColor::from_hex(0x0E_A5_E9);
+        let scoped_paper = NorelScope::from_preset(&paper).with_accent(accent);
+        let scoped_vis = resolve_empty_state_visual(
+            &scoped_paper.apply_to_preset(&tonal).style,
+            false,
+            scoped_paper,
+        );
+        assert!(scoped_vis.use_serif_headings);
+        assert_eq!(
+            scoped_vis.title_color,
+            rgba_to_hsla(paper.style.colors.on_surface)
+        );
+        assert_eq!(
+            scoped_vis.desc_color,
+            rgba_to_hsla(paper.style.colors.on_surface_muted)
+        );
+        assert_eq!(scoped_vis.icon_fg, rgba_to_hsla(accent));
+        assert_eq!(scoped_vis.icon_bg, color_with_alpha(accent, 0.16));
     }
 }

@@ -9,11 +9,12 @@ use gpui_kit::{
     ParentElement as _, Refineable as _, RenderOnce, SharedString, StyleRefinement, Styled, Window,
     div, prelude::FluentBuilder as _, px, relative,
 };
-use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfaceLevel, SurfacePolicy};
+use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfaceLevel};
 
 use crate::button::NorelButton;
-use crate::scope::{resolve_scoped_preset, scoped_heading_font};
+use crate::scope::{scoped_heading_font, with_scoped_preset};
 use crate::surface::NorelSurface;
+use crate::surface_style::resolve_scoped_card_style;
 use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
 type CalloutCloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -193,17 +194,7 @@ struct CalloutChrome {
 
 impl CalloutChrome {
     fn resolve(tone: NorelCalloutTone, style: &StyleSpec, scope: Option<&NorelScope>) -> Self {
-        let card_style = scope
-            .and_then(|sc| {
-                sc.card_style.or_else(|| {
-                    sc.surface_policy.map(|p| match p {
-                        SurfacePolicy::Hairline => CardStyle::HairlineBox,
-                        SurfacePolicy::TonalElevation => CardStyle::BorderlessTonal,
-                        SurfacePolicy::TranslucentBackdrop => CardStyle::SpecularGlass,
-                    })
-                })
-            })
-            .unwrap_or(style.card_style);
+        let card_style = resolve_scoped_card_style(scope, style);
         let c = &style.colors;
         let accent_rgb = scope.and_then(|s| s.accent_override).unwrap_or(c.primary);
         let (accent, container) = match tone {
@@ -232,52 +223,58 @@ impl CalloutChrome {
 
 impl RenderOnce for NorelCallout {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let style = &preset.style;
-        let heading_font = scoped_heading_font(&preset, cx);
-        let chrome = CalloutChrome::resolve(self.tone, style, self.scope.as_ref());
-        let icon = self.icon.unwrap_or_else(|| self.tone.default_icon());
-        let close_el = self.on_close.map(|handler| {
-            NorelButton::new((self.id.clone(), "callout-close"))
-                .ghost()
-                .xsmall()
-                .icon(IconName::Close)
-                .when_some(self.scope, |btn, sc| btn.scope(sc))
-                .on_click(move |ev, win, cx| handler(ev, win, cx))
-                .into_any_element()
+        let scope = self.scope;
+        let body = with_scoped_preset(scope.as_ref(), cx, |resolved| {
+            let preset = resolved.preset();
+            let style = &preset.style;
+            let heading_font = style
+                .use_serif_headings
+                .then(|| scoped_heading_font(preset, cx));
+            let chrome = CalloutChrome::resolve(self.tone, style, scope.as_ref());
+            let icon = self.icon.unwrap_or_else(|| self.tone.default_icon());
+            let close_el = self.on_close.map(|handler| {
+                NorelButton::new((self.id.clone(), "callout-close"))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Close)
+                    .aria_label("Close")
+                    .when_some(scope, |btn, sc| btn.scope(sc))
+                    .on_click(move |ev, win, cx| handler(ev, win, cx))
+                    .into_any_element()
+            });
+            let text_col = render_callout_text(
+                self.title,
+                self.description,
+                self.action,
+                chrome.is_swiss,
+                style,
+                heading_font,
+            );
+            h_flex()
+                .id(self.id)
+                .w_full()
+                .min_w(px(0.0))
+                .items_stretch()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w(px(3.0))
+                        .flex_shrink_0()
+                        .self_stretch()
+                        .rounded(px(chrome.bar_radius))
+                        .bg(chrome.accent),
+                )
+                .child(render_callout_content(
+                    icon, &chrome, style, text_col, close_el,
+                ))
         });
-        let text_col = render_callout_text(
-            self.title,
-            self.description,
-            self.action,
-            chrome.is_swiss,
-            style,
-            heading_font,
-        );
-        let body = h_flex()
-            .id(self.id)
-            .w_full()
-            .min_w(px(0.0))
-            .items_stretch()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .w(px(3.0))
-                    .flex_shrink_0()
-                    .self_stretch()
-                    .rounded(px(chrome.bar_radius))
-                    .bg(chrome.accent),
-            )
-            .child(render_callout_content(
-                icon, &chrome, style, text_col, close_el,
-            ));
 
         let mut surface = NorelSurface::new(SurfaceLevel::Default)
             .card()
             .w_full()
             .min_w(px(0.0))
             .p(px(12.0));
-        if let Some(sc) = self.scope {
+        if let Some(sc) = scope {
             surface = surface.scope(sc);
         }
         surface.style().refine(&self.style);
@@ -291,7 +288,7 @@ fn render_callout_text(
     action: Option<AnyElement>,
     is_swiss: bool,
     style: &StyleSpec,
-    heading_font: SharedString,
+    heading_font: Option<SharedString>,
 ) -> AnyElement {
     let c = &style.colors;
     let w = if is_swiss {
@@ -307,7 +304,7 @@ fn render_callout_text(
             div()
                 .w_full()
                 .min_w(px(0.0))
-                .when(style.use_serif_headings, |d| d.font_family(heading_font))
+                .when_some(heading_font, |d, font| d.font_family(font))
                 .text_size(px(style.typography.body_px))
                 .font_weight(w)
                 .text_color(rgba_to_hsla(c.on_surface))
@@ -341,7 +338,7 @@ fn render_callout_content(
         .flex_1()
         .min_w(px(0.0))
         .items_start()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .child(
             h_flex()
                 .justify_center()

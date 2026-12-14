@@ -128,3 +128,53 @@ fn soft_sculpted_cards_project_three_layers_across_modes_and_hairline_override()
         shadow_box_shadows(ShadowElevation::SoftSculpted, false)
     );
 }
+
+#[test]
+fn scoped_card_style_obeys_instance_card_style_policy_and_preset_precedence() {
+    let swiss = DesignPreset::swiss(ThemeMode::Light);
+    let paper = DesignPreset::paper(ThemeMode::Light);
+    let prec = DesignPreset::precision(ThemeMode::Dark);
+    let empty = NorelScope::new();
+
+    // Absent or empty scope falls back to `style.card_style`.
+    for (preset, expected) in [
+        (&swiss, CardStyle::HardOffsetCard),
+        (&paper, CardStyle::EditorialRule),
+        (&prec, CardStyle::HairlineBox),
+    ] {
+        assert_eq!(resolve_scoped_card_style(None, &preset.style), expected);
+        assert_eq!(
+            resolve_scoped_card_style(Some(&empty), &preset.style),
+            expected
+        );
+        assert_eq!(resolve_card_style(None, &empty, &preset.style), expected);
+    }
+
+    // All three `SurfacePolicy` mappings override `style.card_style` on a distinct base preset.
+    for (policy, expected) in [
+        (SurfacePolicy::Hairline, CardStyle::HairlineBox),
+        (SurfacePolicy::TonalElevation, CardStyle::BorderlessTonal),
+        (SurfacePolicy::TranslucentBackdrop, CardStyle::SpecularGlass),
+    ] {
+        let sc = NorelScope::new().with_surface_policy(policy);
+        assert_eq!(resolve_scoped_card_style(Some(&sc), &swiss.style), expected);
+        assert_eq!(resolve_card_style(None, &sc, &swiss.style), expected);
+
+        // `scope.card_style` beats `scope.surface_policy` and `style.card_style`.
+        let with_card = sc.with_card_style(CardStyle::BeveledChassis);
+        assert_eq!(
+            resolve_scoped_card_style(Some(&with_card), &swiss.style),
+            CardStyle::BeveledChassis
+        );
+        assert_eq!(
+            resolve_card_style(None, &with_card, &swiss.style),
+            CardStyle::BeveledChassis
+        );
+
+        // `instance` override beats `scope.card_style`, `scope.surface_policy`, and preset.
+        assert_eq!(
+            resolve_card_style(Some(CardStyle::EditorialRule), &with_card, &swiss.style),
+            CardStyle::EditorialRule
+        );
+    }
+}

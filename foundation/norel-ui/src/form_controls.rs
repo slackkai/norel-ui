@@ -5,24 +5,28 @@
 use std::rc::Rc;
 
 use gpui_kit::base::A11yDisabledExt as _;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::IconName;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, InteractiveElement as _,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Refineable as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Toggled, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use norel_design::spec::{CardStyle, NorelScope};
+use norel_design::spec::{CardStyle, NorelScope, SpringSpec};
 
 use crate::a11y_focus::{
     A11yProps, FocusRingPlacement, SuppressMouseFocusExt as _, element_id_fallback_label,
     focus_ring_box_shadows, is_keyboard_focused, use_keyed_focus_handle,
 };
+use crate::form_controls_radio::sample_control_spring;
 pub use crate::form_controls_radio::{NorelRadioGroup, NorelRadioOption, RadioLayout};
-use crate::form_controls_radio::{lerp_hsla, lerp_opt_hsla, sample_control_spring};
-use crate::form_controls_style::{CheckboxVisual, render_option_copy, resolve_checkbox_visual};
-use crate::scope::resolve_scoped_preset;
-use crate::theme_bridge::{active_backdrop_status, active_design_preset, rgba_to_hsla};
+use crate::form_controls_style::{
+    CheckboxVisual, render_checkbox_box, render_option_copy, resolve_checkbox_visual,
+};
+#[cfg(test)]
+use crate::form_controls_style::{lerp_hsla, lerp_opt_hsla};
+use crate::scope::with_scoped_preset;
+use crate::theme_bridge::rgba_to_hsla;
 
 type CheckboxChangeHandler = Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -105,25 +109,30 @@ impl Styled for NorelField {
 
 impl RenderOnce for NorelField {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let style = &preset.style;
-        let colors = &style.colors;
         let scope = self.scope.unwrap_or_default();
-        let card_style = scope.card_style.unwrap_or(style.card_style);
-        let label_weight = match card_style {
-            CardStyle::HardOffsetCard | CardStyle::BeveledChassis => FontWeight::SEMIBOLD,
-            _ => FontWeight::MEDIUM,
-        };
-        let label_px = style.typography.caption_px.max(12.0);
-        let caption_px = style.typography.caption_px;
+        let (label_weight, label_px, caption_px, on_surface, danger, on_surface_muted) =
+            with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+                let style = &resolved.preset().style;
+                let colors = &style.colors;
+                let card_style = scope.card_style.unwrap_or(style.card_style);
+                let label_weight = match card_style {
+                    CardStyle::HardOffsetCard | CardStyle::BeveledChassis => FontWeight::SEMIBOLD,
+                    _ => FontWeight::MEDIUM,
+                };
+                (
+                    label_weight,
+                    style.typography.caption_px.max(12.0),
+                    style.typography.caption_px,
+                    rgba_to_hsla(colors.on_surface),
+                    rgba_to_hsla(colors.danger),
+                    rgba_to_hsla(colors.on_surface_muted),
+                )
+            });
 
         let message = self
             .error
-            .map(|text| (text, rgba_to_hsla(colors.danger)))
-            .or_else(|| {
-                self.helper
-                    .map(|text| (text, rgba_to_hsla(colors.on_surface_muted)))
-            });
+            .map(|text| (text, danger))
+            .or_else(|| self.helper.map(|text| (text, on_surface_muted)));
 
         let mut root = div().flex().flex_col().w_full().min_w(px(0.0)).gap(px(5.0));
         root.style().refine(&self.style);
@@ -139,7 +148,7 @@ impl RenderOnce for NorelField {
                     div()
                         .text_size(px(label_px))
                         .font_weight(label_weight)
-                        .text_color(rgba_to_hsla(colors.on_surface))
+                        .text_color(on_surface)
                         .child(self.label),
                 )
                 .when(self.required, |this| {
@@ -147,7 +156,7 @@ impl RenderOnce for NorelField {
                         div()
                             .text_size(px(label_px))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgba_to_hsla(colors.danger))
+                            .text_color(danger)
                             .child("*"),
                     )
                 }),
@@ -267,31 +276,69 @@ impl Styled for NorelCheckbox {
     }
 }
 
-impl RenderOnce for NorelCheckbox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let (backdrop, _) = active_backdrop_status(cx);
+struct CheckboxResolved {
+    spring_control: SpringSpec,
+    focus_ring: Vec<BoxShadow>,
+    off: CheckboxVisual,
+    on: CheckboxVisual,
+    body_px: f32,
+    caption_px: f32,
+    on_surface: Hsla,
+    on_surface_muted: Hsla,
+}
+
+fn resolve_checkbox_tokens(
+    scope_opt: Option<&NorelScope>,
+    kb_focused: bool,
+    cx: &App,
+) -> CheckboxResolved {
+    let scope = scope_opt.copied().unwrap_or_default();
+    with_scoped_preset(scope_opt, cx, |resolved| {
+        let preset = resolved.preset();
         let style = &preset.style;
-        let scope = self.scope.unwrap_or_default();
-        let active = self.checked || self.indeterminate;
-        let progress = sample_control_spring(
-            ElementId::from((self.id.clone(), "cb-spring")),
-            if active { 1.0 } else { 0.0 },
-            preset.motion.spring_control,
-            window,
-            cx,
-        );
-        let focus_handle =
-            use_keyed_focus_handle((self.id.clone(), "cb-focus"), !self.disabled, window, cx);
-        let is_focused = focus_handle.is_focused(window);
-        let kb_focused = !self.disabled && is_keyboard_focused(&focus_handle, window);
+        let backdrop = resolved.backdrop();
         let focus_ring = if kb_focused {
             focus_ring_box_shadows(style, &preset.feedback, FocusRingPlacement::Outset)
         } else {
             Vec::new()
         };
-        let off = resolve_checkbox_visual(style, false, scope, backdrop);
-        let on = resolve_checkbox_visual(style, true, scope, backdrop);
+        CheckboxResolved {
+            spring_control: preset.motion.spring_control,
+            focus_ring,
+            off: resolve_checkbox_visual(style, false, scope, backdrop),
+            on: resolve_checkbox_visual(style, true, scope, backdrop),
+            body_px: style.typography.body_px,
+            caption_px: style.typography.caption_px,
+            on_surface: rgba_to_hsla(style.colors.on_surface),
+            on_surface_muted: rgba_to_hsla(style.colors.on_surface_muted),
+        }
+    })
+}
+
+impl RenderOnce for NorelCheckbox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let active = self.checked || self.indeterminate;
+        let focus_handle =
+            use_keyed_focus_handle((self.id.clone(), "cb-focus"), !self.disabled, window, cx);
+        let is_focused = focus_handle.is_focused(window);
+        let kb_focused = !self.disabled && is_keyboard_focused(&focus_handle, window);
+        let CheckboxResolved {
+            spring_control,
+            focus_ring,
+            off,
+            on,
+            body_px,
+            caption_px,
+            on_surface,
+            on_surface_muted,
+        } = resolve_checkbox_tokens(self.scope.as_ref(), kb_focused, cx);
+        let progress = sample_control_spring(
+            ElementId::from((self.id.clone(), "cb-spring")),
+            if active { 1.0 } else { 0.0 },
+            spring_control,
+            window,
+            cx,
+        );
         let next_checked = self.indeterminate || !self.checked;
         let group_name = SharedString::from(format!("norel-cb-{:?}", self.id));
         let glyph = self
@@ -349,92 +396,15 @@ impl RenderOnce for NorelCheckbox {
         let text_col = render_option_copy(
             self.label,
             self.description,
-            style.typography.body_px,
-            style.typography.caption_px,
-            rgba_to_hsla(style.colors.on_surface),
-            rgba_to_hsla(style.colors.on_surface_muted),
+            body_px,
+            caption_px,
+            on_surface,
+            on_surface_muted,
         );
 
         row.child(indicator)
             .when_some(text_col, |t, col| t.child(col))
             .a11y_disabled(self.disabled)
-    }
-}
-
-fn render_checkbox_box(
-    off: &CheckboxVisual,
-    on: &CheckboxVisual,
-    progress: f32,
-    glyph: Option<IconName>,
-    interactive: bool,
-    group_name: SharedString,
-    focus_ring: Vec<BoxShadow>,
-) -> impl IntoElement {
-    let t = progress.clamp(0.0, 1.0);
-    let bg = lerp_hsla(off.bg, on.bg, t);
-    let hover_bg = lerp_hsla(off.hover_bg, on.hover_bg, t);
-    let border_color = lerp_hsla(off.border_color, on.border_color, t);
-    let hover_border = lerp_hsla(off.hover_border_color, on.hover_border_color, t);
-    let border_px = if t >= 0.999 {
-        on.border_px
-    } else {
-        off.border_px
-    };
-    let inner_r = (on.radius_px - border_px).max(0.0);
-    let top_overlay = lerp_opt_hsla(off.top_overlay, on.top_overlay, t);
-    let bottom_lip = lerp_opt_hsla(off.bottom_lip, on.bottom_lip, t);
-    let glyph_scale = (0.55 + 0.45 * progress).clamp(0.4, 1.12);
-    let glyph_size = (on.glyph_px * glyph_scale)
-        .min((on.box_px - border_px * 2.0 - 1.0).max(4.0))
-        .max(4.0);
-    let mut shadows = on.shadows.clone();
-    shadows.extend(focus_ring);
-
-    div()
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .mt(px(1.0))
-        .w(px(on.box_px))
-        .h(px(on.box_px))
-        .rounded(px(on.radius_px))
-        .bg(bg)
-        .when(border_px > 0.0, |this| {
-            this.border(px(border_px)).border_color(border_color)
-        })
-        .when(!shadows.is_empty(), |this| this.shadow(shadows))
-        .when(interactive, move |this| {
-            this.group_hover(group_name, move |s| {
-                s.bg(hover_bg).border_color(hover_border)
-            })
-        })
-        .when_some(glyph, |this, icon| {
-            this.child(
-                Icon::new(icon)
-                    .size(px(glyph_size))
-                    .text_color(on.glyph_color.opacity(t)),
-            )
-        })
-        .when_some(top_overlay, |this, color| {
-            this.child(cb_edge_overlay(inner_r, color, false))
-        })
-        .when_some(bottom_lip, |this, color| {
-            this.child(cb_edge_overlay(inner_r, color, true))
-        })
-}
-
-fn cb_edge_overlay(inner_r: f32, color: gpui_kit::Hsla, bottom: bool) -> gpui_kit::Div {
-    let el = div()
-        .absolute()
-        .inset_0()
-        .rounded(px(inner_r))
-        .border_color(color);
-    if bottom {
-        el.border_b_2()
-    } else {
-        el.border_t_1()
     }
 }
 

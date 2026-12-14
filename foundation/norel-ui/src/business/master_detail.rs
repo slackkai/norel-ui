@@ -17,7 +17,7 @@ use crate::patterns::{
     PatternChromeMetrics, PatternCorners, PatternEdge, PatternSurface, apply_chrome_divider,
     apply_corner_radii, pattern_chrome_bg, pattern_root_style, resolve_pattern_chrome,
 };
-use crate::theme_bridge::{active_design_preset, active_surface_bg, rgba_to_hsla};
+use crate::theme_bridge::{active_surface_bg, rgba_to_hsla, with_active_design_state};
 
 type ActionCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -196,7 +196,12 @@ fn render_master_pane(
         .min_h(px(0.0))
         .when_some(master_header, |this, hdr| {
             this.child(apply_chrome_divider(
-                div().w_full().flex_shrink_0().p(px(10.0)).child(hdr),
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_shrink_0()
+                    .p(px(10.0))
+                    .child(hdr),
                 PatternEdge::Bottom,
                 chrome,
                 style,
@@ -285,13 +290,16 @@ fn render_detail_pane(
                 this.child(apply_chrome_divider(
                     h_flex()
                         .w_full()
+                        .min_w(px(0.0))
                         .flex_shrink_0()
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .px(px(14.0))
                         .py(px(10.0))
-                        .when_some(back_btn, |row, btn| row.child(btn))
+                        .when_some(back_btn, |row, btn| {
+                            row.child(div().flex_shrink_0().child(btn))
+                        })
                         .when_some(slots.detail_header, |row, hdr| {
                             row.child(div().flex_1().min_w(px(0.0)).child(hdr))
                         }),
@@ -312,60 +320,84 @@ fn render_detail_pane(
             )
         })
         .when_some(slots.detail_footer, |this, footer| {
-            this.child(div().w_full().flex_shrink_0().child(footer))
+            this.child(div().w_full().min_w(px(0.0)).flex_shrink_0().child(footer))
         })
+}
+
+const fn resolve_pane_visibility(narrow: bool, has_selection: bool) -> (bool, bool) {
+    (!narrow || !has_selection, !narrow || has_selection)
 }
 
 impl RenderOnce for NorelMasterDetail {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let style = &preset.style;
-        let chrome = resolve_pattern_chrome(style);
+        with_active_design_state(cx, |preset, _| {
+            let style = &preset.style;
+            let chrome = resolve_pattern_chrome(style);
 
-        let show_master = !self.narrow || !self.has_selection;
-        let show_detail = !self.narrow || self.has_selection;
+            let (show_master, show_detail) =
+                resolve_pane_visibility(self.narrow, self.has_selection);
 
-        let master_pane = show_master.then(|| {
-            render_master_pane(
-                self.master_width,
-                self.narrow,
-                self.master_header,
-                self.master_content,
-                &chrome,
-                style,
-                cx,
-            )
-        });
-        let detail_pane = show_detail.then(|| {
-            render_detail_pane(
-                DetailPaneSlots {
-                    narrow: self.narrow,
-                    has_selection: self.has_selection,
-                    back_label: self.back_label,
-                    empty_title: self.empty_title,
-                    empty_description: self.empty_description,
-                    empty_icon: self.empty_icon,
-                    detail_header: self.detail_header,
-                    detail_content: self.detail_content,
-                    detail_footer: self.detail_footer,
-                    on_back: self.on_back,
-                },
-                &chrome,
-                style,
-                cx,
-            )
-        });
+            let master_pane = show_master.then(|| {
+                render_master_pane(
+                    self.master_width,
+                    self.narrow,
+                    self.master_header,
+                    self.master_content,
+                    &chrome,
+                    style,
+                    cx,
+                )
+            });
+            let detail_pane = show_detail.then(|| {
+                render_detail_pane(
+                    DetailPaneSlots {
+                        narrow: self.narrow,
+                        has_selection: self.has_selection,
+                        back_label: self.back_label,
+                        empty_title: self.empty_title,
+                        empty_description: self.empty_description,
+                        empty_icon: self.empty_icon,
+                        detail_header: self.detail_header,
+                        detail_content: self.detail_content,
+                        detail_footer: self.detail_footer,
+                        on_back: self.on_back,
+                    },
+                    &chrome,
+                    style,
+                    cx,
+                )
+            });
 
-        let mut root = pattern_root_style(h_flex(), &chrome, style, cx)
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .when(!self.narrow && chrome.panel_gap > 0.0, |d| {
-                d.gap(px(chrome.panel_gap))
-            })
-            .when_some(master_pane, |this, pane| this.child(pane))
-            .when_some(detail_pane, |this, pane| this.child(pane));
-        root.style().refine(&self.style);
-        root
+            let mut root = pattern_root_style(h_flex(), &chrome, style, cx)
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .when(!self.narrow && chrome.panel_gap > 0.0, |d| {
+                    d.gap(px(chrome.panel_gap))
+                })
+                .when_some(master_pane, |this, pane| this.child(pane))
+                .when_some(detail_pane, |this, pane| this.child(pane));
+            root.style().refine(&self.style);
+            root
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_detail_clamps_width_and_switches_panes_cleanly_on_narrow_stages() {
+        let clamped = NorelMasterDetail::new().master_width(px(120.0));
+        assert_eq!(clamped.master_width, px(200.0));
+
+        let wide = NorelMasterDetail::new().master_width(px(340.0));
+        assert_eq!(wide.master_width, px(340.0));
+
+        assert_eq!(resolve_pane_visibility(false, false), (true, true));
+        assert_eq!(resolve_pane_visibility(false, true), (true, true));
+        assert_eq!(resolve_pane_visibility(true, false), (true, false));
+        assert_eq!(resolve_pane_visibility(true, true), (false, true));
     }
 }

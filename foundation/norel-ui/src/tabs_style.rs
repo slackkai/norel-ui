@@ -3,14 +3,14 @@
 use gpui_kit::{BoxShadow, FontWeight, Hsla, transparent_black};
 use norel_design::color::RgbaColor;
 use norel_design::preset::DesignPreset;
-use norel_design::spec::{
-    CardStyle, Density, NorelScope, ShadowElevation, StyleSpec, SurfacePolicy,
-};
+use norel_design::spec::{CardStyle, Density, NorelScope, ShadowElevation, StyleSpec};
 
 use crate::button::NorelButtonSize;
+pub(crate) use crate::surface_style::resolve_scoped_card_style as resolve_card_style;
 use crate::tabs::TabStyle;
 use crate::theme_bridge::{
-    color_with_alpha, hard_offset_box_shadow, rgba_to_hsla, shadow_box_shadows,
+    MIN_TEXT_CONTRAST, color_with_alpha, ensure_contrast, hard_offset_box_shadow, rgba_to_hsla,
+    shadow_box_shadows,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,22 +50,6 @@ pub(crate) struct TabsVisual {
     pub badge_active_fg: Hsla,
     pub badge_radius: f32,
     pub use_heading_font: bool,
-}
-
-pub(crate) const fn resolve_card_style(scope: Option<&NorelScope>, style: &StyleSpec) -> CardStyle {
-    if let Some(sc) = scope {
-        if let Some(cs) = sc.card_style {
-            return cs;
-        }
-        if let Some(policy) = sc.surface_policy {
-            return match policy {
-                SurfacePolicy::Hairline => CardStyle::HairlineBox,
-                SurfacePolicy::TonalElevation => CardStyle::BorderlessTonal,
-                SurfacePolicy::TranslucentBackdrop => CardStyle::SpecularGlass,
-            };
-        }
-    }
-    style.card_style
 }
 
 #[must_use]
@@ -182,7 +166,6 @@ fn apply_pill_tab_visual(
     translucent: bool,
 ) {
     let c = &style.colors;
-    let subtle = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
     v.track_gap = 6.0;
     v.item_radius = if card_style == CardStyle::HardOffsetCard {
         0.0
@@ -202,7 +185,7 @@ fn apply_pill_tab_visual(
         v.active_fg = rgba_to_hsla(c.on_primary_container);
         v.active_border = Some((1.0, color_with_alpha(accent, 0.65)));
         v.active_top_rim = Some(rim);
-        v.active_shadows = subtle;
+        v.active_shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
     } else {
         v.active_bg = rgba_to_hsla(c.primary_container);
         v.active_fg = rgba_to_hsla(c.on_primary_container);
@@ -219,7 +202,6 @@ fn apply_segmented_tab_visual(
     let c = &style.colors;
     let is_swiss = card_style == CardStyle::HardOffsetCard;
     let is_chassis = card_style == CardStyle::BeveledChassis;
-    let subtle = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
     v.track_pad = if is_swiss { 0.0 } else { 3.0 };
     v.track_gap = if is_swiss { 0.0 } else { 3.0 };
     v.track_radius = if is_swiss {
@@ -253,16 +235,34 @@ fn apply_segmented_tab_visual(
         v.active_border = Some((1.0, rgba_to_hsla(c.outline)));
         v.active_top_rim = Some(rim);
         v.active_led = Some(rgba_to_hsla(accent));
-        v.active_shadows = subtle;
+        v.active_shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
     } else {
         v.active_bg = rgba_to_hsla(c.surfaces.surface_container_high);
         v.active_fg = rgba_to_hsla(c.on_surface);
         v.active_border = Some((1.0, color_with_alpha(accent, 0.55)));
         if card_style == CardStyle::SpecularGlass {
             v.active_top_rim = Some(rim);
-            v.active_shadows = subtle;
+            v.active_shadows = shadow_box_shadows(ShadowElevation::Subtle, style.mode.is_dark());
         }
     }
+}
+
+fn underline_ink(style: &StyleSpec, scope: Option<&NorelScope>, accent: RgbaColor) -> Hsla {
+    let c = &style.colors;
+    let s = c.surfaces;
+    // The track is transparent. Without an explicit host level, use the more
+    // demanding of the canvas and default panel for this theme's polarity.
+    let bg = if let Some(level) = scope.and_then(|sc| sc.surface_level) {
+        s.at(level)
+    } else if s.surface != s.surface_container
+        && (s.surface.relative_luminance() > s.surface_container.relative_luminance())
+            == style.mode.is_dark()
+    {
+        s.surface
+    } else {
+        s.surface_container
+    };
+    rgba_to_hsla(ensure_contrast(accent, bg, c.on_surface, MIN_TEXT_CONTRAST))
 }
 
 #[must_use]
@@ -299,7 +299,7 @@ pub(crate) fn resolve_tabs_visual(
             v.active_fg = if is_swiss {
                 rgba_to_hsla(c.on_surface)
             } else {
-                accent_hsla
+                underline_ink(style, scope, accent)
             };
             v.active_bottom_bar = Some(accent_hsla);
         }

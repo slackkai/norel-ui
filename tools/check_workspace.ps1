@@ -357,6 +357,12 @@ try {
         [void](Invoke-LiveCommand -Name "test norel-ui [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
             "test", "--locked", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre"
         ))
+        [void](Invoke-LiveCommand -Name "test contacts_crud state [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--example", "contacts_crud"
+        ))
+        [void](Invoke-LiveCommand -Name "test contacts_crud state [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--example", "contacts_crud"
+        ))
 
         # Each invocation owns one fresh temp directory. Share only the Cargo target cache.
         $previousTarget = $env:CARGO_TARGET_DIR

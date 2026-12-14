@@ -8,16 +8,23 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, transparent_black,
 };
 use norel_design::color::RgbaColor;
-use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfacePolicy};
+use norel_design::spec::{CardStyle, NorelScope, StyleSpec};
 
 use crate::badge::{ChipClickHandler, NorelBadgeVariant};
-use crate::theme_bridge::{color_with_alpha, hard_offset_box_shadow, rgba_to_hsla};
+use crate::surface_style::resolve_scoped_card_style;
+use crate::theme_bridge::{
+    MIN_TEXT_CONTRAST, color_with_alpha, ensure_contrast, hard_offset_box_shadow, rgba_to_hsla,
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct BadgePaint {
     pub bg: Hsla,
     pub fg: Hsla,
-    pub dot: Hsla,
+    raw_dot: RgbaColor,
+    contrast_bg: RgbaColor,
+    #[cfg(test)]
+    pub bg_rgba: Option<RgbaColor>,
+    pub fg_rgba: RgbaColor,
     pub border: Option<(f32, Hsla)>,
     pub radius: f32,
     pub top_rim: Option<Hsla>,
@@ -25,66 +32,61 @@ pub(crate) struct BadgePaint {
     pub weight: FontWeight,
 }
 
-const fn resolve_card_style(scope: Option<&NorelScope>, style: &StyleSpec) -> CardStyle {
-    if let Some(sc) = scope {
-        if let Some(cs) = sc.card_style {
-            return cs;
-        }
-        if let Some(policy) = sc.surface_policy {
-            return match policy {
-                SurfacePolicy::Hairline => CardStyle::HairlineBox,
-                SurfacePolicy::TonalElevation => CardStyle::BorderlessTonal,
-                SurfacePolicy::TranslucentBackdrop => CardStyle::SpecularGlass,
-            };
-        }
+impl BadgePaint {
+    // Chips and badges without a status dot never need the contrast search.
+    fn dot_rgba(&self) -> RgbaColor {
+        ensure_contrast(
+            self.raw_dot,
+            self.contrast_bg,
+            self.fg_rgba,
+            MIN_DOT_CONTRAST,
+        )
     }
-    style.card_style
+
+    pub(crate) fn dot_color(&self) -> Hsla {
+        rgba_to_hsla(self.dot_rgba())
+    }
 }
 
 fn role_colors(
     variant: NorelBadgeVariant,
     style: &StyleSpec,
     scope: Option<&NorelScope>,
-) -> (Hsla, Hsla, Hsla, Hsla) {
+) -> (Option<RgbaColor>, RgbaColor, RgbaColor, Hsla) {
     let c = &style.colors;
     let accent = scope.and_then(|s| s.accent_override).unwrap_or(c.primary);
     match variant {
         NorelBadgeVariant::Neutral => (
-            rgba_to_hsla(c.surfaces.surface_container_high),
-            rgba_to_hsla(c.on_surface),
-            rgba_to_hsla(c.on_surface_muted),
+            Some(c.surfaces.surface_container_high),
+            c.on_surface,
+            c.on_surface_muted,
             rgba_to_hsla(c.outline_variant),
         ),
         NorelBadgeVariant::Primary => (
-            rgba_to_hsla(c.primary_container),
-            rgba_to_hsla(c.on_primary_container),
-            rgba_to_hsla(accent),
+            Some(c.primary_container),
+            c.on_primary_container,
+            accent,
             color_with_alpha(accent, 0.50),
         ),
         NorelBadgeVariant::Success => (
-            rgba_to_hsla(c.success_container),
-            rgba_to_hsla(c.on_success_container),
-            rgba_to_hsla(c.success),
+            Some(c.success_container),
+            c.on_success_container,
+            c.success,
             color_with_alpha(c.success, 0.50),
         ),
         NorelBadgeVariant::Warning => (
-            rgba_to_hsla(c.warning_container),
-            rgba_to_hsla(c.on_warning_container),
-            rgba_to_hsla(c.warning),
+            Some(c.warning_container),
+            c.on_warning_container,
+            c.warning,
             color_with_alpha(c.warning, 0.50),
         ),
         NorelBadgeVariant::Danger => (
-            rgba_to_hsla(c.danger_container),
-            rgba_to_hsla(c.on_danger_container),
-            rgba_to_hsla(c.danger),
+            Some(c.danger_container),
+            c.on_danger_container,
+            c.danger,
             color_with_alpha(c.danger, 0.50),
         ),
-        NorelBadgeVariant::Outline => (
-            transparent_black(),
-            rgba_to_hsla(c.on_surface),
-            rgba_to_hsla(accent),
-            rgba_to_hsla(c.outline),
-        ),
+        NorelBadgeVariant::Outline => (None, c.on_surface, accent, rgba_to_hsla(c.outline)),
     }
 }
 
@@ -116,8 +118,8 @@ fn resolve_card_badge_chrome(
     style: &StyleSpec,
     accent: RgbaColor,
     rim: Hsla,
-    bg: &mut Hsla,
-    fg: &mut Hsla,
+    bg: &mut Option<RgbaColor>,
+    fg: &mut RgbaColor,
     border_col: &mut Hsla,
 ) -> CardBadgeChrome {
     let c = &style.colors;
@@ -170,8 +172,8 @@ fn resolve_card_badge_chrome(
         CardStyle::HardOffsetCard => {
             let outline = rgba_to_hsla(c.outline);
             if selected {
-                *bg = rgba_to_hsla(c.inverse_surface);
-                *fg = rgba_to_hsla(c.inverse_on_surface);
+                *bg = Some(c.inverse_surface);
+                *fg = c.inverse_on_surface;
             }
             *border_col = outline;
             let shadows = if selected && is_chip {
@@ -190,6 +192,8 @@ fn resolve_card_badge_chrome(
     }
 }
 
+const MIN_DOT_CONTRAST: f64 = 3.0;
+
 #[must_use]
 pub(crate) fn resolve_badge_paint(
     variant: NorelBadgeVariant,
@@ -198,7 +202,7 @@ pub(crate) fn resolve_badge_paint(
     style: &StyleSpec,
     scope: Option<&NorelScope>,
 ) -> BadgePaint {
-    let card_style = resolve_card_style(scope, style);
+    let card_style = resolve_scoped_card_style(scope, style);
     let accent = scope
         .and_then(|s| s.accent_override)
         .unwrap_or(style.colors.primary);
@@ -211,7 +215,7 @@ pub(crate) fn resolve_badge_paint(
     } else {
         variant
     };
-    let (mut bg, mut fg, dot, mut border_col) = role_colors(effective, style, scope);
+    let (mut bg_rgba, mut fg_rgba, raw_dot, mut border_col) = role_colors(effective, style, scope);
     let rim = resolve_specular_rim(style);
     let mut chrome = resolve_card_badge_chrome(
         card_style,
@@ -221,9 +225,17 @@ pub(crate) fn resolve_badge_paint(
         style,
         accent,
         rim,
-        &mut bg,
-        &mut fg,
+        &mut bg_rgba,
+        &mut fg_rgba,
         &mut border_col,
+    );
+
+    let contrast_bg = bg_rgba.unwrap_or(style.colors.surfaces.surface);
+    fg_rgba = ensure_contrast(
+        fg_rgba,
+        contrast_bg,
+        style.colors.on_surface,
+        MIN_TEXT_CONTRAST,
     );
 
     if selected && card_style != CardStyle::HardOffsetCard {
@@ -241,9 +253,13 @@ pub(crate) fn resolve_badge_paint(
     }
 
     BadgePaint {
-        bg,
-        fg,
-        dot,
+        bg: bg_rgba.map_or_else(transparent_black, rgba_to_hsla),
+        fg: rgba_to_hsla(fg_rgba),
+        raw_dot,
+        contrast_bg,
+        #[cfg(test)]
+        bg_rgba,
+        fg_rgba,
         border: chrome.border,
         radius,
         top_rim: chrome.top_rim,
@@ -282,37 +298,24 @@ pub(crate) fn render_chip_remove_button(
         .when(!disabled, |btn| {
             btn.cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, |_, win, cx| {
+                    win.prevent_default();
+                    cx.stop_propagation();
+                })
                 .on_click(move |ev, win, cx| {
                     cx.stop_propagation();
                     remove_cb(ev, win, cx);
                 })
         })
-        .child(Icon::new(IconName::Close).size(px(11.0)).text_color(fg))
+        .child(
+            Icon::new(IconName::Close)
+                .flex_shrink_0()
+                .size(px(11.0))
+                .text_color(fg),
+        )
         .into_any_element()
 }
 
 #[cfg(test)]
-mod tests {
-    use norel_design::preset::DesignPreset;
-    use norel_design::spec::ThemeMode;
-
-    use super::*;
-
-    #[test]
-    fn badge_and_chip_paint_morph_across_card_styles() {
-        let swiss = DesignPreset::swiss(ThemeMode::Light);
-        let tactile = DesignPreset::tactile(ThemeMode::Light);
-        let swiss_chip =
-            resolve_badge_paint(NorelBadgeVariant::Neutral, true, true, &swiss.style, None);
-        let tactile_badge = resolve_badge_paint(
-            NorelBadgeVariant::Primary,
-            false,
-            false,
-            &tactile.style,
-            None,
-        );
-        assert!(swiss_chip.radius.abs() < 1e-4 && !swiss_chip.shadows.is_empty());
-        assert!(tactile_badge.top_rim.is_some() && tactile_badge.border.is_some());
-    }
-}
+#[path = "badge_style_tests.rs"]
+mod tests;

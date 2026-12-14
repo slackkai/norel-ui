@@ -85,6 +85,19 @@ pub(crate) const fn resolve_card_style(
     style.card_style
 }
 
+/// Resolves the effective [`CardStyle`] for controls without an instance override following:
+/// `scope.card_style -> scope.surface_policy mapping -> preset.style.card_style`.
+#[must_use]
+pub(crate) const fn resolve_scoped_card_style(
+    scope: Option<&NorelScope>,
+    style: &StyleSpec,
+) -> CardStyle {
+    match scope {
+        Some(sc) => resolve_card_style(None, sc, style),
+        None => style.card_style,
+    }
+}
+
 pub(crate) const fn default_card_radius(card_style: CardStyle) -> f32 {
     match card_style {
         CardStyle::HairlineBox => 6.0,

@@ -10,14 +10,14 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui_kit::{
-    App, IntoElement, Pixels, Refineable as _, RenderOnce, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Hsla, IntoElement, Pixels, Refineable as _, RenderOnce, StyleRefinement, Styled, Window,
+    div, prelude::FluentBuilder as _, px,
 };
-use norel_design::spec::{NorelScope, SurfaceLevel};
+use norel_design::pal::BackdropCapability;
+use norel_design::spec::{CardStyle, NorelScope, StyleSpec, SurfaceLevel};
 
-use crate::theme_bridge::{
-    active_backdrop_status, active_design_preset, color_with_alpha, rgba_to_hsla,
-};
+use crate::scope::with_scoped_preset;
+use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
 const PULSE_PERIOD_SECS: f32 = 1.8;
 const PULSE_MIN_OPACITY: f32 = 0.48;
@@ -133,32 +133,82 @@ pub(crate) fn skeleton_pulse_opacity(elapsed_secs: f32) -> f32 {
     (midpoint + amplitude * phase.cos()).clamp(PULSE_MIN_OPACITY, PULSE_MAX_OPACITY)
 }
 
+fn sanitize_extent(value: Pixels, fallback_px: f32) -> Pixels {
+    let raw = f32::from(value);
+    if raw.is_finite() {
+        px(raw.max(0.0))
+    } else {
+        px(fallback_px.max(0.0))
+    }
+}
+
+fn sanitize_radius(override_px: Option<f32>, fallback_px: f32) -> f32 {
+    match override_px {
+        Some(val) if val.is_finite() => val.max(0.0),
+        _ => fallback_px.max(0.0),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SkeletonVisual {
+    fill: Hsla,
+    border_color: Option<Hsla>,
+    radius_px: f32,
+}
+
+fn resolve_skeleton_visual(
+    style: &StyleSpec,
+    shape: SkeletonShape,
+    scope: NorelScope,
+    backdrop: BackdropCapability,
+) -> SkeletonVisual {
+    let colors = &style.colors;
+    let base_surface = match scope.surface_level {
+        Some(level) => colors.surfaces.at(level),
+        None => colors
+            .surfaces
+            .at(SurfaceLevel::High)
+            .blend(colors.on_surface, 0.08),
+    };
+    let fill = match scope.accent_override {
+        Some(accent) => rgba_to_hsla(base_surface.blend(accent, 0.14)),
+        None => rgba_to_hsla(base_surface),
+    };
+    let show_border = scope.show_border.unwrap_or(false);
+    let border_color = show_border.then(|| {
+        if style.card_style == CardStyle::HardOffsetCard {
+            rgba_to_hsla(colors.outline)
+        } else {
+            let border_alpha = if backdrop.is_translucent() {
+                style.backdrop_alpha.border_alpha
+            } else {
+                1.0
+            };
+            color_with_alpha(colors.outline_variant, border_alpha)
+        }
+    });
+    let default_radius = match shape {
+        SkeletonShape::Card(_) => style.radius.card,
+        SkeletonShape::Block | SkeletonShape::Line | SkeletonShape::Circle(_) => style.radius.sm,
+    };
+    SkeletonVisual {
+        fill,
+        border_color,
+        radius_px: sanitize_radius(scope.radius_override, default_radius),
+    }
+}
+
 impl RenderOnce for NorelSkeleton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let style = &preset.style;
         let scope = self.scope.unwrap_or_default();
-
-        let base_surface = match scope.surface_level {
-            Some(level) => style.colors.surfaces.at(level),
-            None => style
-                .colors
-                .surfaces
-                .at(SurfaceLevel::High)
-                .blend(style.colors.on_surface, 0.08),
-        };
-        let fill = match scope.accent_override {
-            Some(accent) => rgba_to_hsla(base_surface.blend(accent, 0.14)),
-            None => rgba_to_hsla(base_surface),
-        };
-
-        let show_border = scope.show_border.unwrap_or(false);
-        let border_alpha = if active_backdrop_status(cx).0.is_translucent() {
-            style.backdrop_alpha.border_alpha
-        } else {
-            1.0
-        };
-        let border_color = color_with_alpha(style.colors.outline_variant, border_alpha);
+        let visual = with_scoped_preset(self.scope.as_ref(), cx, |resolved| {
+            resolve_skeleton_visual(
+                &resolved.preset().style,
+                self.shape,
+                scope,
+                resolved.backdrop(),
+            )
+        });
 
         let pulsing =
             should_animate_skeleton(self.animate, window.is_window_active(), cx.reduce_motion());
@@ -176,26 +226,33 @@ impl RenderOnce for NorelSkeleton {
             SkeletonShape::Block => div()
                 .w_full()
                 .min_w(px(0.0))
+                .max_w_full()
                 .h(px(16.0))
-                .rounded(px(scope.radius_override.unwrap_or(style.radius.sm))),
+                .rounded(px(visual.radius_px)),
             SkeletonShape::Line => div()
                 .w_full()
                 .min_w(px(0.0))
+                .max_w_full()
                 .h(px(14.0))
-                .rounded(px(scope.radius_override.unwrap_or(style.radius.sm))),
+                .rounded(px(visual.radius_px)),
             SkeletonShape::Circle(diameter) => {
-                div().flex_shrink_0().w(diameter).h(diameter).rounded_full()
+                let d = sanitize_extent(diameter, 32.0);
+                div().flex_shrink_0().w(d).h(d).rounded_full()
             }
             SkeletonShape::Card(height) => div()
                 .w_full()
                 .min_w(px(0.0))
-                .h(height)
-                .rounded(px(scope.radius_override.unwrap_or(style.radius.card))),
+                .max_w_full()
+                .h(sanitize_extent(height, 64.0))
+                .rounded(px(visual.radius_px)),
         };
 
-        el = el.bg(fill).opacity(opacity).when(show_border, |this| {
-            this.border_1().border_color(border_color)
-        });
+        el = el
+            .bg(visual.fill)
+            .opacity(opacity)
+            .when_some(visual.border_color, |this, color| {
+                this.border_1().border_color(color)
+            });
 
         el.style().refine(&self.style);
         el
@@ -205,6 +262,10 @@ impl RenderOnce for NorelSkeleton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use norel_design::color::RgbaColor;
+    use norel_design::pal::PlatformCapabilities;
+    use norel_design::preset::DesignPreset;
+    use norel_design::spec::ThemeMode;
 
     #[test]
     fn skeleton_defaults_to_static_zero_cpu_mode() {
@@ -244,5 +305,57 @@ mod tests {
             );
         }
         assert_eq!(skeleton_pulse_opacity(f32::NAN), PULSE_MAX_OPACITY);
+    }
+
+    #[test]
+    fn skeleton_sanitizes_extents_and_resolves_scoped_visuals() {
+        assert_eq!(sanitize_extent(px(24.0), 32.0), px(24.0));
+        assert_eq!(sanitize_extent(px(0.0), 32.0), px(0.0));
+        assert_eq!(sanitize_extent(px(-12.0), 32.0), px(0.0));
+        assert_eq!(sanitize_extent(px(f32::NAN), 32.0), px(32.0));
+        assert_eq!(sanitize_extent(px(f32::INFINITY), 64.0), px(64.0));
+
+        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
+        let atmo = DesignPreset::atmosphere(ThemeMode::Dark, win11);
+        let swiss = DesignPreset::swiss(ThemeMode::Light);
+
+        let default_vis = resolve_skeleton_visual(
+            &atmo.style,
+            SkeletonShape::Card(px(48.0)),
+            NorelScope::new(),
+            BackdropCapability::Mica,
+        );
+        assert!(default_vis.border_color.is_none());
+        assert_eq!(default_vis.radius_px, atmo.style.radius.card);
+
+        let bordered_atmo = resolve_skeleton_visual(
+            &atmo.style,
+            SkeletonShape::Line,
+            NorelScope::new().with_border(true).with_radius(-4.0),
+            BackdropCapability::Mica,
+        );
+        assert_eq!(bordered_atmo.radius_px, 0.0);
+        assert!(bordered_atmo.border_color.is_some_and(|c| c.a < 1.0));
+
+        let scoped_swiss = NorelScope::from_preset(&swiss)
+            .with_border(true)
+            .with_accent(RgbaColor::from_hex(0x25_63_EB))
+            .with_radius(f32::NAN);
+        let resolved = crate::scope::resolve_scoped_design(
+            &atmo,
+            BackdropCapability::Mica,
+            Some(&scoped_swiss),
+        );
+        let swiss_vis = resolve_skeleton_visual(
+            &resolved.preset().style,
+            SkeletonShape::Block,
+            scoped_swiss,
+            resolved.backdrop(),
+        );
+        assert_eq!(swiss_vis.radius_px, atmo.style.radius.sm);
+        assert_eq!(
+            swiss_vis.border_color,
+            Some(rgba_to_hsla(swiss.style.colors.outline))
+        );
     }
 }

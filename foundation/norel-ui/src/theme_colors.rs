@@ -6,7 +6,8 @@ use gpui_kit::{App, Hsla};
 use norel_design::color::RgbaColor;
 use norel_design::spec::{CardStyle, ColorRoles, DataPalette, NorelScope, StyleSpec};
 
-use crate::theme_bridge::{active_design_preset, color_with_alpha, rgba_to_hsla};
+use crate::scope::with_scoped_preset;
+use crate::theme_bridge::{color_with_alpha, rgba_to_hsla};
 
 /// Eight-series HCT data-visualization palette projected into GPUI [`Hsla`] tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,8 +53,7 @@ impl NorelDataPalette {
 /// Returns the active global preset's [`NorelDataPalette`].
 #[must_use]
 pub fn active_data_palette(cx: &App) -> NorelDataPalette {
-    let preset = active_design_preset(cx);
-    NorelDataPalette::from_data_palette(&preset.style.colors.data)
+    active_data_palette_for_scope(None, cx)
 }
 
 /// Alias for [`active_data_palette`] for chart builders.
@@ -65,8 +65,9 @@ pub fn active_chart_palette(cx: &App) -> NorelDataPalette {
 /// Returns the [`NorelDataPalette`] resolved for an optional local [`NorelScope`].
 #[must_use]
 pub fn active_data_palette_for_scope(scope: Option<&NorelScope>, cx: &App) -> NorelDataPalette {
-    let preset = crate::scope::resolve_scoped_preset(scope, cx);
-    NorelDataPalette::from_data_palette(&preset.style.colors.data)
+    with_scoped_preset(scope, cx, |resolved| {
+        NorelDataPalette::from_data_palette(&resolved.preset().style.colors.data)
+    })
 }
 
 pub(crate) fn project_theme_colors(out: &mut ThemeColor, style: &StyleSpec) {
@@ -380,5 +381,55 @@ mod tests {
                 assert!(track.contrast_ratio(roles.surfaces.surface_container) >= 1.4);
             }
         }
+    }
+
+    #[test]
+    fn scoped_data_palette_borrows_when_unchanged_and_resolves_local_mode_and_colors() {
+        use norel_design::pal::BackdropCapability;
+
+        use crate::scope::resolve_scoped_design;
+
+        let light = DesignPreset::precision(ThemeMode::Light);
+        let dark = DesignPreset::precision(ThemeMode::Dark);
+        let oled = DesignPreset::precision(ThemeMode::Oled);
+        let paper_dark = DesignPreset::paper(ThemeMode::Dark);
+        let light_pal = NorelDataPalette::from_data_palette(&light.style.colors.data);
+
+        let radius_only = NorelScope::new().with_radius(8.0);
+        for scope in [None, Some(&radius_only)] {
+            let resolved = resolve_scoped_design(&light, BackdropCapability::Opaque, scope);
+            assert!(resolved.is_borrowed());
+            assert_eq!(
+                NorelDataPalette::from_data_palette(&resolved.preset().style.colors.data),
+                light_pal
+            );
+        }
+
+        let dark_scope = NorelScope::new().with_mode(ThemeMode::Dark);
+        let dark_resolved =
+            resolve_scoped_design(&light, BackdropCapability::Opaque, Some(&dark_scope));
+        let dark_pal =
+            NorelDataPalette::from_data_palette(&dark_resolved.preset().style.colors.data);
+        assert_eq!(
+            dark_pal,
+            NorelDataPalette::from_data_palette(&dark.style.colors.data)
+        );
+        assert_ne!(dark_pal, light_pal);
+
+        let oled_scope = NorelScope::new().with_mode(ThemeMode::Oled);
+        let oled_resolved =
+            resolve_scoped_design(&light, BackdropCapability::Opaque, Some(&oled_scope));
+        assert_eq!(
+            NorelDataPalette::from_data_palette(&oled_resolved.preset().style.colors.data),
+            NorelDataPalette::from_data_palette(&oled.style.colors.data)
+        );
+
+        let color_scope = NorelScope::new().with_colors(paper_dark.style.colors);
+        let color_resolved =
+            resolve_scoped_design(&light, BackdropCapability::Opaque, Some(&color_scope));
+        assert_eq!(
+            NorelDataPalette::from_data_palette(&color_resolved.preset().style.colors.data),
+            NorelDataPalette::from_data_palette(&paper_dark.style.colors.data)
+        );
     }
 }

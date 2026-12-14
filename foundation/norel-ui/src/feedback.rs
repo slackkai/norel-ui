@@ -12,24 +12,38 @@
 use std::rc::Rc;
 
 use gpui_kit::base::A11yDisabledExt as _;
+#[cfg(test)]
+use gpui_kit::px;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, Corners, ElementId, FocusHandle, Hsla,
+    AnyElement, App, BoxShadow, ClickEvent, Corners, ElementId, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Pixels, Refineable as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    div, prelude::FluentBuilder as _, px, transparent_black,
+    RenderOnce, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
+#[cfg(test)]
 use norel_design::color::RgbaColor;
 use norel_design::spec::{FeedbackSpec, InteractionSignature, NorelScope};
 
 use crate::a11y_focus::{A11yProps, FocusRingExt as _, SuppressMouseFocusExt as _};
-
+#[cfg(test)]
 use crate::feedback_geom::CornerRadii;
-use crate::feedback_layers::{
-    apply_corners, attach_elastic_ripple, attach_ink_crossfade, attach_spotlight, build_state_layer,
-};
-use crate::theme_bridge::{active_design_preset, color_with_alpha, rgba_to_hsla};
+use crate::feedback_layers::{apply_corners, build_state_layer};
+#[cfg(test)]
+use crate::scope::resolve_scoped_design;
+#[cfg(test)]
+use crate::theme_bridge::rgba_to_hsla;
+use crate::theme_bridge::with_active_design_state;
+
+#[path = "feedback_resolve.rs"]
+mod resolve;
 
 pub use crate::feedback_geom::MAX_ACTIVE_RIPPLES;
+use resolve::{
+    EffectSpec, FeedbackThemeSnapshot, attach_signature_effect, prepare_press_feedback,
+    resolve_feedback_geometry_from_outer, resolve_outer_corners, resolve_press_colors,
+};
+#[cfg(test)]
+use resolve::{extract_style_corner_radii, resolve_feedback_geometry};
 
 /// Resolves effective ripple enablement following `instance -> NorelScope -> Preset.feedback`.
 #[must_use]
@@ -216,57 +230,23 @@ impl Styled for NorelFeedbackLayer {
 
 impl RenderOnce for NorelFeedbackLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let (fb, c, p) = (&preset.feedback, &preset.style.colors, self.p);
-        let sig = resolve_interaction_signature(
-            p.signature_override,
-            p.ripple_override,
-            p.scope.as_ref(),
-            fb,
-        );
-        let accent_rgb = p.scope.and_then(|s| s.accent_override).unwrap_or(c.primary);
-        let (accent, outline) = (rgba_to_hsla(accent_rgb), rgba_to_hsla(c.outline));
-        let state_tint = p.ripple_color.unwrap_or_else(|| {
-            if fb.use_state_layer_tint {
-                accent
-            } else {
-                rgba_to_hsla(c.on_surface)
-            }
-        });
-        let effect_tint = p.ripple_color.unwrap_or(accent);
-        let geom = resolve_feedback_geometry(
-            p.corner_radii,
-            &p.style,
-            p.scope.as_ref(),
-            window.rem_size(),
-        );
-        let grp = SharedString::from(format!("norel-fb-{:?}", self.id));
+        let p = self.p;
+        let rem = window.rem_size();
+        let outer_corners = resolve_outer_corners(p.corner_radii, &p.style, p.scope.as_ref(), rem);
 
-        let base_shadows = p.style.box_shadow.clone().unwrap_or_default();
         let mut root = div()
             .id(self.id.clone())
             .relative()
             .when(p.style.display.is_none(), |t| t.flex().flex_col())
-            .when_some(geom.outer_corners, apply_corners)
+            .when_some(outer_corners, apply_corners)
             .when_some(p.focus_handle, |t, (h, tab)| {
                 t.track_focus(&h.tab_index(0).tab_stop(tab))
             })
             .when(p.suppress_mouse_focus, |t| t.suppress_mouse_focus())
             .when_some(p.focus_ring, |t, ring| {
+                let base_shadows = p.style.box_shadow.clone().unwrap_or_default();
                 t.norel_focus_ring(base_shadows, ring)
             })
-            .when(self.press_feedback, |t| {
-                t.group(grp.clone()).cursor_pointer()
-            })
-            .when_some(
-                self.press_feedback.then_some(p.active_style).flatten(),
-                |t, a| {
-                    t.active(move |mut s| {
-                        s.refine(&a);
-                        s
-                    })
-                },
-            )
             .when_some(p.on_key_down, |t, cb| {
                 t.on_key_down(move |e, w, cx| cb(e, w, cx))
             })
@@ -275,163 +255,55 @@ impl RenderOnce for NorelFeedbackLayer {
             root = a11y.apply(root);
         }
 
-        let (h_bg, p_bg) = (
-            state_tint.alpha(fb.hover_opacity),
-            state_tint.alpha(fb.pressed_opacity),
-        );
-        let spec = EffectSpec {
-            sig,
-            accent_rgb,
-            tint: effect_tint,
-            spotlight: p.spotlight_color,
-            geom,
-        };
-        let state_layer = self.press_feedback.then(|| {
-            build_state_layer(
+        let press_layers = if let Some((grp, theme)) =
+            prepare_press_feedback(self.press_feedback, &self.id, || {
+                with_active_design_state(cx, |global, backdrop| {
+                    FeedbackThemeSnapshot::resolve(global, backdrop, p.scope.as_ref())
+                })
+            }) {
+            root = root
+                .group(grp.clone())
+                .cursor_pointer()
+                .when_some(p.active_style, |t, a| {
+                    t.active(move |mut s| {
+                        s.refine(&a);
+                        s
+                    })
+                });
+            let geom = resolve_feedback_geometry_from_outer(outer_corners, &p.style, rem);
+            let sig = resolve_interaction_signature(
+                p.signature_override,
+                p.ripple_override,
+                p.scope.as_ref(),
+                &theme.feedback,
+            );
+            let colors =
+                resolve_press_colors(&theme, p.scope.as_ref(), p.ripple_color, p.spotlight_color);
+            let state = build_state_layer(
                 &self.id,
                 grp.clone(),
                 geom.inner_corners,
-                h_bg,
-                p_bg,
+                colors.hover_bg,
+                colors.pressed_bg,
                 sig,
-                effect_tint,
-                outline,
+                colors.effect_tint,
+                colors.outline,
                 geom.has_resting_border,
-            )
-        });
-        let effect_layer = self
-            .press_feedback
-            .then(|| attach_signature_effect(&mut root, &self.id, grp, &preset, spec, window, cx))
-            .flatten();
+            );
+            let spec = EffectSpec { sig, colors, geom };
+            let effect =
+                attach_signature_effect(&mut root, &self.id, grp, &theme, spec, window, cx);
+            Some((state, effect))
+        } else {
+            None
+        };
 
         root.style().refine(&p.style);
         root.children(p.children)
-            .when_some(state_layer, |t, el| t.child(el))
-            .when_some(effect_layer, |t, el| t.child(el))
+            .when_some(press_layers, |t, (state, effect)| {
+                t.child(state).when_some(effect, |el, eff| el.child(eff))
+            })
             .a11y_disabled(p.a11y_disabled)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct FeedbackGeometry {
-    outer_corners: Option<Corners<Pixels>>,
-    inner_corners: Option<Corners<Pixels>>,
-    inner_radii: CornerRadii,
-    has_resting_border: bool,
-}
-
-#[derive(Clone, Copy)]
-struct EffectSpec {
-    sig: InteractionSignature,
-    accent_rgb: RgbaColor,
-    tint: Hsla,
-    spotlight: Option<Hsla>,
-    geom: FeedbackGeometry,
-}
-
-fn abs_px(v: Option<AbsoluteLength>, rem: Pixels) -> f32 {
-    v.map_or(0.0, |len| f32::from(len.to_pixels(rem)).max(0.0))
-}
-
-fn extract_style_corner_radii(style: &StyleRefinement, rem: Pixels) -> Option<Corners<Pixels>> {
-    let c = &style.corner_radii;
-    [c.top_left, c.top_right, c.bottom_right, c.bottom_left]
-        .iter()
-        .any(Option::is_some)
-        .then(|| Corners {
-            top_left: px(abs_px(c.top_left, rem)),
-            top_right: px(abs_px(c.top_right, rem)),
-            bottom_right: px(abs_px(c.bottom_right, rem)),
-            bottom_left: px(abs_px(c.bottom_left, rem)),
-        })
-}
-
-fn resolve_feedback_geometry(
-    explicit: Option<Corners<Pixels>>,
-    style: &StyleRefinement,
-    scope: Option<&NorelScope>,
-    rem: Pixels,
-) -> FeedbackGeometry {
-    let outer_corners = explicit
-        .or_else(|| extract_style_corner_radii(style, rem))
-        .or_else(|| {
-            scope
-                .and_then(|s| s.radius_override)
-                .map(|r| Corners::all(px(r)))
-        });
-    let b = &style.border_widths;
-    let [t, r, bt, l] = [b.top, b.right, b.bottom, b.left].map(|v| abs_px(v, rem));
-    let sub = |v: Pixels, w: f32| px((f32::from(v) - w).max(0.0));
-    let inner_corners = outer_corners.map(|c| Corners {
-        top_left: sub(c.top_left, t.max(l)),
-        top_right: sub(c.top_right, t.max(r)),
-        bottom_right: sub(c.bottom_right, bt.max(r)),
-        bottom_left: sub(c.bottom_left, bt.max(l)),
-    });
-    let inner_radii =
-        inner_corners.map_or_else(|| CornerRadii::uniform(0.0), CornerRadii::from_corners);
-    FeedbackGeometry {
-        outer_corners,
-        inner_corners,
-        inner_radii,
-        has_resting_border: t.max(r).max(bt).max(l) > 0.0,
-    }
-}
-
-fn attach_signature_effect(
-    root: &mut gpui_kit::Stateful<gpui_kit::Div>,
-    id: &ElementId,
-    grp: SharedString,
-    preset: &norel_design::preset::DesignPreset,
-    spec: EffectSpec,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
-    use InteractionSignature as S;
-    let (fb, is_dark) = (&preset.feedback, preset.style.mode.is_dark());
-    let (corners, radii) = (spec.geom.inner_corners, spec.geom.inner_radii);
-    match spec.sig {
-        S::MechanicalCrisp | S::HardOffsetPress => None,
-        S::PhysicalDetent => {
-            let a = if is_dark { 0.45 } else { 0.22 };
-            let shadow = color_with_alpha(RgbaColor::from_hex(0x0A_0B_0E), a);
-            Some(
-                div()
-                    .id((id.clone(), "detent-inset"))
-                    .absolute()
-                    .inset_0()
-                    .when_some(corners, apply_corners)
-                    .border_t_2()
-                    .border_color(transparent_black())
-                    .group_active(grp, move |s| s.border_color(shadow))
-                    .into_any_element(),
-            )
-        }
-        S::ElasticRipple => {
-            let sp = preset.motion.spring_control;
-            Some(attach_elastic_ripple(
-                root, id, spec.tint, fb, sp, corners, radii, window, cx,
-            ))
-        }
-        S::InkCrossFade => Some(attach_ink_crossfade(root, id, spec.tint, radii, window, cx)),
-        S::SpecularSpotlight => {
-            let rgb = if is_dark {
-                spec.accent_rgb.blend(preset.style.specular_rim_color, 0.72)
-            } else {
-                spec.accent_rgb
-            };
-            let glow = spec.spotlight.unwrap_or_else(|| rgba_to_hsla(rgb));
-            let def_a = if is_dark { 0.18 } else { 0.24 };
-            let alpha = if fb.spotlight_alpha > 0.01 {
-                fb.spotlight_alpha.clamp(0.0, 0.45)
-            } else {
-                def_a
-            };
-            let rad = fb.spotlight_radius_px.max(48.0);
-            Some(attach_spotlight(
-                root, id, glow, rad, alpha, radii, window, cx,
-            ))
-        }
     }
 }
 
