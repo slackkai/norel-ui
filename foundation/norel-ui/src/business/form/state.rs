@@ -188,6 +188,11 @@ impl<T: Clone + PartialEq + 'static> FormState<T> {
     }
 
     #[must_use]
+    pub fn visible_errors(&self) -> FieldErrors {
+        self.core.visible_errors()
+    }
+
+    #[must_use]
     pub fn field_error(&self, field: &str) -> Option<&str> {
         self.core.field_error(field)
     }

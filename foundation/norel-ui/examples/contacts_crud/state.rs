@@ -1,9 +1,15 @@
-use norel_ui::{
-    DraftController, DraftSaveBlocked, FieldErrors, FormValidate, SaveOutcome, SaveTicket,
-    SelectionGuard, SwitchDecision, require_email, require_non_empty,
-};
+use std::cell::Cell;
+use std::cmp::Ordering;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+use norel_ui::norel_design::paths::{AppPaths as _, StandardAppPaths};
+use norel_ui::{FieldErrors, FormValidate, RecordCoordinator, require_email, require_non_empty};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contact {
     pub id: u64,
     pub name: String,
@@ -54,329 +60,174 @@ impl FormValidate for Contact {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContactNav {
-    Select(u64),
-    CreateNew,
-    BackToList,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContactSort {
+    #[default]
+    NameAsc,
+    RoleAsc,
+    NewestFirst,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EditorTarget {
-    None,
-    Existing(u64),
-    Creating(u64),
+impl ContactSort {
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::NameAsc => "name",
+            Self::RoleAsc => "role",
+            Self::NewestFirst => "newest",
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Self {
+        match slug {
+            "role" => Self::RoleAsc,
+            "newest" => Self::NewestFirst,
+            _ => Self::NameAsc,
+        }
+    }
+
+    pub fn cmp(self, a: &Contact, b: &Contact) -> Ordering {
+        match self {
+            Self::NameAsc => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id)),
+            Self::RoleAsc => a
+                .role
+                .to_lowercase()
+                .cmp(&b.role.to_lowercase())
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            Self::NewestFirst => b.id.cmp(&a.id),
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NavStep {
-    NoOp,
-    BlockedWhileSaving,
-    Applied,
-    ConfirmUnsaved(ContactNav),
+pub fn sample_contacts() -> Vec<Contact> {
+    vec![
+        Contact::new(1, "Alice Chen", "alice@norel.dev", "Design Systems Lead"),
+        Contact::new(2, "Lin Wei", "lin.wei@norel.dev", "Robotics Firmware"),
+        Contact::new(3, "Maya Patel", "maya@norel.dev", "Agent Runtime"),
+    ]
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SaveStart {
-    Started {
-        ticket: SaveTicket,
-        snapshot: Contact,
-    },
-    AlreadyCleanNavigated,
-    ValidationFailed(FieldErrors),
-    Blocked(DraftSaveBlocked),
+/// Checks whether `email` is already used by a different saved contact (case-insensitive).
+pub fn is_email_taken(records: &[Contact], current_id: u64, email: &str) -> bool {
+    let trimmed = email.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    records
+        .iter()
+        .any(|c| c.id != current_id && c.email.trim().eq_ignore_ascii_case(trimmed))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SaveFinish {
-    pub outcome: SaveOutcome,
-    pub persisted: bool,
-    pub navigated: bool,
-}
-
-pub struct ContactsCrudState {
+/// Constructs a reusable [`RecordCoordinator<u64, Contact>`] with monotonic IDs and duplicate support.
+pub fn build_contacts_coordinator(
     contacts: Vec<Contact>,
-    next_id: u64,
-    target: EditorTarget,
-    draft: DraftController<Contact>,
-    guard: SelectionGuard<ContactNav>,
-    save_nav_ticket: Option<SaveTicket>,
+) -> (RecordCoordinator<u64, Contact>, Contact) {
+    let start_id = contacts
+        .iter()
+        .map(|c| c.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let next_id = Rc::new(Cell::new(start_id));
+    let id_for_blank = Rc::clone(&next_id);
+    let id_for_dup = Rc::clone(&next_id);
+
+    let (coord, initial) = RecordCoordinator::new(
+        contacts,
+        |c: &Contact| c.id,
+        move || {
+            let id = id_for_blank.get();
+            id_for_blank.set(id.saturating_add(1));
+            Contact::blank(id)
+        },
+    );
+    let coord = coord.with_duplicate_factory(move |src: &Contact| {
+        let id = id_for_dup.get();
+        id_for_dup.set(id.saturating_add(1));
+        Contact {
+            id,
+            name: format!("{} (Copy)", src.name),
+            email: String::new(),
+            role: src.role.clone(),
+        }
+    });
+    (coord, initial)
 }
 
-impl ContactsCrudState {
-    pub fn with_sample_contacts() -> Self {
-        Self::new(vec![
-            Contact::new(1, "Alice Chen", "alice@norel.dev", "Design Systems Lead"),
-            Contact::new(2, "Lin Wei", "lin.wei@norel.dev", "Robotics Firmware"),
-            Contact::new(3, "Maya Patel", "maya@norel.dev", "Agent Runtime"),
-        ])
-    }
+/// Simple JSON file persistence for contacts (uses OS app data dir or explicit path for tests).
+#[derive(Clone, Debug)]
+pub struct ContactsStore {
+    path: PathBuf,
+}
 
-    pub fn new(contacts: Vec<Contact>) -> Self {
-        let next_id = contacts
-            .iter()
-            .map(|c| c.id)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
-        let (target, initial) = match contacts.first().cloned() {
-            Some(first) => (EditorTarget::Existing(first.id), first),
-            None => (EditorTarget::None, Contact::blank(0)),
-        };
+impl ContactsStore {
+    pub fn default_app_store() -> Self {
+        let dir = StandardAppPaths::current()
+            .data_dir("NorelContactsCrudExample")
+            .unwrap_or_else(|_| std::env::temp_dir().join("norel-contacts-crud"));
         Self {
-            contacts,
-            next_id,
-            target,
-            draft: DraftController::new(initial),
-            guard: SelectionGuard::new(),
-            save_nav_ticket: None,
+            path: dir.join("contacts.json"),
         }
-    }
-
-    pub fn contacts(&self) -> &[Contact] {
-        &self.contacts
     }
 
     #[cfg(test)]
-    pub const fn target(&self) -> EditorTarget {
-        self.target
-    }
-
-    pub const fn active_list_id(&self) -> Option<u64> {
-        match self.target {
-            EditorTarget::Existing(id) => Some(id),
-            EditorTarget::None | EditorTarget::Creating(_) => None,
-        }
-    }
-
-    pub const fn has_detail(&self) -> bool {
-        !matches!(self.target, EditorTarget::None)
-    }
-
-    pub const fn is_creating(&self) -> bool {
-        matches!(self.target, EditorTarget::Creating(_))
-    }
-
-    pub const fn draft(&self) -> &DraftController<Contact> {
-        &self.draft
+    pub fn at_path(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
     }
 
     #[cfg(test)]
-    pub const fn guard(&self) -> &SelectionGuard<ContactNav> {
-        &self.guard
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
-    pub fn request_nav(&mut self, nav: ContactNav) -> NavStep {
-        if self.draft.is_saving() {
-            return NavStep::BlockedWhileSaving;
-        }
-        if self.is_noop_nav(nav) {
-            self.guard.cancel();
-            self.save_nav_ticket = None;
-            return NavStep::NoOp;
-        }
-        match self.guard.request_switch(nav, self.draft.is_dirty()) {
-            SwitchDecision::Proceed(next) => {
-                self.apply_nav(next);
-                NavStep::Applied
-            }
-            SwitchDecision::ConfirmUnsaved(next) => {
-                self.save_nav_ticket = None;
-                NavStep::ConfirmUnsaved(next)
-            }
-        }
+    pub fn load_or_default(&self) -> Vec<Contact> {
+        self.load()
+            .ok()
+            .flatten()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(sample_contacts)
     }
 
-    pub fn confirm_discard(&mut self) -> bool {
-        if self.draft.is_saving() {
-            return false;
-        }
-        self.save_nav_ticket = None;
-        let Some(nav) = self.guard.confirm_discard() else {
-            return false;
+    pub fn load(&self) -> Result<Option<Vec<Contact>>, String> {
+        let raw = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(format!("read failed: {err}")),
         };
-        self.apply_nav(nav);
-        true
+        serde_json::from_str::<Vec<Contact>>(&raw)
+            .map(Some)
+            .map_err(|err| format!("parse failed: {err}"))
     }
 
-    pub fn cancel_pending_nav(&mut self) {
-        self.guard.cancel();
-        self.save_nav_ticket = None;
+    pub fn save(&self, contacts: &[Contact]) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(contacts)
+            .map_err(|err| format!("encode failed: {err}"))?;
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err| format!("mkdir failed: {err}"))?;
+        }
+        let tmp = temp_sibling(&self.path);
+        fs::write(&tmp, json.as_bytes()).map_err(|err| format!("write failed: {err}"))?;
+        if fs::rename(&tmp, &self.path).is_err() {
+            let res = fs::write(&self.path, json.as_bytes());
+            let _ = fs::remove_file(&tmp);
+            res.map_err(|err| format!("write failed: {err}"))?;
+        }
+        Ok(())
     }
+}
 
-    pub fn edit(&mut self, mutate: impl FnOnce(&mut Contact)) -> bool {
-        if !self.has_detail() {
-            return false;
-        }
-        if self.draft.edit(mutate) {
-            let _ = self.draft.validate();
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn undo(&mut self) -> bool {
-        if !self.has_detail() || self.draft.is_saving() {
-            return false;
-        }
-        if self.draft.undo() {
-            let _ = self.draft.validate();
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn revert(&mut self) -> bool {
-        if !self.has_detail() || self.draft.is_saving() {
-            return false;
-        }
-        self.draft.revert()
-    }
-
-    pub fn begin_save(&mut self, continue_after_save: bool) -> SaveStart {
-        if !self.has_detail() {
-            self.cancel_pending_nav();
-            return SaveStart::Blocked(DraftSaveBlocked::Clean);
-        }
-        if self.draft.is_saving() {
-            return SaveStart::Blocked(DraftSaveBlocked::AlreadySaving);
-        }
-        if !continue_after_save {
-            self.cancel_pending_nav();
-        }
-        match self.draft.begin_save() {
-            Ok((ticket, snapshot)) => {
-                self.save_nav_ticket =
-                    (continue_after_save && self.guard.has_pending()).then_some(ticket);
-                SaveStart::Started { ticket, snapshot }
-            }
-            Err(DraftSaveBlocked::ValidationFailed(errs)) => {
-                if continue_after_save {
-                    self.cancel_pending_nav();
-                }
-                SaveStart::ValidationFailed(errs)
-            }
-            Err(DraftSaveBlocked::Clean) => {
-                if continue_after_save && let Some(nav) = self.guard.confirm_discard() {
-                    self.apply_nav(nav);
-                    return SaveStart::AlreadyCleanNavigated;
-                }
-                self.save_nav_ticket = None;
-                SaveStart::Blocked(DraftSaveBlocked::Clean)
-            }
-            Err(other) => SaveStart::Blocked(other),
-        }
-    }
-
-    pub fn complete_save(
-        &mut self,
-        ticket: SaveTicket,
-        snapshot: Contact,
-        result: Result<(), String>,
-    ) -> SaveFinish {
-        let outcome = self.draft.complete_save(ticket, result);
-        if matches!(outcome, SaveOutcome::IgnoredStale) {
-            return SaveFinish {
-                outcome,
-                persisted: false,
-                navigated: false,
-            };
-        }
-        let matched_nav_ticket = self.save_nav_ticket == Some(ticket);
-        if matched_nav_ticket {
-            self.save_nav_ticket = None;
-        }
-
-        match &outcome {
-            SaveOutcome::CommittedClean | SaveOutcome::CommittedWithPendingEdits => {
-                self.upsert_contact(snapshot);
-                if matched_nav_ticket {
-                    if let Some(nav) = self.guard.confirm_after_save(&outcome) {
-                        self.apply_nav(nav);
-                        return SaveFinish {
-                            outcome,
-                            persisted: true,
-                            navigated: true,
-                        };
-                    }
-                    // Newer edits arrived while saving: cancel pending switch so it cannot leak
-                    // into a subsequent normal Save.
-                    self.guard.cancel();
-                } else {
-                    self.guard.cancel();
-                }
-                SaveFinish {
-                    outcome,
-                    persisted: true,
-                    navigated: false,
-                }
-            }
-            SaveOutcome::Failed(_) => {
-                if matched_nav_ticket {
-                    self.guard.cancel();
-                }
-                SaveFinish {
-                    outcome,
-                    persisted: false,
-                    navigated: false,
-                }
-            }
-            SaveOutcome::IgnoredStale => SaveFinish {
-                outcome,
-                persisted: false,
-                navigated: false,
-            },
-        }
-    }
-
-    fn is_noop_nav(&self, nav: ContactNav) -> bool {
-        match nav {
-            ContactNav::Select(id) => {
-                self.target == EditorTarget::Existing(id)
-                    || !self.contacts.iter().any(|c| c.id == id)
-            }
-            ContactNav::CreateNew => self.is_creating() && !self.draft.is_dirty(),
-            ContactNav::BackToList => self.target == EditorTarget::None,
-        }
-    }
-
-    fn apply_nav(&mut self, nav: ContactNav) {
-        self.save_nav_ticket = None;
-        match nav {
-            ContactNav::Select(id) => {
-                if let Some(rec) = self.contacts.iter().find(|c| c.id == id).cloned() {
-                    self.target = EditorTarget::Existing(id);
-                    self.draft.reset_to(rec);
-                } else {
-                    self.target = EditorTarget::None;
-                    self.draft.reset_to(Contact::blank(0));
-                }
-            }
-            ContactNav::CreateNew => {
-                let id = self.next_id;
-                self.next_id = self.next_id.saturating_add(1);
-                self.target = EditorTarget::Creating(id);
-                self.draft.reset_to(Contact::blank(id));
-            }
-            ContactNav::BackToList => {
-                self.target = EditorTarget::None;
-                self.draft.reset_to(Contact::blank(0));
-            }
-        }
-    }
-
-    fn upsert_contact(&mut self, snapshot: Contact) {
-        if let Some(slot) = self.contacts.iter_mut().find(|c| c.id == snapshot.id) {
-            *slot = snapshot.clone();
-        } else {
-            self.contacts.push(snapshot.clone());
-        }
-        if self.target == EditorTarget::Creating(snapshot.id) {
-            self.target = EditorTarget::Existing(snapshot.id);
-        }
-    }
+fn temp_sibling(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_else(|| "contacts.json".into());
+    name.push(format!(".tmp.{}", std::process::id()));
+    path.with_file_name(name)
 }
 
 #[cfg(test)]

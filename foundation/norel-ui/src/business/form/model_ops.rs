@@ -174,6 +174,27 @@ impl<T: Clone + PartialEq> FormCore<T> {
         show.then_some(err)
     }
 
+    /// Returns all currently visible errors honoring [`ValidationMode`], `touched`, `submitted`,
+    /// and field visibility.
+    #[must_use]
+    pub fn visible_errors(&self) -> FieldErrors {
+        let mut out = FieldErrors::new();
+        for (field, msg) in self.effective_errors().iter() {
+            if self.visible_field_error(field).is_some() {
+                out.insert(field, msg);
+            }
+        }
+        out
+    }
+
+    /// Returns `true` if `ticket` is still the active in-flight async validation for its field.
+    #[must_use]
+    pub fn is_async_ticket_current(&self, ticket: &AsyncValidateTicket) -> bool {
+        self.active_async.get(ticket.field.as_ref()) == Some(ticket)
+            && ticket.revision == self.draft.revision()
+            && self.is_field_visible(ticket.field.as_ref())
+    }
+
     /// Starts an async validation run for `field`, superseding any earlier run on the same field.
     pub fn begin_async_validation(
         &mut self,

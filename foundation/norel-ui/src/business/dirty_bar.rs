@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use super::form::FormState;
 use crate::button::NorelButton;
+use crate::desktop::i18n::NorelLocaleStrings;
 use crate::expand::NorelExpand;
 use crate::patterns::{
     PatternEdge, PatternSurface, apply_chrome_divider, pattern_chrome_bg, resolve_pattern_chrome,
@@ -91,13 +92,7 @@ impl NorelDirtyBar {
             .save_state()
             .error_message()
             .map(str::to_owned)
-            .or_else(|| {
-                if state.is_submitted() || state.any_touched() {
-                    state.effective_errors().summary()
-                } else {
-                    None
-                }
-            });
+            .or_else(|| state.visible_errors().summary());
         let visible =
             state.is_dirty() || state.is_saving() || state.save_state().error_message().is_some();
         let (wu, wr, wv) = (form.downgrade(), form.downgrade(), form.downgrade());
@@ -181,6 +176,18 @@ impl NorelDirtyBar {
         self.revert_label = revert.into();
         self.saving_label = saving.into();
         self.retry_label = retry.into();
+        self
+    }
+
+    /// Applies standard localized button labels from [`NorelLocaleStrings`].
+    #[must_use]
+    pub fn with_locale(mut self, strings: &NorelLocaleStrings) -> Self {
+        self.undo_label = strings.undo.clone();
+        self.redo_label = strings.redo.clone();
+        self.revert_label = strings.revert.clone();
+        self.save_label = strings.save.clone();
+        self.saving_label = strings.saving.clone();
+        self.retry_label = strings.retry_save.clone();
         self
     }
 

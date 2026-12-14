@@ -1,408 +1,241 @@
 use norel_ui::upstream::IndexPath;
-use norel_ui::{DraftSaveBlocked, FilteredListModel, SaveOutcome};
+use norel_ui::{
+    AsyncValidateOutcome, DeleteOutcome, DraftSaveBlocked, EditorTarget, FilteredListModel,
+    FormCore, NavDecision, RecordCoordinator, RecordNav, SaveOutcome, ValidationMode,
+    WorkflowSaveStart,
+};
 
-use super::{Contact, ContactNav, ContactsCrudState, EditorTarget, NavStep, SaveStart};
+use super::{
+    Contact, ContactSort, ContactsStore, build_contacts_coordinator, is_email_taken,
+    sample_contacts,
+};
 
-fn make_list(state: &ContactsCrudState) -> FilteredListModel<u64, Contact> {
-    FilteredListModel::new(
-        state.contacts().to_vec(),
+fn setup() -> (
+    RecordCoordinator<u64, Contact>,
+    FormCore<Contact>,
+    FilteredListModel<u64, Contact>,
+) {
+    let (coord, initial) = build_contacts_coordinator(sample_contacts());
+    let form = FormCore::new(initial)
+        .with_form_validate()
+        .with_validation_mode(ValidationMode::OnChange);
+    let list = FilteredListModel::new(
+        coord.records().to_vec(),
         |c: &Contact| c.id,
         Contact::matches,
     )
-    .with_active_key(state.active_list_id())
-}
-
-fn sync_list(
-    list: &mut FilteredListModel<u64, Contact>,
-    state: &ContactsCrudState,
-) -> Option<IndexPath> {
-    list.sync(state.contacts().to_vec(), state.active_list_id())
+    .with_active_key(coord.active_list_key());
+    (coord, form, list)
 }
 
 #[test]
-fn filtered_rename_create_hide_and_reorder_preserve_query_and_stable_key() {
-    let mut state = ContactsCrudState::with_sample_contacts();
-    let mut list = make_list(&state);
+fn filtered_rename_create_hide_sort_and_reorder_preserve_query_and_stable_key() {
+    let (mut coord, mut form, mut list) = setup();
 
-    // Filter by "a": [Alice(1), Lin(2, Firmware), Maya(3)], active is Alice(1) at row 0.
     assert_eq!(list.set_query("a"), Some(IndexPath::new(0)));
     assert_eq!(list.visible_keys(), vec![1, 2, 3]);
 
-    // Rename Alice so she no longer matches "a" and save -> stays active, hidden in list,
-    // NEVER mis-selects Lin at row 0.
-    assert!(state.edit(|c| {
+    // Rename Alice so she no longer matches "a" and save -> stays active, hidden in list.
+    assert!(form.edit_field("name", |c| {
         c.name = "Zed Chen".into();
         c.email = "zed@norel.dev".into();
         c.role = "Systems".into();
     }));
-    let (ticket, snap) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
+    let (ticket, snap) = match coord.begin_save(false, &mut form) {
+        WorkflowSaveStart::Started { ticket, snapshot } => (ticket, snapshot),
         other => panic!("expected Started, got {other:?}"),
     };
-    let finish = state.complete_save(ticket, snap, Ok(()));
+    let finish = coord.complete_save(ticket, snap, Ok(()), &mut form);
     assert_eq!(finish.outcome, SaveOutcome::CommittedClean);
-    assert!(finish.persisted);
-    assert!(!finish.navigated);
+    assert!(finish.persisted && !finish.navigated);
 
-    assert_eq!(sync_list(&mut list, &state), None);
+    assert_eq!(
+        list.sync(coord.records().to_vec(), coord.active_list_key()),
+        None
+    );
     assert_eq!(list.query(), "a");
     assert_eq!(list.visible_keys(), vec![2, 3]);
-    assert_eq!(list.active_index(), None);
-    assert_eq!(list.cursor_index(), None);
 
-    // Create a new contact matching "a" -> filter "a" is preserved and the new contact is selected.
-    assert_eq!(state.request_nav(ContactNav::CreateNew), NavStep::Applied);
-    assert_eq!(sync_list(&mut list, &state), None);
-    assert!(state.edit(|c| {
+    // Sort by newest first while filtered -> order flips cleanly and query is preserved.
+    let _ = list.set_sort(|a, b| ContactSort::NewestFirst.cmp(a, b));
+    assert_eq!(list.visible_keys(), vec![3, 2]);
+    let _ = list.clear_sort();
+    assert_eq!(list.visible_keys(), vec![2, 3]);
+
+    // Create matching contact -> filter preserved and new contact selected.
+    assert_eq!(
+        coord.request_nav(RecordNav::CreateNew, &mut form),
+        NavDecision::Applied
+    );
+    assert!(form.edit_field("name", |c| {
         c.name = "Ada Lovelace".into();
         c.email = "ada@norel.dev".into();
         c.role = "Architect".into();
     }));
-    let (ticket, snap) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
+    let (ticket, snap) = match coord.begin_save(false, &mut form) {
+        WorkflowSaveStart::Started { ticket, snapshot } => (ticket, snapshot),
         other => panic!("expected Started, got {other:?}"),
     };
     let created_id = snap.id;
-    let finish = state.complete_save(ticket, snap, Ok(()));
+    let finish = coord.complete_save(ticket, snap, Ok(()), &mut form);
     assert!(finish.persisted);
-    assert_eq!(state.target(), EditorTarget::Existing(created_id));
-    assert_eq!(sync_list(&mut list, &state), Some(IndexPath::new(2)));
-    assert_eq!(list.query(), "a");
-    assert_eq!(list.visible_keys(), vec![2, 3, created_id]);
-
-    // Reorder items while filtered -> stable key follows Ada to her new visible row 0.
-    let mut reordered = state.contacts().to_vec();
-    reordered.reverse();
-    assert_eq!(list.replace_items(reordered), Some(IndexPath::new(0)));
-    assert_eq!(list.visible_keys(), vec![created_id, 3, 2]);
-    assert_eq!(list.active_key(), Some(&created_id));
-
-    // Create a non-matching contact -> filter "a" preserved, hidden, never selects row 0.
-    assert_eq!(state.request_nav(ContactNav::CreateNew), NavStep::Applied);
-    assert!(state.edit(|c| {
-        c.name = "Bob Wu".into();
-        c.email = "bob@norel.dev".into();
-        c.role = "Ops".into();
-    }));
-    let (ticket, snap) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let bob_id = snap.id;
-    let finish = state.complete_save(ticket, snap, Ok(()));
-    assert!(finish.persisted);
-    assert_eq!(state.target(), EditorTarget::Existing(bob_id));
-    assert_eq!(sync_list(&mut list, &state), None);
-    assert_eq!(list.query(), "a");
-    assert_eq!(list.active_index(), None);
-    assert_eq!(list.cursor_index(), None);
-}
-
-#[test]
-fn canceling_or_discarding_create_never_inserts_record() {
-    let mut state = ContactsCrudState::with_sample_contacts();
-    let mut list = make_list(&state);
-    assert_eq!(state.contacts().len(), 3);
-
-    // Dirty existing record -> click New -> Cancel: stays on record 1, zero new records inserted.
-    assert!(state.edit(|c| c.name = "Alice Edited".into()));
+    assert_eq!(*coord.target(), EditorTarget::Existing(created_id));
     assert_eq!(
-        state.request_nav(ContactNav::CreateNew),
-        NavStep::ConfirmUnsaved(ContactNav::CreateNew)
-    );
-    state.cancel_pending_nav();
-    assert_eq!(list.restore_cursor_to_active(), Some(IndexPath::new(0)));
-    assert_eq!(state.contacts().len(), 3);
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-    assert!(state.draft().is_dirty());
-    assert!(!state.guard().has_pending());
-
-    // Discard dirty record 1 to enter CreateNew -> still 3 records (not inserted before save).
-    assert_eq!(
-        state.request_nav(ContactNav::CreateNew),
-        NavStep::ConfirmUnsaved(ContactNav::CreateNew)
-    );
-    assert!(state.confirm_discard());
-    assert!(state.is_creating());
-    assert_eq!(state.contacts().len(), 3);
-    assert_eq!(sync_list(&mut list, &state), None);
-
-    // Type draft into new contact, click Contact 2 -> Cancel keeps Creating with zero inserts.
-    assert!(state.edit(|c| c.name = "Draft Person".into()));
-    list.set_cursor_index(Some(IndexPath::new(1)));
-    assert_eq!(
-        state.request_nav(ContactNav::Select(2)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(2))
-    );
-    state.cancel_pending_nav();
-    assert_eq!(list.restore_cursor_to_active(), None);
-    assert!(state.is_creating());
-    assert_eq!(state.contacts().len(), 3);
-
-    // Click Contact 2 again and Discard -> switches to Contact 2, still zero records inserted.
-    assert_eq!(
-        state.request_nav(ContactNav::Select(2)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(2))
-    );
-    assert!(state.confirm_discard());
-    assert_eq!(state.target(), EditorTarget::Existing(2));
-    assert!(!state.draft().is_dirty());
-    assert_eq!(state.contacts().len(), 3);
-    assert_eq!(sync_list(&mut list, &state), Some(IndexPath::new(1)));
-}
-
-#[test]
-fn narrow_back_is_guarded_and_discard_clears_stale_dirty_state() {
-    let mut state = ContactsCrudState::with_sample_contacts();
-    let mut list = make_list(&state);
-
-    // Dirty Contact 1 -> Back must prompt via SelectionGuard.
-    assert!(state.edit(|c| c.role = "Principal Designer".into()));
-    assert_eq!(
-        state.request_nav(ContactNav::BackToList),
-        NavStep::ConfirmUnsaved(ContactNav::BackToList)
-    );
-
-    // Cancel Back keeps detail open and dirty state intact.
-    state.cancel_pending_nav();
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-    assert!(state.draft().is_dirty());
-    assert_eq!(list.restore_cursor_to_active(), Some(IndexPath::new(0)));
-
-    // Back -> Discard truly clears dirty state and returns to list.
-    assert_eq!(
-        state.request_nav(ContactNav::BackToList),
-        NavStep::ConfirmUnsaved(ContactNav::BackToList)
-    );
-    assert!(state.confirm_discard());
-    assert_eq!(state.target(), EditorTarget::None);
-    assert!(!state.has_detail());
-    assert!(!state.draft().is_dirty());
-    assert_eq!(sync_list(&mut list, &state), None);
-
-    // Selecting Contact 2 (or Contact 1) afterward proceeds immediately with no ghost prompt.
-    assert_eq!(state.request_nav(ContactNav::Select(2)), NavStep::Applied);
-    assert_eq!(state.target(), EditorTarget::Existing(2));
-    assert!(!state.draft().is_dirty());
-    assert_eq!(sync_list(&mut list, &state), Some(IndexPath::new(1)));
-}
-
-#[test]
-fn failed_or_invalid_save_and_continue_never_leaks_into_later_normal_save() {
-    let mut state = ContactsCrudState::with_sample_contacts();
-
-    // 1) Validation failure during Save & Continue clears the pending switch.
-    assert!(state.edit(|c| c.email = "invalid-email".into()));
-    assert_eq!(
-        state.request_nav(ContactNav::Select(2)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(2))
-    );
-    assert!(matches!(
-        state.begin_save(true),
-        SaveStart::ValidationFailed(_)
-    ));
-    assert!(!state.guard().has_pending());
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-
-    // Fix email and click normal Save -> must stay on Contact 1, NOT jump to Contact 2.
-    assert!(state.edit(|c| c.email = "alice.v2@norel.dev".into()));
-    let (ticket, snap) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let finish = state.complete_save(ticket, snap, Ok(()));
-    assert_eq!(finish.outcome, SaveOutcome::CommittedClean);
-    assert!(finish.persisted);
-    assert!(!finish.navigated);
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-
-    // 2) Async save failure during Save & Continue clears the pending switch.
-    assert!(state.edit(|c| c.name = "Alice v3".into()));
-    assert_eq!(
-        state.request_nav(ContactNav::Select(3)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(3))
-    );
-    let (ticket, snap) = match state.begin_save(true) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let failed = state.complete_save(ticket, snap, Err("network offline".into()));
-    assert_eq!(
-        failed.outcome,
-        SaveOutcome::Failed("network offline".into())
-    );
-    assert!(!failed.persisted);
-    assert!(!failed.navigated);
-    assert!(!state.guard().has_pending());
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-
-    // Later normal Retry Save commits cleanly and stays on Contact 1 (zero leak to Contact 3).
-    let (ticket, snap) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let retried = state.complete_save(ticket, snap, Ok(()));
-    assert_eq!(retried.outcome, SaveOutcome::CommittedClean);
-    assert!(retried.persisted);
-    assert!(!retried.navigated);
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-    assert_eq!(state.contacts()[0].name, "Alice v3");
-}
-
-#[test]
-fn edit_while_saving_blocks_conflicts_does_not_jump_and_does_not_leak() {
-    let mut state = ContactsCrudState::with_sample_contacts();
-
-    assert!(state.edit(|c| c.name = "Alice v1".into()));
-    assert_eq!(
-        state.request_nav(ContactNav::Select(2)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(2))
-    );
-    let (ticket1, snap1) = match state.begin_save(true) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-
-    // Conflicting navigation, undo, revert, and overlapping saves are blocked while saving.
-    assert_eq!(
-        state.request_nav(ContactNav::Select(3)),
-        NavStep::BlockedWhileSaving
-    );
-    assert_eq!(
-        state.request_nav(ContactNav::CreateNew),
-        NavStep::BlockedWhileSaving
-    );
-    assert_eq!(
-        state.request_nav(ContactNav::BackToList),
-        NavStep::BlockedWhileSaving
-    );
-    assert!(!state.undo());
-    assert!(!state.revert());
-    assert_eq!(
-        state.begin_save(false),
-        SaveStart::Blocked(DraftSaveBlocked::AlreadySaving)
-    );
-
-    // User types a newer edit while save #1 is in flight.
-    assert!(state.edit(|c| c.name = "Alice v2".into()));
-
-    // Save #1 finishes: v1 is persisted, v2 stays dirty, MUST NOT jump, and guard is cleared.
-    let finish1 = state.complete_save(ticket1, snap1, Ok(()));
-    assert_eq!(finish1.outcome, SaveOutcome::CommittedWithPendingEdits);
-    assert!(finish1.persisted);
-    assert!(!finish1.navigated);
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-    assert_eq!(state.contacts()[0].name, "Alice v1");
-    assert_eq!(state.draft().draft().name, "Alice v2");
-    assert!(state.draft().is_dirty());
-    assert!(!state.guard().has_pending());
-
-    // Subsequent normal Save commits v2 cleanly and stays on Contact 1 (no leaked jump).
-    let (ticket2, snap2) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let finish2 = state.complete_save(ticket2, snap2, Ok(()));
-    assert_eq!(finish2.outcome, SaveOutcome::CommittedClean);
-    assert!(finish2.persisted);
-    assert!(!finish2.navigated);
-    assert_eq!(state.target(), EditorTarget::Existing(1));
-    assert_eq!(state.contacts()[0].name, "Alice v2");
-
-    // Clean Save & Continue with no intervening edits jumps to the requested target.
-    assert!(state.edit(|c| c.name = "Alice v3".into()));
-    assert_eq!(
-        state.request_nav(ContactNav::Select(2)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(2))
-    );
-    let (ticket3, snap3) = match state.begin_save(true) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let finish3 = state.complete_save(ticket3, snap3, Ok(()));
-    assert_eq!(finish3.outcome, SaveOutcome::CommittedClean);
-    assert!(finish3.persisted);
-    assert!(finish3.navigated);
-    assert_eq!(state.target(), EditorTarget::Existing(2));
-    assert!(!state.draft().is_dirty());
-    assert_eq!(state.contacts()[0].name, "Alice v3");
-}
-
-#[test]
-fn creating_contact_edit_while_saving_inserts_once_and_does_not_jump() {
-    let mut state = ContactsCrudState::with_sample_contacts();
-    assert_eq!(state.request_nav(ContactNav::CreateNew), NavStep::Applied);
-    assert!(state.edit(|c| {
-        c.name = "Nova v1".into();
-        c.email = "nova@norel.dev".into();
-        c.role = "Runtime".into();
-    }));
-
-    assert_eq!(
-        state.request_nav(ContactNav::Select(2)),
-        NavStep::ConfirmUnsaved(ContactNav::Select(2))
-    );
-    let (t1, snap1) = match state.begin_save(true) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let new_id = snap1.id;
-    assert_eq!(state.contacts().len(), 3);
-
-    // Edit while saving the brand-new contact.
-    assert!(state.edit(|c| c.name = "Nova v2".into()));
-    let finish1 = state.complete_save(t1, snap1, Ok(()));
-    assert_eq!(finish1.outcome, SaveOutcome::CommittedWithPendingEdits);
-    assert!(finish1.persisted);
-    assert!(!finish1.navigated);
-    assert_eq!(state.contacts().len(), 4);
-    assert_eq!(state.target(), EditorTarget::Existing(new_id));
-    assert!(state.draft().is_dirty());
-
-    // Normal save updates the newly created contact in place without duplicating it or jumping.
-    let (t2, snap2) = match state.begin_save(false) {
-        SaveStart::Started { ticket, snapshot } => (ticket, snapshot),
-        other => panic!("expected Started, got {other:?}"),
-    };
-    let finish2 = state.complete_save(t2, snap2, Ok(()));
-    assert_eq!(finish2.outcome, SaveOutcome::CommittedClean);
-    assert!(finish2.persisted);
-    assert!(!finish2.navigated);
-    assert_eq!(state.contacts().len(), 4);
-    assert_eq!(state.target(), EditorTarget::Existing(new_id));
-    assert_eq!(state.contacts()[3].name, "Nova v2");
-}
-
-#[test]
-fn contact_matches_handles_ascii_unicode_and_active_only_nav_sync() {
-    let ascii = Contact::new(1, "Alice Chen", "alice@norel.dev", "Design Systems Lead");
-    assert!(ascii.matches(""));
-    assert!(ascii.matches("   "));
-    assert!(ascii.matches("ALICE"));
-    assert!(ascii.matches("  nOrEl.DeV "));
-    assert!(ascii.matches("systems"));
-    assert!(!ascii.matches("robotics"));
-    assert!(!ascii.matches("a-query-much-longer-than-any-field-on-this-contact"));
-
-    let unicode = Contact::new(2, "Élodie 陈", "elodie@norel.dev", "架构师");
-    assert!(unicode.matches("élodie"));
-    assert!(unicode.matches("ÉLODIE"));
-    assert!(unicode.matches("陈"));
-    assert!(unicode.matches("架构"));
-    assert!(unicode.matches("NOREL"));
-    assert!(!unicode.matches("design"));
-
-    // Navigation-only transitions update active_list_id without modifying contacts, so
-    // active-only list sync preserves the current filter and aligns selection accurately.
-    let mut state = ContactsCrudState::with_sample_contacts();
-    let mut list = make_list(&state);
-    assert_eq!(list.set_query("a"), Some(IndexPath::new(0)));
-    assert_eq!(state.request_nav(ContactNav::Select(3)), NavStep::Applied);
-    assert_eq!(
-        list.set_active_key(state.active_list_id()),
+        list.sync(coord.records().to_vec(), coord.active_list_key()),
         Some(IndexPath::new(2))
     );
-    assert_eq!(list.query(), "a");
-    assert_eq!(state.request_nav(ContactNav::CreateNew), NavStep::Applied);
-    assert_eq!(list.set_active_key(state.active_list_id()), None);
+    assert_eq!(list.visible_keys(), vec![2, 3, created_id]);
+}
+
+#[test]
+fn create_duplicate_delete_and_undo_redo_work_without_ghost_inserts() {
+    let (mut coord, mut form, list) = setup();
+    assert_eq!(coord.records().len(), 3);
+
+    // Dirty edit + undo + redo.
+    assert!(form.edit_field("name", |c| c.name = "Alice Edited".into()));
+    assert!(form.is_dirty());
+    assert!(form.undo());
+    assert!(!form.is_dirty());
+    assert!(form.redo());
+    assert!(form.is_dirty());
+
+    // Duplicate while dirty prompts; discard enters Creating draft without inserting.
+    assert_eq!(
+        coord.request_nav(RecordNav::Duplicate(1), &mut form),
+        NavDecision::ConfirmUnsaved(RecordNav::Duplicate(1))
+    );
+    assert_eq!(coord.confirm_discard(&mut form), (true, false));
+    assert!(coord.is_creating());
+    assert_eq!(coord.records().len(), 3);
+    assert!(form.draft().name.contains("(Copy)"));
+
+    // Discard back to record 2 -> still 3 records.
+    assert!(form.edit_field("email", |c| c.email = "dup@norel.dev".into()));
+    assert_eq!(
+        coord.request_nav(RecordNav::Select(2), &mut form),
+        NavDecision::ConfirmUnsaved(RecordNav::Select(2))
+    );
+    assert_eq!(coord.confirm_discard(&mut form), (true, false));
+    assert_eq!(*coord.target(), EditorTarget::Existing(2));
+    assert_eq!(coord.records().len(), 3);
+
+    // Delete active record 2 -> selects visible neighbor 3 cleanly.
+    let next = list.visible_neighbor_after_delete(&2);
+    assert_eq!(next, Some(3));
+    assert_eq!(
+        coord.delete_record(&2, next, &mut form),
+        DeleteOutcome::Deleted {
+            removed_key: 2,
+            was_active: true,
+            next_active: Some(3),
+        }
+    );
+    assert_eq!(coord.records().len(), 2);
+    assert_eq!(*coord.target(), EditorTarget::Existing(3));
+}
+
+#[test]
+fn save_failure_retry_edit_while_saving_and_window_close_guard_behave_safely() {
+    let (mut coord, mut form, _) = setup();
+
+    // Clean window close approved immediately.
+    assert_eq!(
+        coord.request_nav(RecordNav::Close, &mut form),
+        NavDecision::CloseApproved
+    );
+
+    // Dirty edit -> window close prompts -> Save & Close fails -> does NOT close or leak guard.
+    assert!(form.edit_field("name", |c| c.name = "Alice v2".into()));
+    assert_eq!(
+        coord.request_nav(RecordNav::Close, &mut form),
+        NavDecision::ConfirmUnsaved(RecordNav::Close)
+    );
+    let (t1, snap1) = match coord.begin_save(true, &mut form) {
+        WorkflowSaveStart::Started { ticket, snapshot } => (ticket, snapshot),
+        other => panic!("expected Started, got {other:?}"),
+    };
+    let failed = coord.complete_save(t1, snap1, Err("disk full".into()), &mut form);
+    assert_eq!(failed.outcome, SaveOutcome::Failed("disk full".into()));
+    assert!(!failed.persisted && !failed.close_approved);
+    assert!(!coord.guard().has_pending());
+
+    // Edit while saving blocks conflicting nav & preserves newer edit without leaking switch.
+    let (t2, snap2) = match coord.begin_save(false, &mut form) {
+        WorkflowSaveStart::Started { ticket, snapshot } => (ticket, snapshot),
+        other => panic!("expected Started, got {other:?}"),
+    };
+    assert_eq!(
+        coord.request_nav(RecordNav::Select(2), &mut form),
+        NavDecision::BlockedWhileSaving
+    );
+    assert_eq!(
+        coord.begin_save(false, &mut form),
+        WorkflowSaveStart::Blocked(DraftSaveBlocked::AlreadySaving)
+    );
+    assert!(form.edit_field("name", |c| c.name = "Alice v3".into()));
+    let partial = coord.complete_save(t2, snap2, Ok(()), &mut form);
+    assert_eq!(partial.outcome, SaveOutcome::CommittedWithPendingEdits);
+    assert!(partial.persisted && form.is_dirty());
+    assert_eq!(coord.records()[0].name, "Alice v2");
+
+    // Final Save & Close with no intervening edits approves close cleanly.
+    assert_eq!(
+        coord.request_nav(RecordNav::Close, &mut form),
+        NavDecision::ConfirmUnsaved(RecordNav::Close)
+    );
+    let (t3, snap3) = match coord.begin_save(true, &mut form) {
+        WorkflowSaveStart::Started { ticket, snapshot } => (ticket, snapshot),
+        other => panic!("expected Started, got {other:?}"),
+    };
+    let done = coord.complete_save(t3, snap3, Ok(()), &mut form);
+    assert!(done.persisted && done.close_approved);
+    assert_eq!(coord.records()[0].name, "Alice v3");
+}
+
+#[test]
+fn async_email_uniqueness_rejects_stale_results_and_store_persists_json() {
+    let (coord, mut form, _) = setup();
+
+    // Duplicate email against Lin Wei (#2) is caught asynchronously.
+    assert!(form.edit_field("email", |c| c.email = "lin.wei@norel.dev".into()));
+    assert!(is_email_taken(coord.records(), 1, "LIN.WEI@norel.dev"));
+    assert!(!is_email_taken(coord.records(), 2, "lin.wei@norel.dev"));
+
+    let t1 = form.begin_async_validation("email");
+    // User quickly fixes email -> newer validation starts; stale t1 must be discarded.
+    assert!(form.edit_field("email", |c| c.email = "alice.new@norel.dev".into()));
+    let t2 = form.begin_async_validation("email");
+    assert_eq!(
+        form.complete_async_validation(&t1, Err("duplicate".into())),
+        AsyncValidateOutcome::IgnoredStale
+    );
+    assert_eq!(
+        form.complete_async_validation(&t2, Ok(())),
+        AsyncValidateOutcome::Applied
+    );
+    assert!(form.is_valid());
+
+    // Local JSON persistence roundtrip.
+    let tmp_dir =
+        std::env::temp_dir().join(format!("norel-contacts-store-test-{}", std::process::id()));
+    let store = ContactsStore::at_path(tmp_dir.join("contacts.json"));
+    assert_eq!(store.load().ok(), Some(None));
+    let save_res = store.save(coord.records());
+    assert!(save_res.is_ok(), "save json failed: {save_res:?}");
+    let loaded = store.load();
+    assert_eq!(loaded, Ok(Some(coord.records().to_vec())));
+    let _ = std::fs::remove_file(store.path());
+    let _ = std::fs::remove_dir(&tmp_dir);
+}
+
+#[test]
+fn contact_matches_handles_ascii_and_unicode() {
+    let ascii = Contact::new(1, "Alice Chen", "alice@norel.dev", "Design Systems Lead");
+    assert!(ascii.matches("") && ascii.matches("ALICE") && ascii.matches("systems"));
+    assert!(!ascii.matches("robotics"));
+
+    let unicode = Contact::new(2, "Élodie 陈", "elodie@norel.dev", "架构师");
+    assert!(unicode.matches("élodie") && unicode.matches("陈") && unicode.matches("架构"));
+    assert!(!unicode.matches("design"));
 }

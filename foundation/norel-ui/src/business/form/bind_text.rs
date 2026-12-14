@@ -280,9 +280,26 @@ impl<T: Clone + PartialEq + 'static> FormState<T> {
         self
     }
 
-    /// Binds an `Option<N>` numeric field (empty maps to `None`; invalid text preserves raw input).
+    /// Binds an `Option<N>` numeric field with default [`NumberFieldOpts`].
     #[must_use]
     pub fn bind_optional_number<N>(
+        self,
+        key: impl Into<SharedString>,
+        get: impl Fn(&T) -> Option<N> + 'static,
+        set: impl Fn(&mut T, Option<N>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self
+    where
+        N: Copy + PartialEq + Display + FromStr + 'static,
+    {
+        self.bind_optional_number_with(key, NumberFieldOpts::default(), get, set, window, cx)
+    }
+
+    /// Binds an `Option<N>` numeric field with custom [`NumberFieldOpts`] (empty maps to `None`;
+    /// invalid text preserves raw input without clobbering cursor).
+    #[must_use]
+    pub fn bind_optional_number_with<N>(
         mut self,
         key: impl Into<SharedString>,
         opts: NumberFieldOpts,

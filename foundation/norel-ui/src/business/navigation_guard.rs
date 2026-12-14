@@ -112,6 +112,20 @@ impl Default for UnsavedDialogOptions {
     }
 }
 
+impl UnsavedDialogOptions {
+    /// Preset copy for closing a window or document with unsaved edits.
+    #[must_use]
+    pub fn for_window_close() -> Self {
+        Self {
+            title: "Unsaved Changes".into(),
+            message: "You have unsaved edits. Save before closing?".into(),
+            save_label: "Save & Close".into(),
+            discard_label: "Discard & Close".into(),
+            cancel_label: "Cancel".into(),
+        }
+    }
+}
+
 type DialogActionFn = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
 /// Single-shot settlement latch shared by footer buttons and upstream [`NorelDialog::on_close`]

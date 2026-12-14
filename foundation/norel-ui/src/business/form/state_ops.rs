@@ -218,6 +218,9 @@ impl<T: Clone + PartialEq + 'static> FormState<T> {
     }
 
     /// Runs a debounced, latest-wins async validation check for `field` using the host's future.
+    ///
+    /// `check` is invoked **after** `debounce` elapses and only if the ticket is still current
+    /// (preventing wasted async work during rapid keystrokes).
     pub fn validate_field_async<F, Fut>(
         &mut self,
         field: impl Into<SharedString>,
@@ -232,12 +235,22 @@ impl<T: Clone + PartialEq + 'static> FormState<T> {
     {
         let key = field.into();
         let ticket = self.core.begin_async_validation(key.clone());
-        let future = check(self.core.draft());
         let done_ticket = ticket.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             if !debounce.is_zero() {
                 cx.background_executor().timer(debounce).await;
             }
+            let future = this
+                .read_with(cx, |form, _| {
+                    form.core
+                        .is_async_ticket_current(&done_ticket)
+                        .then(|| check(form.core.draft()))
+                })
+                .ok()
+                .flatten();
+            let Some(future) = future else {
+                return;
+            };
             let result = future.await;
             let _ = this.update(cx, |form, cx| {
                 let outcome = form.core.complete_async_validation(&done_ticket, result);
