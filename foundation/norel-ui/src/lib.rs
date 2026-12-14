@@ -49,6 +49,7 @@ pub use graph::{
 pub mod canvas;
 pub mod chart_card;
 pub mod color_picker;
+pub mod command_hub;
 pub mod command_palette;
 pub mod data_primitives;
 mod data_primitives_rows;
@@ -118,6 +119,7 @@ pub mod theme_bridge;
 mod theme_colors;
 mod theme_fonts;
 pub mod titlebar;
+mod titlebar_style;
 pub mod upstream;
 pub mod windows_manifest;
 pub use markdown::{MarkdownState, NorelMarkdown, TaskToggleEvent, update_markdown_task};
@@ -140,23 +142,25 @@ pub use backdrop::{
 pub use badge::{NorelBadge, NorelBadgeSize, NorelBadgeVariant, NorelChip};
 pub use bars::{NorelStatusBar, NorelToolbar};
 pub use business::{
-    AsyncValidateOutcome, AsyncValidateTicket, CustomSettingDescriptor, CustomSettingKind,
-    CustomSettingsCategory, DeleteOutcome, DraftController, DraftHost, DraftSaveBlocked,
-    DynamicSettingsModel, EditorTarget, FieldErrors, FieldMeta, FilteredListDelegate,
-    FilteredListModel, FormControl, FormCore, FormEvent, FormSelectOption, FormState, FormValidate,
-    NavDecision, NorelDirtyBar, NorelMasterDetail, NumberFieldOpts, RecordCoordinator, RecordNav,
-    RefreshOutcome, SaveOutcome, SaveState, SaveTicket, SelectionGuard, SettingsSchema,
-    SwitchDecision, TextFieldOpts, UnsavedDialogOptions, ValidationMode, WorkflowSaveFinish,
-    WorkflowSaveStart, clear_filtered_list_sort, open_unsaved_changes_dialog,
-    remove_filtered_list_key, require_email, require_http_url, require_max_chars,
-    require_min_chars, require_non_empty, require_range, restore_filtered_list_selection,
-    set_filtered_list_active, set_filtered_list_sort, subscribe_filtered_list, sync_filtered_list,
-    upsert_filtered_list_item,
+    AsyncResource, AsyncValidateOutcome, AsyncValidateTicket, CustomSettingDescriptor,
+    CustomSettingKind, CustomSettingsCategory, DeleteOutcome, DraftController, DraftHost,
+    DraftSaveBlocked, DynamicSettingsModel, EditorTarget, FieldErrors, FieldMeta,
+    FilteredListDelegate, FilteredListModel, FormControl, FormCore, FormEvent, FormSelectOption,
+    FormState, FormValidate, NavDecision, NorelDirtyBar, NorelMasterDetail, NumberFieldOpts,
+    PageSlice, PagedResource, PagedResourceState, RecordCoordinator, RecordNav, RefreshOutcome,
+    RequestToken, ResourceEvent, ResourceOutcome, ResourceState, ResourceStatus, SaveOutcome,
+    SaveState, SaveTicket, SelectionGuard, SettingsSchema, SwitchDecision, TextFieldOpts,
+    UnsavedDialogOptions, ValidationMode, WorkflowSaveFinish, WorkflowSaveStart,
+    clear_filtered_list_sort, open_unsaved_changes_dialog, remove_filtered_list_key, require_email,
+    require_http_url, require_max_chars, require_min_chars, require_non_empty, require_range,
+    restore_filtered_list_selection, set_filtered_list_active, set_filtered_list_sort,
+    subscribe_filtered_list, sync_filtered_list, upsert_filtered_list_item,
 };
 pub use button::{NorelButton, NorelButtonSize, NorelButtonVariant};
 pub use callout::{NorelCallout, NorelCalloutTone};
 pub use chart_card::{NorelChartCard, NorelChartLegendItem};
 pub use color_picker::NorelColorPicker;
+pub use command_hub::CommandHub;
 pub use command_palette::{CommandExecuteHandler, NorelCommandPalette};
 pub use data_primitives::{
     AvatarSize, AvatarStatus, NorelAvatar, NorelBreadcrumb, NorelBreadcrumbItem, NorelListRow,
@@ -165,11 +169,13 @@ pub use data_primitives::{
 pub use data_views::{NorelTableFrame, NorelTreeFrame};
 pub use datetime::{NorelCalendarFrame, NorelDatePicker, NorelTimeField};
 pub use desktop::{
-    FileDialogError, NorelFileDialog, NorelFileDropZone, SystemThemePolicy,
-    WINDOW_STATE_SCHEMA_VERSION, WindowPlacement, WindowStateError, WindowStateSnapshot,
-    WindowStateStore, apply_system_appearance, collect_display_bounds, filter_dropped_paths,
-    resolve_mode_for_appearance, resolve_preset_for_appearance, track_window_state,
-    watch_system_theme, watch_system_theme_with,
+    FileDialogError, NorelFileDialog, NorelFileDropZone, NorelLocaleStrings, NorelWindowRegistry,
+    NorelWindowSpec, SystemThemePolicy, WINDOW_STATE_SCHEMA_VERSION, WindowPlacement,
+    WindowStateError, WindowStateSnapshot, WindowStateStore, apply_system_appearance,
+    clear_window_close_guard, collect_display_bounds, confirm_window_close_if_dirty,
+    filter_dropped_paths, force_close_window, install_window_close_guard, open_norel_window,
+    request_window_close, resolve_mode_for_appearance, resolve_preset_for_appearance,
+    set_ui_locale, track_window_state, ui_locale, watch_system_theme, watch_system_theme_with,
 };
 pub use diff_view::{DEFAULT_DIFF_BODY_HEIGHT_PX, NorelDiffFrame};
 pub use divider::{DividerOrientation, DividerStyle, NorelDivider};
@@ -189,7 +195,7 @@ pub use kbd::NorelKbd;
 pub use keymap_bridge::{
     CloseActivePane, CyclePreset, CycleThemeMode, FocusSearch, OpenCommandPalette,
     ResetPresetDefaults, ToggleInspector, ToggleSidebar, bind_registry_actions,
-    bind_standard_norel_keys, build_key_binding, chord_to_gpui_spec,
+    bind_registry_actions_checked, bind_standard_norel_keys, build_key_binding, chord_to_gpui_spec,
 };
 pub use layout::{NorelInsetFrame, NorelSplitLayout};
 pub use menu::{NorelDropdownMenu, NorelMenuItem};
@@ -240,7 +246,7 @@ pub use theme_bridge::{
     build_motion_tokens, color_with_alpha, density_control_size, hard_offset_box_shadow,
     init_norel_ui, island_box_shadows, map_reduce_motion, norel_mono_font, norel_sans_font,
     norel_serif_font, norel_ui_font, rgba_to_hsla, shadow_box_shadows,
-    soft_sculpted_overlay_shadows,
+    soft_sculpted_overlay_shadows, switch_design_preset, sync_all_windows_backdrop,
 };
 pub use titlebar::{NorelTitlebar, frameless_window_options};
 pub use windows_manifest::{WINDOWS_MANIFEST_XML, windows_manifest_xml};

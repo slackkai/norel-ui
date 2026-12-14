@@ -7,13 +7,15 @@
 use std::time::Instant;
 
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, Pixels, Refineable as _,
-    RenderOnce, SpringState, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Refineable as _, RenderOnce, SpringState, StyleRefinement, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use norel_design::spec::SpringSpec;
 
+use crate::a11y_focus::use_keyed_focus_handle;
 use crate::expand::{DEFAULT_EXPAND_EPSILON_PX, step_expand_spring};
-use crate::theme_bridge::active_design_preset;
+use crate::theme_bridge::with_active_design_state;
 
 type LazyChildBuilder = Box<dyn FnOnce() -> AnyElement>;
 
@@ -103,6 +105,7 @@ pub struct NorelDrawerReveal {
     leading_gap: Pixels,
     trailing_gap: Pixels,
     fade: bool,
+    restore_focus: Option<FocusHandle>,
     child: Option<LazyChildBuilder>,
     style: StyleRefinement,
 }
@@ -118,6 +121,7 @@ impl NorelDrawerReveal {
             leading_gap: px(0.0),
             trailing_gap: px(0.0),
             fade: true,
+            restore_focus: None,
             child: None,
             style: StyleRefinement::default(),
         }
@@ -141,6 +145,14 @@ impl NorelDrawerReveal {
     #[must_use]
     pub fn fade(mut self, enabled: bool) -> Self {
         self.fade = enabled;
+        self
+    }
+
+    /// Restores keyboard focus to `handle` when collapsing a drawer that held focus, preventing
+    /// focus from dropping to nowhere when drawer children unmount.
+    #[must_use]
+    pub fn restore_focus(mut self, handle: FocusHandle) -> Self {
+        self.restore_focus = Some(handle);
         self
     }
 
@@ -168,7 +180,7 @@ impl Styled for NorelDrawerReveal {
 
 impl RenderOnce for NorelDrawerReveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
+        let spec = with_active_design_state(cx, |preset, _| preset.motion.spring_move);
         let now = cx.background_executor().now();
         let target_w = f32::from(self.target_width).max(0.0);
         let init_w = if self.open { target_w } else { 0.0 };
@@ -181,12 +193,28 @@ impl RenderOnce for NorelDrawerReveal {
             target_open: self.open,
             updated_at: now,
         });
+        let container_focus =
+            use_keyed_focus_handle((self.id.clone(), "drawer-focus"), false, window, cx);
+        if !self.open
+            && let Some(restore) = self.restore_focus
+            && container_focus.contains_focused(window, cx)
+        {
+            window.defer(cx, move |w, cx| restore.focus(w, cx));
+        }
 
+        let dst = if self.open { target_w } else { 0.0 };
+        let cur = *entity.read(cx);
+        let already_settled = cur.target_open == self.open
+            && (cur.spring.position - dst).abs() <= DEFAULT_EXPAND_EPSILON_PX
+            && cur.spring.velocity.abs() <= DEFAULT_EXPAND_EPSILON_PX * 8.0;
         let instant = cx.reduce_motion() || !window.is_window_active();
-        let spec = preset.motion.spring_move;
-        let (w, settled) = entity.update(cx, |s, _| {
-            step_drawer_state(s, self.open, target_w, spec, instant, now)
-        });
+        let (w, settled) = if already_settled {
+            (dst, true)
+        } else {
+            entity.update(cx, |s, _| {
+                step_drawer_state(s, self.open, target_w, spec, instant, now)
+            })
+        };
         if !settled && !instant {
             window.request_animation_frame();
         }
@@ -208,6 +236,7 @@ impl RenderOnce for NorelDrawerReveal {
 
         // Plain non-rounded clip shell while sliding: ZERO `FastRoundedClip` overhead.
         let mut shell = div()
+            .track_focus(&container_focus)
             .h_full()
             .min_h(px(0.0))
             .w(px(m.width_px))

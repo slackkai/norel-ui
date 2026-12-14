@@ -325,10 +325,14 @@ fn render_menu_content(
     cx: &mut gpui_kit::Context<PopoverState>,
 ) -> impl IntoElement + use<> {
     let (pop_focus, pop_entity) = (state.focus_handle(cx), cx.entity());
-    let p = scope::resolve_scoped_preset(sc.as_ref(), cx);
-    let tr = scope::scoped_backdrop(&p, sc.as_ref(), cx).is_translucent();
-    let m = resolve_menu_metrics(&p, tr);
-    let ring = focus_ring_box_shadows(&p.style, &p.feedback, FocusRingPlacement::Inset);
+    let (m, ring) = scope::with_scoped_preset(sc.as_ref(), cx, |sd| {
+        let p = sd.preset();
+        let tr = sd.backdrop().is_translucent();
+        (
+            resolve_menu_metrics(p, tr),
+            focus_ring_box_shadows(&p.style, &p.feedback, FocusRingPlacement::Inset),
+        )
+    });
     let reserve = items.iter().any(NorelMenuItem::has_leading);
     let (mut nav_h, mut nav_dis, mut rows) = (Vec::new(), Vec::new(), Vec::new());
     let env = (menu_id, m, ring.as_slice());
@@ -354,9 +358,11 @@ fn render_menu_content(
         });
     }
     if pop_focus.is_focused(window)
-        && let Some(h) = initial_menu_focus_index(items).and_then(|ix| nav_h.get(ix))
+        && let Some(h) = initial_menu_focus_index(items)
+            .and_then(|ix| nav_h.get(ix))
+            .cloned()
     {
-        h.focus(window, cx);
+        window.defer(cx, move |w, cx| h.focus(w, cx));
     }
     let id = (menu_id.clone(), "menu");
     let list = v_flex().id(id).w_full().gap(px(1.0)).children(rows);

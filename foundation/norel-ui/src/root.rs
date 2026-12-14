@@ -8,8 +8,8 @@ use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::sheet::Sheet;
 use gpui_kit::component::{Placement, WindowExt as _};
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, Render, SharedString, Styled as _, Window, div, px,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, MouseButton, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use norel_design::keymap::{CommandId, CommandRegistry};
 use norel_design::pane::ToastLevel;
@@ -18,23 +18,47 @@ use crate::overlays::{
     NorelDialog, NorelSheet, apply_norel_dialog_chrome, apply_norel_sheet_chrome,
     apply_norel_toast_chrome,
 };
-use crate::theme_bridge::active_design_preset;
+use crate::theme_bridge::with_active_design_state;
 
 /// Window-scoped `RootPlugin` registered before `gpui-component::WindowState`.
 ///
 /// Sits strictly above application content and strictly below `Sheet` / `Dialog` / `Notification`
 /// layers so mouse clicks and wheel scroll events over a sheet backdrop or overscrolled sheet body
-/// can never bleed through to background virtual lists or controls.
+/// can never bleed through to background virtual lists or controls. Also hosts optional window
+/// fallback focus recovery when an inline panel/drawer unmounts a focused control.
 pub(crate) struct NorelOverlayScrollGuard {
     active: bool,
     sync_queued: bool,
+    fallback_focus: Option<FocusHandle>,
+    _focus_lost_sub: Subscription,
 }
 
 impl NorelOverlayScrollGuard {
-    fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let _focus_lost_sub = cx.on_focus_lost(window, |this, window, cx| {
+            if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+                return;
+            }
+            if let Some(fallback) = &this.fallback_focus {
+                window.focus(fallback, cx);
+                window.refresh();
+            }
+        });
         Self {
             active: false,
             sync_queued: false,
+            fallback_focus: None,
+            _focus_lost_sub,
+        }
+    }
+
+    fn set_fallback_focus(handle: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
+        let guard = window
+            .root::<Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).plugin::<Self>());
+        if let Some(guard) = guard {
+            guard.update(cx, |this, _| this.fallback_focus = handle);
         }
     }
 
@@ -88,7 +112,7 @@ impl Render for NorelOverlayScrollGuard {
             return div().size_0().into_any_element();
         }
 
-        let top_inset = active_design_preset(cx).style.spacing.titlebar_height;
+        let top_inset = with_active_design_state(cx, |p, _| p.style.spacing.titlebar_height);
 
         div()
             .id("norel-overlay-scroll-guard")
@@ -160,9 +184,22 @@ impl NorelRoot {
         sheet.open(window, cx);
     }
 
+    /// Registers a window-level fallback [`FocusHandle`] restored whenever focus is lost outside
+    /// active dialogs/sheets (for example when a focused inline drawer or tab unmounts), keeping
+    /// global keyboard shortcuts such as `Ctrl/Cmd+K` responsive.
+    pub fn set_fallback_focus(handle: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
+        NorelOverlayScrollGuard::set_fallback_focus(handle, window, cx);
+    }
+
     /// Closes the topmost active [`Dialog`], if any.
     pub fn close_dialog(window: &mut Window, cx: &mut App) {
         window.close_dialog(cx);
+        NorelOverlayScrollGuard::sync_from_window(window, cx);
+    }
+
+    /// Closes all active [`Dialog`]s on `window`.
+    pub fn close_all_dialogs(window: &mut Window, cx: &mut App) {
+        window.close_all_dialogs(cx);
         NorelOverlayScrollGuard::sync_from_window(window, cx);
     }
 
@@ -184,9 +221,16 @@ impl NorelRoot {
         window.has_active_sheet(cx)
     }
 
-    /// Pushes a [`Notification`] onto the window's upstream `NotificationList`.
+    /// Pushes a [`Notification`] onto the window's upstream `NotificationList` with automatic
+    /// 8-language toast chrome applied.
     pub fn push_notification(note: impl Into<Notification>, window: &mut Window, cx: &mut App) {
-        window.push_notification(note, cx);
+        let styled = apply_norel_toast_chrome(note.into(), cx);
+        window.push_notification(styled, cx);
+    }
+
+    /// Clears all active toast notifications on `window`.
+    pub fn clear_notifications(window: &mut Window, cx: &mut App) {
+        window.clear_notifications(cx);
     }
 
     /// Opens a modal command palette backed by [`Self::open_dialog`] and borderless upstream
@@ -222,13 +266,10 @@ impl NorelRoot {
             ToastLevel::Warning => NotificationType::Warning,
             ToastLevel::Error => NotificationType::Error,
         };
-        let note = apply_norel_toast_chrome(
-            Notification::new()
-                .title(title)
-                .message(message)
-                .with_type(kind),
-            cx,
-        );
+        let note = Notification::new()
+            .title(title)
+            .message(message)
+            .with_type(kind);
         Self::push_notification(note, window, cx);
     }
 }

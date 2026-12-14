@@ -74,14 +74,16 @@ pub fn build_key_binding(
 }
 
 /// Binds `(CommandId, Box<dyn Action>)` entries whose shortcuts exist in `registry` via
-/// `cx.bind_keys`. Returns the number of bindings registered.
-pub fn bind_registry_actions(
+/// `cx.bind_keys`, honoring per-command [`CommandDescriptor::when`] scopes (falling back to
+/// `context`). Returns `(bound_count, errors)` so callers can surface invalid specs explicitly.
+pub fn bind_registry_actions_checked(
     registry: &CommandRegistry,
     bindings: Vec<(CommandId, Box<dyn Action>)>,
     context: Option<&str>,
     cx: &mut App,
-) -> usize {
+) -> (usize, Vec<String>) {
     let mut loaded = Vec::with_capacity(bindings.len());
+    let mut errors = Vec::new();
     for (command_id, action) in bindings {
         let Some(descriptor) = registry.get(&command_id) else {
             continue;
@@ -89,8 +91,10 @@ pub fn bind_registry_actions(
         let Some(chord) = descriptor.shortcut else {
             continue;
         };
-        if let Ok(binding) = build_key_binding(chord, action, context, cx) {
-            loaded.push(binding);
+        let effective_context = descriptor.when.as_deref().or(context);
+        match build_key_binding(chord, action, effective_context, cx) {
+            Ok(binding) => loaded.push(binding),
+            Err(err) => errors.push(format!("{command_id}: {err}")),
         }
     }
 
@@ -98,7 +102,19 @@ pub fn bind_registry_actions(
     if count > 0 {
         cx.bind_keys(loaded);
     }
-    count
+    (count, errors)
+}
+
+/// Binds `(CommandId, Box<dyn Action>)` entries whose shortcuts exist in `registry` via
+/// `cx.bind_keys`, honoring per-command [`CommandDescriptor::when`] scopes (falling back to
+/// `context`). Returns the number of bindings registered.
+pub fn bind_registry_actions(
+    registry: &CommandRegistry,
+    bindings: Vec<(CommandId, Box<dyn Action>)>,
+    context: Option<&str>,
+    cx: &mut App,
+) -> usize {
+    bind_registry_actions_checked(registry, bindings, context, cx).0
 }
 
 fn standard_norel_action_bindings() -> Vec<(CommandId, Box<dyn Action>)> {

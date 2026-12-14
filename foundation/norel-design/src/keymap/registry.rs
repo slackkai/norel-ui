@@ -56,8 +56,23 @@ pub struct CommandDescriptor {
     pub description: String,
     /// Optional logical keybinding chord.
     pub shortcut: Option<KeyChord>,
+    /// Optional GPUI key-context scope predicate (e.g. `"Workbench"`, `"!Input"`).
+    /// `None` binds globally.
+    #[serde(default)]
+    pub when: Option<String>,
     /// Extra search aliases (e.g. Chinese/English synonyms).
     pub keywords: Vec<String>,
+}
+
+/// Detected shortcut conflict between two commands bound to the same [`KeyChord`] in overlapping
+/// key-context scopes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShortcutConflict {
+    pub chord: KeyChord,
+    pub first: CommandId,
+    pub second: CommandId,
+    pub first_when: Option<String>,
+    pub second_when: Option<String>,
 }
 
 impl CommandDescriptor {
@@ -74,6 +89,7 @@ impl CommandDescriptor {
             category: category.into(),
             description: String::new(),
             shortcut: None,
+            when: None,
             keywords: Vec::new(),
         }
     }
@@ -89,6 +105,14 @@ impl CommandDescriptor {
     #[must_use]
     pub const fn with_shortcut(mut self, shortcut: KeyChord) -> Self {
         self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// Attaches a GPUI key-context scope expression (e.g. `"Editor"`, `"Workbench && !Input"`).
+    #[must_use]
+    pub fn with_when(mut self, scope: impl Into<String>) -> Self {
+        let s = scope.into();
+        self.when = (!s.trim().is_empty()).then_some(s);
         self
     }
 
@@ -251,6 +275,46 @@ impl CommandRegistry {
             .collect()
     }
 
+    /// Returns all commands bound to `chord` whose scope matches `scope` (including global `None`
+    /// bindings that overlap any scope).
+    #[must_use]
+    pub fn find_by_chord_in_scope(
+        &self,
+        chord: KeyChord,
+        scope: Option<&str>,
+    ) -> Vec<&CommandDescriptor> {
+        self.commands
+            .iter()
+            .filter(|cmd| cmd.shortcut == Some(chord) && scopes_overlap(cmd.when.as_deref(), scope))
+            .collect()
+    }
+
+    /// Detects pairwise shortcut collisions where two commands share the same [`KeyChord`] in
+    /// overlapping key-context scopes (global `None` overlaps any scope; two distinct non-empty
+    /// scopes like `"Editor"` vs `"Sidebar"` do not conflict).
+    #[must_use]
+    pub fn detect_conflicts(&self) -> Vec<ShortcutConflict> {
+        let mut conflicts = Vec::new();
+        for (ix, a) in self.commands.iter().enumerate() {
+            let Some(chord) = a.shortcut else {
+                continue;
+            };
+            for b in &self.commands[ix + 1..] {
+                if b.shortcut == Some(chord) && scopes_overlap(a.when.as_deref(), b.when.as_deref())
+                {
+                    conflicts.push(ShortcutConflict {
+                        chord,
+                        first: a.id.clone(),
+                        second: b.id.clone(),
+                        first_when: a.when.clone(),
+                        second_when: b.when.clone(),
+                    });
+                }
+            }
+        }
+        conflicts
+    }
+
     /// Filters and ranks commands matching `query`.
     #[must_use]
     pub fn search(&self, query: &str) -> Vec<&CommandDescriptor> {
@@ -310,4 +374,11 @@ fn score_command(cmd: &CommandDescriptor, tokens: &[String]) -> Option<u32> {
     }
 
     Some(total_score)
+}
+
+fn scopes_overlap(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a.map(str::trim), b.map(str::trim)) {
+        (None | Some(""), _) | (_, None | Some("")) => true,
+        (Some(x), Some(y)) => x == y,
+    }
 }

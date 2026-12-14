@@ -225,7 +225,7 @@ where
     ) -> WorkflowSaveFinish<K> {
         let outcome = draft.complete_save_host(ticket, result);
         if matches!(outcome, SaveOutcome::IgnoredStale) {
-            return finish_none(outcome);
+            return WorkflowSaveFinish::none(outcome);
         }
         let matched_nav = self.save_nav_ticket == Some(ticket);
         if matched_nav {
@@ -240,42 +240,24 @@ where
                 if matched_nav {
                     if let Some(nav) = self.guard.confirm_after_save(&outcome) {
                         if matches!(nav, RecordNav::Close) {
-                            return WorkflowSaveFinish {
-                                outcome,
-                                persisted: true,
-                                persisted_key: Some(key),
-                                navigated: false,
-                                close_approved: true,
-                            };
+                            return WorkflowSaveFinish::persisted(outcome, key, false, true);
                         }
                         self.apply_nav(nav, draft);
-                        return WorkflowSaveFinish {
-                            outcome,
-                            persisted: true,
-                            persisted_key: Some(key),
-                            navigated: true,
-                            close_approved: false,
-                        };
+                        return WorkflowSaveFinish::persisted(outcome, key, true, false);
                     }
                     self.guard.cancel();
                 } else {
                     self.guard.cancel();
                 }
-                WorkflowSaveFinish {
-                    outcome,
-                    persisted: true,
-                    persisted_key: Some(key),
-                    navigated: false,
-                    close_approved: false,
-                }
+                WorkflowSaveFinish::persisted(outcome, key, false, false)
             }
             SaveOutcome::Failed(_) => {
                 if matched_nav {
                     self.guard.cancel();
                 }
-                finish_none(outcome)
+                WorkflowSaveFinish::none(outcome)
             }
-            SaveOutcome::IgnoredStale => finish_none(outcome),
+            SaveOutcome::IgnoredStale => WorkflowSaveFinish::none(outcome),
         }
     }
 
@@ -450,16 +432,6 @@ where
         if self.target == EditorTarget::Creating(key.clone()) {
             self.target = EditorTarget::Existing(key);
         }
-    }
-}
-
-const fn finish_none<K>(outcome: SaveOutcome) -> WorkflowSaveFinish<K> {
-    WorkflowSaveFinish {
-        outcome,
-        persisted: false,
-        persisted_key: None,
-        navigated: false,
-        close_approved: false,
     }
 }
 

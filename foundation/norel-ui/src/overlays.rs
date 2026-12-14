@@ -192,27 +192,29 @@ pub fn apply_norel_sheet_chrome(sheet: Sheet, placement: Placement, cx: &App) ->
 /// `style.border_style == BorderStyle::BoldInk`, defeating upstream's post-`refine_style` `1px` overwrite.
 #[must_use]
 pub fn norel_sheet_leading_edge(placement: Placement, cx: &App) -> Option<AnyElement> {
-    let st = tb::active_design_preset(cx).style;
-    if st.border_style != BorderStyle::BoldInk {
-        return None;
-    }
+    let ink = tb::with_active_design_state(cx, |preset, _| {
+        let st = &preset.style;
+        (st.border_style == BorderStyle::BoldInk).then(|| tb::rgba_to_hsla(st.colors.outline))
+    })?;
     let edge = match placement {
         Placement::Right => div().absolute().top_0().bottom_0().left_0().w(px(2.0)),
         Placement::Left => div().absolute().top_0().bottom_0().right_0().w(px(2.0)),
         Placement::Top => div().absolute().bottom_0().left_0().right_0().h(px(2.0)),
         Placement::Bottom => div().absolute().top_0().left_0().right_0().h(px(2.0)),
     };
-    let ink = tb::rgba_to_hsla(st.colors.outline);
     Some(edge.bg(ink).into_any_element())
 }
 
-/// Declarative six-language side/edge drawer builder hosted through [`NorelRoot::open_sheet`].
+type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Declarative eight-language side/edge drawer builder hosted through [`NorelRoot::open_sheet`].
 #[derive(Default)]
 pub struct NorelSheet {
     m: ModalCommon,
     placement: Option<Placement>,
     size: Option<Pixels>,
     non_resizable: bool,
+    on_close: Option<CloseHandler>,
 }
 
 impl NorelSheet {
@@ -230,6 +232,13 @@ impl NorelSheet {
         resizable(v: bool) => |s: &mut Self, v: bool| s.non_resizable = !v;
     }
 
+    /// Registers a callback invoked when the sheet closes via user dismissal.
+    #[must_use]
+    pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Some(Rc::new(f));
+        self
+    }
+
     /// Opens this sheet via [`NorelRoot::open_sheet`], auto-mounting title and `BoldInk` edge.
     pub fn open(self, window: &mut Window, cx: &mut App) {
         let pl = self.placement.unwrap_or(Placement::Right);
@@ -242,6 +251,10 @@ impl NorelSheet {
                 .when_some(norel_sheet_leading_edge(pl, cx), |s, e| s.child(e))
                 .when_some(self.m.body.as_ref(), |s, f| s.child(f(window, cx)))
                 .when_some(self.m.footer.as_ref(), |s, f| s.footer(f(window, cx)))
+                .when_some(self.on_close.as_ref(), |s, f| {
+                    let f = Rc::clone(f);
+                    s.on_close(move |_, window, cx| f(window, cx))
+                })
         });
     }
 }

@@ -231,6 +231,33 @@ pub fn apply_design_preset(preset: DesignPreset, window: Option<&mut Window>, cx
     }
 }
 
+/// Convenience helper switching to a built-in [`norel_design::preset::PresetId`] and [`ThemeMode`]
+/// using live runtime capabilities and applying all 6 channels in one call (eliminating repeated
+/// `DesignConfig::for_preset` + `detect_runtime_capabilities` + `DesignPreset::resolve` glue).
+pub fn switch_design_preset(
+    id: norel_design::preset::PresetId,
+    mode: ThemeMode,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) {
+    let mut cfg = DesignConfig::for_preset(id);
+    cfg.mode = mode;
+    let preset = DesignPreset::resolve(cfg, crate::backdrop::detect_runtime_capabilities(cx));
+    apply_design_preset(preset, window, cx);
+}
+
+/// Synchronizes backdrop appearance across all currently open GPUI windows (for multi-window apps
+/// switching themes or presets from one window).
+pub fn sync_all_windows_backdrop(cx: &mut App) {
+    let preset = active_design_preset(cx);
+    let handles: Vec<_> = cx.windows();
+    for handle in handles {
+        let _ = handle.update(cx, |_, window, _| {
+            let _ = apply_window_backdrop(&preset, window);
+        });
+    }
+}
+
 /// Runs `f` against the active global [`DesignPreset`] and effective [`BackdropCapability`]
 /// without cloning [`DesignPreset`] when [`NorelDesignState`] is initialized.
 pub(crate) fn with_active_design_state<R>(

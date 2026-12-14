@@ -2,22 +2,28 @@
 //! `PlatformKind::window_controls_side()`, `SpacingTokens::titlebar_height`,
 //! `ShellLayoutKind`, and editorial serif typography.
 
+use std::rc::Rc;
+
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, Bounds, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Size, Styled as _, TitlebarOptions,
-    Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, div, point,
-    prelude::FluentBuilder as _, px, size,
+    AnyElement, App, Bounds, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
+    WindowControlArea, WindowDecorations, WindowOptions, div, point, prelude::FluentBuilder as _,
+    px, size,
 };
 use norel_design::pal::WindowControlsSide;
 use norel_design::preset::DesignPreset;
-use norel_design::spec::{ShellLayoutKind, SurfaceLevel};
 
+use crate::a11y_focus::A11yProps;
 use crate::backdrop::map_window_background;
+use crate::desktop::window_close::request_window_close;
 use crate::theme_bridge::{
-    active_backdrop_status, active_design_preset, active_surface_bg, color_with_alpha,
-    norel_serif_font, rgba_to_hsla,
+    active_surface_bg, color_with_alpha, norel_serif_font, rgba_to_hsla, with_active_design_state,
 };
+use crate::titlebar_style::{TitlebarChromeSpec, titlebar_chrome_spec};
+
+type CloseRequestHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Builds frameless client-decorated [`WindowOptions`] sized to `window_size` and aligned
 /// with `preset.style.spacing.titlebar_height`.
@@ -60,6 +66,7 @@ pub struct NorelTitlebar {
     leading: Option<AnyElement>,
     center: Option<AnyElement>,
     trailing: Option<AnyElement>,
+    on_close_request: Option<CloseRequestHandler>,
 }
 
 impl NorelTitlebar {
@@ -72,6 +79,7 @@ impl NorelTitlebar {
             leading: None,
             center: None,
             trailing: None,
+            on_close_request: None,
         }
     }
 
@@ -102,102 +110,61 @@ impl NorelTitlebar {
         self.trailing = Some(element.into_any_element());
         self
     }
-}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TitlebarChromeSpec {
-    surface_level: SurfaceLevel,
-    bottom_border_px: f32,
-    use_strong_outline: bool,
-    title_px: f32,
-    subtitle_px: f32,
-    title_weight: FontWeight,
-    use_serif_title: bool,
-    window_btn_w: f32,
-    window_icon_px: f32,
-    left_pad: f32,
-}
-
-const fn titlebar_chrome_spec(
-    layout: ShellLayoutKind,
-    use_serif_headings: bool,
-) -> TitlebarChromeSpec {
-    let mut s = TitlebarChromeSpec {
-        surface_level: SurfaceLevel::Low,
-        bottom_border_px: 0.0,
-        use_strong_outline: false,
-        title_px: 13.5,
-        subtitle_px: 11.5,
-        title_weight: FontWeight::SEMIBOLD,
-        use_serif_title: use_serif_headings,
-        window_btn_w: 44.0,
-        window_icon_px: 13.0,
-        left_pad: 14.0,
-    };
-    match layout {
-        ShellLayoutKind::DockedGrid => {
-            s.bottom_border_px = 1.0;
-            s.title_px = 12.0;
-            s.subtitle_px = 11.0;
-            s.title_weight = FontWeight::BOLD;
-            s.window_btn_w = 40.0;
-            s.window_icon_px = 12.0;
-            s.left_pad = 10.0;
-        }
-        ShellLayoutKind::TonalBlocks => {}
-        ShellLayoutKind::EditorialCanvas => {
-            s.surface_level = SurfaceLevel::Canvas;
-            s.bottom_border_px = 1.0;
-            s.title_px = 15.0;
-            s.subtitle_px = 12.0;
-            s.use_serif_title = true;
-            s.left_pad = 16.0;
-        }
-        ShellLayoutKind::FloatingIsland => s.title_weight = FontWeight::MEDIUM,
-        ShellLayoutKind::HardwareChassis => {
-            s.bottom_border_px = 1.0;
-            s.use_strong_outline = true;
-            s.title_px = 12.5;
-            s.subtitle_px = 11.0;
-            s.title_weight = FontWeight::BOLD;
-            s.window_btn_w = 42.0;
-            s.window_icon_px = 12.5;
-            s.left_pad = 12.0;
-        }
-        ShellLayoutKind::SwissGrid => {
-            s.surface_level = SurfaceLevel::Canvas;
-            s.bottom_border_px = 2.0;
-            s.use_strong_outline = true;
-            s.title_px = 14.0;
-            s.title_weight = FontWeight::EXTRA_BOLD;
-        }
+    /// Optional custom handler invoked when the close caption button is clicked (otherwise
+    /// delegates to [`request_window_close`], honoring any installed window close guard).
+    #[must_use]
+    pub fn on_close_request(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_close_request = Some(Rc::new(handler));
+        self
     }
-    s
+}
+
+#[derive(Clone, Copy)]
+struct CaptionPalette {
+    rest: Hsla,
+    hfg: Hsla,
+    hbg: Hsla,
+    cbg: Hsla,
+    cfg: Hsla,
 }
 
 impl RenderOnce for NorelTitlebar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = active_design_preset(cx);
-        let (effective_backdrop, _) = active_backdrop_status(cx);
-        let style = &preset.style;
-        let colors = &style.colors;
-        let controls_side = preset.interaction.window_controls_side;
-        let chrome = titlebar_chrome_spec(style.shell_layout, style.use_serif_headings);
+        let (controls_side, chrome, titlebar_h, fg, muted, border, cap_pal) =
+            with_active_design_state(cx, |p, effective_backdrop| {
+                let st = &p.style;
+                let c = &st.colors;
+                let chrome = titlebar_chrome_spec(st.shell_layout, st.use_serif_headings);
+                let b_alpha = if effective_backdrop.is_translucent() {
+                    st.backdrop_alpha.border_alpha
+                } else {
+                    1.0
+                };
+                let b_rgb = if chrome.use_strong_outline {
+                    c.outline
+                } else {
+                    c.outline_variant
+                };
+                let pal = CaptionPalette {
+                    rest: rgba_to_hsla(c.on_surface_muted),
+                    hfg: rgba_to_hsla(c.on_surface),
+                    hbg: color_with_alpha(c.on_surface, p.feedback.hover_opacity + 0.04),
+                    cbg: rgba_to_hsla(c.danger),
+                    cfg: rgba_to_hsla(c.on_danger),
+                };
+                (
+                    p.interaction.window_controls_side,
+                    chrome,
+                    st.spacing.titlebar_height,
+                    rgba_to_hsla(c.on_surface),
+                    rgba_to_hsla(c.on_surface_muted),
+                    color_with_alpha(b_rgb, b_alpha),
+                    pal,
+                )
+            });
 
         let bg = rgba_to_hsla(active_surface_bg(chrome.surface_level, cx));
-        let fg = rgba_to_hsla(colors.on_surface);
-        let muted = rgba_to_hsla(colors.on_surface_muted);
-        let border_alpha = if effective_backdrop.is_translucent() {
-            style.backdrop_alpha.border_alpha
-        } else {
-            1.0
-        };
-        let border_rgb = if chrome.use_strong_outline {
-            colors.outline
-        } else {
-            colors.outline_variant
-        };
-        let border = color_with_alpha(border_rgb, border_alpha);
         let title_font = chrome.use_serif_title.then(|| norel_serif_font(cx));
 
         let left_cluster = render_left_cluster(
@@ -216,7 +183,8 @@ impl RenderOnce for NorelTitlebar {
             controls_side,
             window.is_maximized(),
             chrome,
-            &preset,
+            cap_pal,
+            self.on_close_request,
         );
 
         div()
@@ -224,7 +192,7 @@ impl RenderOnce for NorelTitlebar {
             .flex()
             .items_center()
             .w_full()
-            .h(px(style.spacing.titlebar_height))
+            .h(px(titlebar_h))
             .flex_shrink_0()
             .bg(bg)
             .when(chrome.bottom_border_px > 1.5, |this| {
@@ -307,7 +275,8 @@ fn render_right_cluster(
     controls_side: WindowControlsSide,
     is_maximized: bool,
     chrome: TitlebarChromeSpec,
-    preset: &DesignPreset,
+    pal: CaptionPalette,
+    on_close: Option<CloseRequestHandler>,
 ) -> impl IntoElement + use<> {
     div()
         .flex()
@@ -325,22 +294,26 @@ fn render_right_cluster(
             )
         })
         .when(controls_side == WindowControlsSide::Right, |this| {
-            this.child(render_right_window_controls(is_maximized, chrome, preset))
+            this.child(render_right_window_controls(
+                is_maximized,
+                chrome,
+                pal,
+                on_close,
+            ))
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn caption_button(
     id: &'static str,
+    label: &'static str,
     area: WindowControlArea,
     icon: IconName,
     chrome: TitlebarChromeSpec,
-    resting_fg: Hsla,
-    hover_bg: Hsla,
-    hover_fg: Hsla,
-    action: fn(&mut Window),
+    colors: (Hsla, Hsla, Hsla),
+    action: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div()
+    let (resting_fg, hover_bg, hover_fg) = colors;
+    let btn = div()
         .id(id)
         .flex()
         .items_center()
@@ -351,97 +324,74 @@ fn caption_button(
         .window_control_area(area)
         .text_color(resting_fg)
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            action(window);
+            action(window, cx);
         })
-        .child(Icon::new(icon).size(px(chrome.window_icon_px)))
+        .child(Icon::new(icon).size(px(chrome.window_icon_px)));
+    A11yProps {
+        role: Some(Role::Button),
+        label: Some(SharedString::from(label)),
+        ..Default::default()
+    }
+    .apply(btn)
 }
 
 fn render_right_window_controls(
     is_maximized: bool,
     chrome: TitlebarChromeSpec,
-    preset: &DesignPreset,
+    pal: CaptionPalette,
+    on_close: Option<CloseRequestHandler>,
 ) -> impl IntoElement {
     use IconName as Ic;
     use WindowControlArea as Wca;
 
-    let c = &preset.style.colors;
-    let rest = rgba_to_hsla(c.on_surface_muted);
-    let hfg = rgba_to_hsla(c.on_surface);
-    let hbg = color_with_alpha(c.on_surface, preset.feedback.hover_opacity + 0.04);
-    let max_ic = if is_maximized {
-        Ic::WindowRestore
+    let (max_ic, max_lbl) = if is_maximized {
+        (Ic::WindowRestore, "Restore window")
     } else {
-        Ic::WindowMaximize
+        (Ic::WindowMaximize, "Maximize window")
     };
-    let btn = |id, area, ic, bg, fg, act| caption_button(id, area, ic, chrome, rest, bg, fg, act);
-    let (cbg, cfg) = (rgba_to_hsla(c.danger), rgba_to_hsla(c.on_danger));
+    let (std_c, close_c) = ((pal.rest, pal.hbg, pal.hfg), (pal.rest, pal.cbg, pal.cfg));
     div()
         .flex()
         .items_center()
         .h_full()
-        .child(btn(
+        .child(caption_button(
             "norel-win-min",
+            "Minimize window",
             Wca::Min,
             Ic::WindowMinimize,
-            hbg,
-            hfg,
-            |w| w.minimize_window(),
+            chrome,
+            std_c,
+            |w, _| w.minimize_window(),
         ))
-        .child(btn("norel-win-max", Wca::Max, max_ic, hbg, hfg, |w| {
-            w.zoom_window()
-        }))
-        .child(btn(
+        .child(caption_button(
+            "norel-win-max",
+            max_lbl,
+            Wca::Max,
+            max_ic,
+            chrome,
+            std_c,
+            |w, _| w.zoom_window(),
+        ))
+        .child(caption_button(
             "norel-win-close",
+            "Close window",
             Wca::Close,
             Ic::WindowClose,
-            cbg,
-            cfg,
-            |w| w.remove_window(),
+            chrome,
+            close_c,
+            move |w, cx| {
+                if let Some(ref custom) = on_close {
+                    custom(w, cx);
+                } else {
+                    let _ = request_window_close(w, cx);
+                }
+            },
         ))
 }
 
 #[cfg(test)]
-mod tests {
-    use norel_design::pal::PlatformCapabilities;
-    use norel_design::preset::{DesignPreset, SeedColor};
-    use norel_design::spec::ThemeMode;
-
-    use super::*;
-
-    #[test]
-    fn six_shell_layouts_produce_distinct_titlebar_chrome_specs() {
-        use FontWeight as Fw;
-        use SurfaceLevel as Sl;
-
-        let win11 = PlatformCapabilities::windows_runtime(26_100, false, true);
-        let atmo = DesignPreset::atmosphere(ThemeMode::Dark, win11);
-        let (low, cnv) = (Sl::Low, Sl::Canvas);
-        let chk = |p: &DesignPreset, b: f32, st: bool, sf: bool, lv: Sl, tx: f32, w: Fw, h: f32| {
-            let c = titlebar_chrome_spec(p.style.shell_layout, p.style.use_serif_headings);
-            let got = (
-                c.use_strong_outline,
-                c.use_serif_title,
-                c.surface_level,
-                c.title_weight,
-            );
-            assert_eq!(got, (st, sf, lv, w));
-            assert!((c.bottom_border_px - b).abs() < 1e-4 && (c.title_px - tx).abs() < 1e-4);
-            assert!((p.style.spacing.titlebar_height - h).abs() < 1e-4);
-        };
-        let prec = DesignPreset::precision(ThemeMode::Dark);
-        let tonal = DesignPreset::tonal(ThemeMode::Dark, SeedColor::Indigo);
-        let paper = DesignPreset::paper(ThemeMode::Light);
-        let tac = DesignPreset::tactile(ThemeMode::Light);
-        let swiss = DesignPreset::swiss(ThemeMode::Light);
-        chk(&prec, 1.0, false, false, low, 12.0, Fw::BOLD, 32.0);
-        chk(&tonal, 0.0, false, false, low, 13.5, Fw::SEMIBOLD, 42.0);
-        chk(&paper, 1.0, false, true, cnv, 15.0, Fw::SEMIBOLD, 44.0);
-        chk(&atmo, 0.0, false, false, low, 13.5, Fw::MEDIUM, 40.0);
-        chk(&tac, 1.0, true, false, low, 12.5, Fw::BOLD, 38.0);
-        chk(&swiss, 2.0, true, false, cnv, 14.0, Fw::EXTRA_BOLD, 40.0);
-        assert_eq!(atmo.style.surface_bg_for_backdrop(low, false).a, 255);
-        assert!(atmo.style.surface_bg_for_backdrop(low, true).a < 255);
-    }
-}
+#[path = "titlebar_tests.rs"]
+mod tests;

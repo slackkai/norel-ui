@@ -143,6 +143,33 @@ pub struct WorkflowSaveFinish<K> {
     pub close_approved: bool,
 }
 
+impl<K> WorkflowSaveFinish<K> {
+    pub(crate) const fn persisted(
+        outcome: SaveOutcome,
+        key: K,
+        navigated: bool,
+        close_approved: bool,
+    ) -> Self {
+        Self {
+            outcome,
+            persisted: true,
+            persisted_key: Some(key),
+            navigated,
+            close_approved,
+        }
+    }
+
+    pub(crate) const fn none(outcome: SaveOutcome) -> Self {
+        Self {
+            outcome,
+            persisted: false,
+            persisted_key: None,
+            navigated: false,
+            close_approved: false,
+        }
+    }
+}
+
 /// Outcome of [`super::RecordCoordinator::delete_record`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeleteOutcome<K> {

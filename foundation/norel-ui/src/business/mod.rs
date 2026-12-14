@@ -22,6 +22,9 @@ pub mod filtered_list;
 pub mod form;
 pub mod master_detail;
 pub mod navigation_guard;
+pub mod paged_resource;
+pub mod resource;
+pub mod resource_gpui;
 pub mod settings_schema;
 pub mod validation;
 pub mod workflow;
@@ -43,6 +46,9 @@ pub use master_detail::NorelMasterDetail;
 pub use navigation_guard::{
     SelectionGuard, SwitchDecision, UnsavedDialogOptions, open_unsaved_changes_dialog,
 };
+pub use paged_resource::{PageSlice, PagedResource};
+pub use resource::{AsyncResource, RequestToken, ResourceOutcome, ResourceStatus};
+pub use resource_gpui::{PagedResourceState, ResourceEvent, ResourceState};
 pub use settings_schema::{
     CustomSettingDescriptor, CustomSettingKind, CustomSettingsCategory, DynamicSettingsModel,
     SettingsSchema,

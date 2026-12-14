@@ -5,6 +5,7 @@
 //! (covering titlebar close buttons, `Alt+F4`, `WM_CLOSE`, and programmatic `remove_window()`).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -12,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AppContext as _, Bounds, Pixels, Size, Subscription, Window, WindowBounds, point, px, size,
+    App, AppContext as _, BorrowAppContext as _, Bounds, DisplayId, Entity, Global, Pixels, Size,
+    Subscription, Window, WindowBounds, WindowId, point, px, size,
 };
 use norel_design::paths::{AppPaths as _, PalError, StandardAppPaths};
 use serde::{Deserialize, Serialize};
@@ -85,13 +87,11 @@ impl From<PalError> for WindowStateError {
         Self::Path(err)
     }
 }
-
 impl From<io::Error> for WindowStateError {
     fn from(err: io::Error) -> Self {
         Self::Io(err)
     }
 }
-
 impl From<serde_json::Error> for WindowStateError {
     fn from(err: serde_json::Error) -> Self {
         Self::Json(err)
@@ -220,6 +220,31 @@ impl WindowStateSnapshot {
             size: size(px(safe_w), px(safe_h)),
         })
     }
+
+    /// Resolves safe [`WindowBounds`] AND the matching connected [`DisplayId`] (important on
+    /// multi-monitor and mixed-DPI setups so secondary-monitor placement is preserved).
+    #[must_use]
+    pub fn resolve_window_bounds_and_display(
+        &self,
+        min_size: Size<Pixels>,
+        cx: &App,
+    ) -> (WindowBounds, Option<DisplayId>) {
+        let entries = collect_displays_with_ids(cx);
+        let bounds_list: Vec<Bounds<Pixels>> = entries.iter().map(|(_, b)| *b).collect();
+        let resolved = self.resolve_window_bounds(min_size, &bounds_list);
+        let target_rect = match resolved {
+            WindowBounds::Windowed(b)
+            | WindowBounds::Maximized(b)
+            | WindowBounds::Fullscreen(b) => b,
+        };
+        let primary_id = entries.first().map(|(id, _)| *id);
+        let display_id = entries
+            .iter()
+            .find(|(_, b)| is_titlebar_grabbable(target_rect, *b))
+            .map(|(id, _)| *id)
+            .or(primary_id);
+        (resolved, display_id)
+    }
 }
 
 fn is_titlebar_grabbable(rect: Bounds<Pixels>, display: Bounds<Pixels>) -> bool {
@@ -242,22 +267,29 @@ fn is_titlebar_grabbable(rect: Bounds<Pixels>, display: Bounds<Pixels>) -> bool 
         && overlap_y >= MIN_VISIBLE_TITLE_OVERLAP_PX.min(rh)
 }
 
+fn collect_displays_with_ids(cx: &App) -> Vec<(DisplayId, Bounds<Pixels>)> {
+    let primary = cx.primary_display();
+    let primary_id = primary.as_ref().map(|d| d.id());
+    let mut entries = Vec::new();
+    if let Some(display) = primary {
+        entries.push((display.id(), display.visible_bounds()));
+    }
+    for display in cx.displays() {
+        if primary_id != Some(display.id()) {
+            entries.push((display.id(), display.visible_bounds()));
+        }
+    }
+    entries
+}
+
 /// Collects connected display visible work areas (`visible_bounds`, excluding taskbars), placing
 /// the primary display first when available.
 #[must_use]
 pub fn collect_display_bounds(cx: &App) -> Vec<Bounds<Pixels>> {
-    let primary = cx.primary_display();
-    let primary_id = primary.as_ref().map(|d| d.id());
-    let mut bounds = Vec::new();
-    if let Some(display) = primary {
-        bounds.push(display.visible_bounds());
-    }
-    for display in cx.displays() {
-        if primary_id != Some(display.id()) {
-            bounds.push(display.visible_bounds());
-        }
-    }
-    bounds
+    collect_displays_with_ids(cx)
+        .into_iter()
+        .map(|(_, b)| b)
+        .collect()
 }
 
 /// JSON file store for [`WindowStateSnapshot`].
@@ -330,13 +362,55 @@ struct WindowBoundsObserver {
     _bounds_sub: Subscription,
 }
 
+struct TrackedWindowEntry {
+    store: WindowStateStore,
+    latest: Rc<RefCell<Option<WindowStateSnapshot>>>,
+    _observer: Entity<WindowBoundsObserver>,
+}
+
+#[derive(Default)]
+struct WindowStateRegistry {
+    tracked: HashMap<WindowId, TrackedWindowEntry>,
+    cleanup_installed: bool,
+}
+
+impl Global for WindowStateRegistry {}
+
+fn ensure_tracker_cleanup(cx: &mut App) {
+    let needs = cx
+        .try_global::<WindowStateRegistry>()
+        .is_none_or(|reg| !reg.cleanup_installed);
+    if !needs {
+        return;
+    }
+    if cx.try_global::<WindowStateRegistry>().is_none() {
+        cx.set_global(WindowStateRegistry::default());
+    }
+    cx.update_global::<WindowStateRegistry, _>(|reg, _| reg.cleanup_installed = true);
+    cx.on_window_closed(|cx, closed_id| {
+        let removed = if cx.try_global::<WindowStateRegistry>().is_some() {
+            cx.update_global::<WindowStateRegistry, _>(|reg, _| reg.tracked.remove(&closed_id))
+        } else {
+            None
+        };
+        if let Some(entry) = removed
+            && let Some(snapshot) = entry.latest.borrow().as_ref()
+        {
+            let _ = entry.store.save(snapshot);
+        }
+    })
+    .detach();
+}
+
 /// Tracks `window` bounds in memory via `observe_window_bounds` (zero disk I/O during resize) and
-/// persists the latest plausible snapshot once when `window` closes via `App::on_window_closed`.
+/// persists the latest plausible snapshot once when `window` closes via a single leak-free
+/// app-wide registry (safe across unbounded multi-window open/close cycles).
 pub fn track_window_state(
     store: WindowStateStore,
     window: &mut Window,
     cx: &mut App,
 ) -> Subscription {
+    ensure_tracker_cleanup(cx);
     let target_id = window.window_handle().window_id();
     let initial = WindowStateSnapshot::capture(window);
     let latest = Rc::new(RefCell::new(
@@ -356,15 +430,18 @@ pub fn track_window_state(
         }
     });
 
-    let mut observer_slot = Some(observer);
-    cx.on_window_closed(move |_cx, closed_id| {
-        if closed_id == target_id {
-            let _ = observer_slot.take();
-            if let Some(snapshot) = latest.borrow().as_ref() {
-                let _ = store.save(snapshot);
-            }
-        }
-    })
+    cx.update_global::<WindowStateRegistry, _>(|reg, _| {
+        reg.tracked.insert(
+            target_id,
+            TrackedWindowEntry {
+                store,
+                latest,
+                _observer: observer,
+            },
+        );
+    });
+
+    Subscription::new(move || {})
 }
 
 #[cfg(test)]

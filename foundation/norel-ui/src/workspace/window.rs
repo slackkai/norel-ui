@@ -1,5 +1,6 @@
 //! Floating panels keep a controller handle until the host window is closed.
 use super::{NorelWorkspace, Result, Windows, WorkspaceError};
+use crate::theme_bridge::with_active_design_state;
 use crate::upstream::PanelHandle;
 use crate::{
     NorelButton, NorelRoot, NorelTitlebar, active_backdrop_status, active_design_preset,
@@ -42,19 +43,26 @@ struct FloatingView {
 }
 impl Render for FloatingView {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut preset = active_design_preset(cx);
-        let (resolved, _) = active_backdrop_status(cx);
-        let sync = (resolved, preset.style.mode);
+        let (sync, fg, pad_md, pad_sm) = with_active_design_state(cx, |preset, resolved| {
+            (
+                (resolved, preset.style.mode),
+                rgba_to_hsla(preset.style.colors.on_surface),
+                preset.style.spacing.md,
+                preset.style.spacing.sm,
+            )
+        });
         if self.last_backdrop != sync {
             self.last_backdrop = sync;
-            preset.style.resolved_backdrop = resolved;
-            let _ = apply_window_backdrop(&preset, w);
+            w.defer(cx, |w, cx| {
+                let mut preset = active_design_preset(cx);
+                preset.style.resolved_backdrop = active_backdrop_status(cx).0;
+                let _ = apply_window_backdrop(&preset, w);
+            });
         }
-        let st = preset.style;
         v_flex()
             .size_full()
             .bg(rgba_to_hsla(active_surface_bg(SurfaceLevel::Canvas, cx)))
-            .text_color(rgba_to_hsla(st.colors.on_surface))
+            .text_color(fg)
             .child(NorelTitlebar::new(self.title.clone()))
             .child(
                 div()
@@ -63,11 +71,11 @@ impl Render for FloatingView {
                     .min_w(px(0.))
                     .min_h(px(0.))
                     .overflow_hidden()
-                    .p(px(if self.padded { st.spacing.md } else { 0. }))
+                    .p(px(if self.padded { pad_md } else { 0. }))
                     .child(self.view.clone()),
             )
             .child(
-                div().p(px(st.spacing.sm)).child(
+                div().p(px(pad_sm)).child(
                     NorelButton::new("workspace-join")
                         .label("Return to workspace")
                         .on_click(|_, w, _| w.remove_window()),

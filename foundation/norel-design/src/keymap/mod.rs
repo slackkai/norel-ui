@@ -4,7 +4,7 @@ pub mod chord;
 pub mod registry;
 
 pub use chord::{KeyChord, KeyModifiers, LogicalKey};
-pub use registry::{CommandDescriptor, CommandId, CommandRegistry};
+pub use registry::{CommandDescriptor, CommandId, CommandRegistry, ShortcutConflict};
 
 #[cfg(test)]
 mod tests {
@@ -65,5 +65,48 @@ mod tests {
         let removed = registry.unregister(&CommandId::new("norel.find"));
         assert!(removed.is_some());
         assert_eq!(registry.len(), initial_len - 1);
+    }
+
+    #[test]
+    fn keymap_scopes_conflict_detection_and_navigation_keys_work() {
+        let mut registry = CommandRegistry::with_standard_commands();
+        assert!(registry.detect_conflicts().is_empty());
+
+        // Same chord in two distinct scopes -> NO conflict!
+        registry.register(
+            CommandDescriptor::new("editor.save", "Save File", "File")
+                .with_shortcut(KeyChord::primary('s'))
+                .with_when("Editor"),
+        );
+        registry.register(
+            CommandDescriptor::new("form.save", "Save Form", "Form")
+                .with_shortcut(KeyChord::primary('s'))
+                .with_when("Form"),
+        );
+        assert!(registry.detect_conflicts().is_empty());
+
+        // Same chord globally conflicts with scoped bindings!
+        registry.register(
+            CommandDescriptor::new("app.save", "Save All", "File")
+                .with_shortcut(KeyChord::primary('s')),
+        );
+        let conflicts = registry.detect_conflicts();
+        assert_eq!(conflicts.len(), 2);
+        assert_eq!(
+            registry
+                .find_by_chord_in_scope(KeyChord::primary('s'), Some("Editor"))
+                .len(),
+            2
+        );
+
+        // Navigation keys format cleanly.
+        assert_eq!(
+            KeyChord::plain(LogicalKey::Delete).to_gpui_keystroke(PrimaryModifier::Ctrl),
+            "delete"
+        );
+        assert_eq!(
+            KeyChord::plain(LogicalKey::PageDown).to_gpui_keystroke(PrimaryModifier::Ctrl),
+            "pagedown"
+        );
     }
 }

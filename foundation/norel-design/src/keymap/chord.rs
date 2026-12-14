@@ -80,6 +80,18 @@ pub enum LogicalKey {
     Tab,
     /// Backspace key.
     Backspace,
+    /// Forward delete key.
+    Delete,
+    /// Home navigation key.
+    Home,
+    /// End navigation key.
+    End,
+    /// PageUp navigation key.
+    PageUp,
+    /// PageDown navigation key.
+    PageDown,
+    /// Insert key.
+    Insert,
     /// Space bar.
     Space,
     /// Up arrow key.
@@ -110,6 +122,12 @@ impl LogicalKey {
             Self::Escape => "Esc".to_string(),
             Self::Tab => "Tab".to_string(),
             Self::Backspace => "Backspace".to_string(),
+            Self::Delete => "Delete".to_string(),
+            Self::Home => "Home".to_string(),
+            Self::End => "End".to_string(),
+            Self::PageUp => "PageUp".to_string(),
+            Self::PageDown => "PageDown".to_string(),
+            Self::Insert => "Insert".to_string(),
             Self::Space => "Space".to_string(),
             Self::Up => "Up".to_string(),
             Self::Down => "Down".to_string(),
@@ -128,6 +146,12 @@ impl LogicalKey {
             Self::Escape => "escape".to_string(),
             Self::Tab => "tab".to_string(),
             Self::Backspace => "backspace".to_string(),
+            Self::Delete => "delete".to_string(),
+            Self::Home => "home".to_string(),
+            Self::End => "end".to_string(),
+            Self::PageUp => "pageup".to_string(),
+            Self::PageDown => "pagedown".to_string(),
+            Self::Insert => "insert".to_string(),
             Self::Space => "space".to_string(),
             Self::Up => "up".to_string(),
             Self::Down => "down".to_string(),

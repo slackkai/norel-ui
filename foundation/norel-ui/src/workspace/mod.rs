@@ -264,6 +264,7 @@ impl NorelWorkspace {
         }
         let mut obsolete = self.0.windows.take();
         let mut opened = Windows::new();
+        let mut newly_opened = std::collections::HashSet::new();
         for entry in &next.floating {
             if let Some((win, _)) = obsolete.remove(&entry.key) {
                 opened.insert(entry.key.clone(), (win, entry.origin));
@@ -271,11 +272,12 @@ impl NorelWorkspace {
             }
             match self.spawn_open(&entry.key, cx) {
                 Ok(win) => {
+                    newly_opened.insert(entry.key.clone());
                     opened.insert(entry.key.clone(), (win, entry.origin));
                 }
                 Err(err) => {
                     for (k, v) in opened {
-                        if !next.floating.iter().any(|e| e.key == k) {
+                        if newly_opened.contains(&k) {
                             v.0.close(cx);
                         } else {
                             obsolete.insert(k, v);

@@ -114,6 +114,39 @@ impl NorelFileDialog {
         })
     }
 
+    /// Opens a native single-file picker and validates the selected path against `extensions`
+    /// (case-insensitive, leading `.` optional). Returns `Ok(None)` on cancel or non-matching file.
+    pub fn open_file_filtered(
+        prompt: Option<impl Into<SharedString>>,
+        extensions: impl IntoIterator<Item = impl Into<SharedString>>,
+        cx: &mut App,
+    ) -> Task<Result<Option<PathBuf>, FileDialogError>> {
+        let allowed: Vec<SharedString> = extensions.into_iter().map(Into::into).collect();
+        let task = Self::open_file(prompt, cx);
+        cx.spawn(async move |_cx| {
+            let picked = task.await?;
+            Ok(picked.and_then(|path| {
+                super::file_drop::filter_dropped_paths(&[path], &allowed)
+                    .into_iter()
+                    .next()
+            }))
+        })
+    }
+
+    /// Opens a native multi-file picker and keeps only paths matching `extensions`.
+    pub fn open_files_filtered(
+        prompt: Option<impl Into<SharedString>>,
+        extensions: impl IntoIterator<Item = impl Into<SharedString>>,
+        cx: &mut App,
+    ) -> Task<Result<Vec<PathBuf>, FileDialogError>> {
+        let allowed: Vec<SharedString> = extensions.into_iter().map(Into::into).collect();
+        let task = Self::open_files(prompt, cx);
+        cx.spawn(async move |_cx| {
+            let picked = task.await?;
+            Ok(super::file_drop::filter_dropped_paths(&picked, &allowed))
+        })
+    }
+
     /// Reveals `path` in the OS file manager (Windows Explorer / macOS Finder / Linux file manager).
     pub fn reveal_in_explorer(path: &Path, cx: &App) {
         cx.reveal_path(path);

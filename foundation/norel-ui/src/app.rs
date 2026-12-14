@@ -16,13 +16,16 @@ use norel_design::spec::{Density, ThemeMode};
 
 use crate::backdrop::detect_host_capabilities;
 use crate::desktop::{
-    SystemThemePolicy, WindowStateStore, apply_system_appearance, collect_display_bounds,
-    track_window_state, watch_system_theme,
+    SystemThemePolicy, WindowStateStore, apply_system_appearance, track_window_state,
+    watch_system_theme,
 };
 use crate::keymap_bridge::bind_standard_norel_keys;
 use crate::root::NorelRoot;
 use crate::theme_bridge::{apply_design_preset, init_norel_ui};
 use crate::titlebar::frameless_window_options;
+
+type AppSetupHook = Box<dyn FnOnce(&mut App) + 'static>;
+type WindowOpenedHook = Box<dyn FnOnce(&mut Window, &mut App) + 'static>;
 
 /// Default initial desktop window width and height in logical pixels.
 pub const DEFAULT_WINDOW_WIDTH_PX: f32 = 1180.0;
@@ -45,7 +48,6 @@ enum WindowPersistence {
 }
 
 /// Zero-boilerplate Norel desktop application launcher.
-#[derive(Debug, Clone)]
 pub struct NorelApp {
     title: SharedString,
     config: DesignConfig,
@@ -56,6 +58,8 @@ pub struct NorelApp {
     quit_when_last_window_closed: bool,
     window_persistence: WindowPersistence,
     system_theme_policy: SystemThemePolicy,
+    on_setup: Option<AppSetupHook>,
+    on_window_opened: Option<WindowOpenedHook>,
 }
 
 impl NorelApp {
@@ -72,6 +76,8 @@ impl NorelApp {
             quit_when_last_window_closed: true,
             window_persistence: WindowPersistence::Disabled,
             system_theme_policy: SystemThemePolicy::Manual,
+            on_setup: None,
+            on_window_opened: None,
         }
     }
 
@@ -124,6 +130,23 @@ impl NorelApp {
     #[must_use]
     pub fn min_size(mut self, width: Pixels, height: Pixels) -> Self {
         self.min_size = Some(size(width.max(px(1.0)), height.max(px(1.0))));
+        self
+    }
+
+    /// Registers a one-shot app-level setup hook invoked right after `init_norel_ui` and before
+    /// the primary window opens (ideal for binding custom app shortcuts, loading globals, or
+    /// setting UI locale).
+    #[must_use]
+    pub fn on_setup(mut self, hook: impl FnOnce(&mut App) + 'static) -> Self {
+        self.on_setup = Some(Box::new(hook));
+        self
+    }
+
+    /// Registers a one-shot hook invoked once the primary window has opened (ideal for attaching
+    /// window close guards or startup focus/tasks).
+    #[must_use]
+    pub fn on_window_opened(mut self, hook: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        self.on_window_opened = Some(Box::new(hook));
         self
     }
 
@@ -184,11 +207,13 @@ impl NorelApp {
         let min_size = self.effective_min_size();
         let window_store = self.resolve_window_store();
         let theme_policy = self.system_theme_policy;
-        let (cfg, custom, title, win_size) = (
+        let (cfg, custom, title, win_size, on_setup, on_window_opened) = (
             self.config,
             self.custom_preset,
             self.title,
             self.window_size,
+            self.on_setup,
+            self.on_window_opened,
         );
         let reg = self
             .command_registry
@@ -201,6 +226,9 @@ impl NorelApp {
                 apply_design_preset(preset, None, cx);
             }
             bind_standard_norel_keys(&reg, cx);
+            if let Some(setup) = on_setup {
+                setup(cx);
+            }
             if quit_on_close {
                 cx.on_window_closed(|cx, _| {
                     if cx.windows().is_empty() {
@@ -227,6 +255,9 @@ impl NorelApp {
                     cx.update(|cx| {
                         let _ = handle.update(cx, |_, window, cx| {
                             attach_desktop_lifecycle(window_store, theme_policy, window, cx);
+                            if let Some(opened) = on_window_opened {
+                                opened(window, cx);
+                            }
                         });
                         cx.activate(true);
                     });
@@ -254,8 +285,9 @@ fn build_window_options(
     if let Some(store) = window_store
         && let Ok(Some(snapshot)) = store.load()
     {
-        let displays = collect_display_bounds(cx);
-        opts.window_bounds = Some(snapshot.resolve_window_bounds(min_size, &displays));
+        let (bounds, display_id) = snapshot.resolve_window_bounds_and_display(min_size, cx);
+        opts.window_bounds = Some(bounds);
+        opts.display_id = display_id;
     }
     opts
 }
