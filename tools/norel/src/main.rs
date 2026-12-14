@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
-//! Create an independent Cargo workspace backed by a local Norel checkout.
+//! Create independent Norel apps and inspect the pure-Rust component registry & design contracts.
+
+mod commands;
 
 use std::env;
 use std::error::Error;
@@ -9,7 +11,10 @@ use std::process::ExitCode;
 
 use norel_design::{DesignContract, PresetId};
 
-const HELP: &str = "norel init <new-directory> [--preset precision] [--layout minimal|workspace|graph] [--name my-app] [--source <norel-checkout>]";
+const HELP: &str = "\
+norel init <new-directory> [--preset precision] [--layout minimal|workspace|graph|crud] [--name my-app] [--source <norel-checkout>]
+norel registry list | search <query> | show <id> | export [path]
+norel contract check <norel.toml> | template [--preset precision] [--name my-app]";
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Clone, Copy)]
@@ -17,6 +22,7 @@ enum Layout {
     Minimal,
     Workspace,
     Graph,
+    Crud,
 }
 
 struct Init {
@@ -104,7 +110,12 @@ impl Init {
                         "minimal" => Layout::Minimal,
                         "workspace" => Layout::Workspace,
                         "graph" => Layout::Graph,
-                        _ => return Err("Expected --layout minimal, workspace or graph".into()),
+                        "crud" => Layout::Crud,
+                        _ => {
+                            return Err(
+                                "Expected --layout minimal, workspace, graph or crud".into()
+                            );
+                        }
                     }
                 }
                 "--source" => source = PathBuf::from(value),
@@ -170,11 +181,13 @@ impl Init {
                 include_str!("../templates/workspace.rs.in"),
             )?,
             Layout::Graph => load_tpl("graph.rs.in", include_str!("../templates/graph.rs.in"))?,
+            Layout::Crud => load_tpl("crud.rs.in", include_str!("../templates/crud.rs.in"))?,
         };
-        let studio = source.join("apps/norel-studio");
-        let build = fs::read_to_string(studio.join("build.rs"))?
-            .replace("norel-studio.manifest", "norel-app.manifest");
-        let resource = fs::read_to_string(studio.join("resources/norel-studio.manifest"))?;
+        let build = load_tpl("build.rs.in", include_str!("../templates/build.rs.in"))?;
+        let resource = load_tpl(
+            "norel-app.manifest.in",
+            include_str!("../templates/norel-app.manifest.in"),
+        )?;
         // Do not overlay existing projects, even if they appear empty.
         if let Some(parent) = self.dest.parent()
             && !parent.as_os_str().is_empty()
@@ -203,7 +216,12 @@ fn main() -> ExitCode {
         println!("{HELP}");
         return ExitCode::SUCCESS;
     }
-    match Init::parse(args.into_iter()).and_then(|init| init.create()) {
+    let res = match args.first().map(String::as_str) {
+        Some("registry") => commands::run_registry(&args[1..]),
+        Some("contract") => commands::run_contract(&args[1..]),
+        _ => Init::parse(args.into_iter()).and_then(|init| init.create()),
+    };
+    match res {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("norel: {err}");
@@ -317,6 +335,22 @@ mod tests {
         assert!(dir.join("resources/norel-app.manifest").is_file());
         assert!(init.create().is_err());
         fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn crud_layout_and_headless_registry_contract_commands_work() -> Result<()> {
+        let init = Init::parse(
+            "init demo-crud --layout=crud --preset=ceramic"
+                .split_whitespace()
+                .map(String::from),
+        )?;
+        assert!(matches!(init.layout, Layout::Crud));
+        assert_eq!(init.preset, PresetId::Ceramic);
+
+        commands::run_registry(&["search".into(), "form".into()])?;
+        commands::run_registry(&["show".into(), "form-state".into()])?;
+        commands::run_contract(&["template".into(), "--preset".into(), "precision".into()])?;
         Ok(())
     }
 }

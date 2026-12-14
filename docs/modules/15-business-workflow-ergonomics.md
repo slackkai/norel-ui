@@ -25,6 +25,8 @@
 
 ## 4. 完整独立业务示例与编译/单测验收
 
-- **联系人 CRUD 示例**（[`foundation/norel-ui/examples/contacts_crud.rs`](../../foundation/norel-ui/examples/contacts_crud.rs)）：展示 `FilteredListModel`/`FilteredListDelegate` 稳定键筛选、输入与草稿绑定、校验、`DraftController`、保存票据、未保存导航确认和窄屏返回。保存通过本地延时模拟，不连接真实存储；运行：`cargo run -p norel-ui --example contacts_crud`。
-- **测试边界**：纯 Rust 单元测试覆盖过滤后的稳定键、刷新重排、隐藏 active key、取消恢复游标，以及联系人新建/切换/保存并发状态机。它们不替代真实窗口中的键盘、鼠标和焦点回归；双后端编译也只证明编译兼容，不等同 GUI 验收。
+- **联系人 CRUD 示例**（[`foundation/norel-ui/examples/contacts_crud.rs`](../../foundation/norel-ui/examples/contacts_crud.rs)）：基于 `FormState<T>` + `RecordCoordinator<K, T>` + `FilteredListModel`/`FilteredListDelegate` 构建，包含搜索、排序、新建、复制、删除、同步/异步邮箱唯一性校验、撤销/重做、模拟保存失败重试、未保存切换与关闭窗口保护、以及本地 JSON 持久化；运行：`cargo run -p norel-ui --example contacts_crud`。
+- **设备监控与实时遥测示例**（[`foundation/norel-ui/examples/device_monitor.rs`](../../foundation/norel-ui/examples/device_monitor.rs)）：使用可控模拟遥测源验证 `ResourceState<T>`、`PagedResourceState<T>`、`FormState<T>`（含条件 `Optional<f32>` 与跨字段校验）、`NorelChartCard` + `AreaChart` 及保存与轮询一致性；运行：`cargo run -p norel-ui --example device_monitor`。
+- **专业工作台示例**（[`foundation/norel-ui/examples/pro_workbench.rs`](../../foundation/norel-ui/examples/pro_workbench.rs)）：组合 `NorelNavRail`、`NorelWorkspace` + `NorelDockFrame`、多标签 `NorelCodeEditor`、属性检查器 `FormState`、`CommandHub` 快捷键与冲突诊断、实时 8 预设 + `en`/`zh-CN` 设置页、工作区持久化与统一关闭保护；运行：`cargo run -p norel-ui --example pro_workbench`。
+- **测试边界**：纯 Rust 单元测试与 `tests/boundary_regressions.rs` 覆盖过滤稳定键、刷新重排、隐藏/删除 active key、连续快速切换、异步乱序与防抖、保存中继续编辑、失败后重试、关闭窗口期间存在异步任务、重复关闭弹窗等核心边界。它们不替代真实窗口中的键盘、鼠标和焦点回归；双后端编译也只证明编译兼容，不等同 GUI 验收。
 - **Slice 8 台账明确区分**：保留 `100% DPI / 60–120 Hz` 正式模板 [slice8-matrix.csv](assets/slice8-matrix.csv)，并新增真实 Windows 11 实测台账 [slice8-win11-diagnostics.csv](assets/slice8-win11-diagnostics.csv)。

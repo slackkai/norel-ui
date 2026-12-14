@@ -363,6 +363,24 @@ try {
         [void](Invoke-LiveCommand -Name "test contacts_crud state [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
             "test", "--locked", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--example", "contacts_crud"
         ))
+        [void](Invoke-LiveCommand -Name "test device_monitor state [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--example", "device_monitor"
+        ))
+        [void](Invoke-LiveCommand -Name "test device_monitor state [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--example", "device_monitor"
+        ))
+        [void](Invoke-LiveCommand -Name "test pro_workbench state [backend-gpui-fast]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--example", "pro_workbench"
+        ))
+        [void](Invoke-LiveCommand -Name "test pro_workbench state [backend-gpui-pre]" -FilePath "cargo" -CommandArgs @(
+            "test", "--locked", "-p", "norel-ui", "--no-default-features", "--features", "backend-gpui-pre", "--example", "pro_workbench"
+        ))
+        [void](Invoke-LiveCommand -Name "norel registry show form-state" -FilePath "cargo" -CommandArgs @(
+            "run", "--locked", "-p", "norel", "--", "registry", "show", "form-state"
+        ))
+        [void](Invoke-LiveCommand -Name "norel contract check docs/examples/norel.toml" -FilePath "cargo" -CommandArgs @(
+            "run", "--locked", "-p", "norel", "--", "contract", "check", "docs/examples/norel.toml"
+        ))
 
         # Each invocation owns one fresh temp directory. Share only the Cargo target cache.
         $previousTarget = $env:CARGO_TARGET_DIR
@@ -372,7 +390,7 @@ try {
         [void](New-Item -Path $scratch -ItemType Directory -ErrorAction Stop)
         try {
             $env:CARGO_TARGET_DIR = $targetDirectory
-            foreach ($layout in "minimal", "workspace", "graph") {
+            foreach ($layout in "minimal", "workspace", "graph", "crud") {
                 $dest = Join-Path $scratch $layout
                 $generated = Invoke-LiveCommand -Name "init $layout" -FilePath "cargo" -CommandArgs @(
                     "run", "--locked", "-p", "norel", "--", "init", "--layout", $layout, $dest, "--preset", "precision"
@@ -382,6 +400,11 @@ try {
                 if (-not $SkipFmt) {
                     [void](Invoke-LiveCommand -Name "fmt $layout" -FilePath "cargo" -CommandArgs @(
                         "fmt", "--manifest-path", $manifest, "--", "--check"
+                    ))
+                }
+                if (-not $SkipClippy) {
+                    [void](Invoke-LiveCommand -Name "clippy $layout" -FilePath "cargo" -CommandArgs @(
+                        "clippy", "--offline", "--manifest-path", $manifest, "--all-targets", "--", "-D", "warnings"
                     ))
                 }
                 [void](Invoke-LiveCommand -Name "contract $layout" -FilePath "cargo" -CommandArgs @(

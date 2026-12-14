@@ -25,7 +25,7 @@ use super::{
 };
 use crate::theme_ext::{color_with_alpha, rgba_hsla};
 
-/// Lazily initialized static built-in 69-entry [`ComponentRegistry`] (zero per-frame allocs).
+/// Lazily initialized static built-in 80-entry [`ComponentRegistry`] (zero per-frame allocs).
 #[must_use]
 pub(crate) fn builtin_registry() -> &'static ComponentRegistry {
     static REGISTRY: OnceLock<ComponentRegistry> = OnceLock::new();
@@ -46,7 +46,7 @@ pub fn sync_code_contract_for_page(code: &mut CodeContractState, page_slug: &str
     code.dirty = true;
 }
 
-/// Toggles between page-scoped entries and all 69 registry entries.
+/// Toggles between page-scoped entries and all 80 registry entries.
 pub fn toggle_show_all_components(code: &mut CodeContractState, page_slug: &str) {
     let reg = builtin_registry();
     let page_entries = reg.for_studio_page(page_slug);
@@ -67,7 +67,7 @@ pub fn toggle_show_all_components(code: &mut CodeContractState, page_slug: &str)
     code.dirty = true;
 }
 
-/// Selects a component entry by ID, expanding to `"All (69)"` when jumping across pages.
+/// Selects a component entry by ID, expanding to `"All (80)"` when jumping across pages.
 pub fn select_code_component(code: &mut CodeContractState, id: &'static str, page_slug: &str) {
     let Some(entry) = builtin_registry().find(id) else {
         return;

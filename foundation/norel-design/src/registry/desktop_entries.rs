@@ -105,7 +105,7 @@ pub(super) const DESKTOP_HEAVY: &[ComponentEntry] = &[
             "featured_colors" : "Vec<Hsla>" = "Upstream" => "Curated swatch row";
             "show_hex" : "bool" = "true" => "Mono hex readout";
             "contrast_pill" : "bool" = "false" => "WCAG grade vs surface";
-            "anchor" : "Anchor" = "TopLeft" => "Popup anchor corner";
+            "disabled" : "bool" = "false" => "Disables picker trigger";
         ],
         supports_scope: true,
         respects_reduce_motion: false,

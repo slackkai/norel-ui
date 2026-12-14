@@ -1,51 +1,12 @@
 #![forbid(unsafe_code)]
 
+#[path = "registry_snippets_extra.rs"]
+mod extra;
+
 use std::collections::HashSet;
 
 use norel_ui::gpui_kit::private::serde_json::{self, Value};
 use norel_ui::norel_design::{ComponentRegistry, RegistryCategory, STUDIO_PAGE_SLUGS};
-
-/// Registry IDs whose `ComponentEntry::example_rust` expressions are compile-checked verbatim
-/// in [`snippets`] and drift-guarded against this test file's source text.
-const SNIPPET_VERIFIED_IDS: &[&str] = &[
-    "button",
-    "switch",
-    "checkbox",
-    "radio-group",
-    "segmented-control",
-    "tabs",
-    "badge",
-    "chip",
-    "nav-rail",
-    "surface",
-    "callout",
-    "progress",
-    "dropdown-menu",
-    "smooth-scroll",
-    "expand",
-    "scope-box",
-    "mini-workbench",
-    "chat-agent-pattern",
-    "file-browser-pattern",
-    "knowledge-pattern",
-    "settings-pattern",
-    "rating",
-    "calendar-frame",
-    "date-picker",
-    "time-field",
-    "color-picker",
-    "pagination",
-    "diff-frame",
-    "accordion",
-    "hover-card",
-    "dock-skin",
-    "workspace",
-    "panel",
-    "markdown",
-    "canvas",
-    "node-editor",
-    "code-editor",
-];
 
 #[allow(dead_code, clippy::needless_borrow)]
 mod snippets {
@@ -345,7 +306,7 @@ fn normalize_ws(src: &str) -> String {
 fn registry_metadata_json_export_and_compositions_are_valid() {
     let reg = ComponentRegistry::builtin();
     assert_eq!(reg.schema_version, 1);
-    assert_eq!(reg.len(), 69);
+    assert_eq!(reg.len(), 80);
     assert!(!reg.is_empty());
 
     let mut seen_ids = HashSet::with_capacity(reg.len());
@@ -398,34 +359,38 @@ fn registry_metadata_json_export_and_compositions_are_valid() {
     let Some(components) = parsed["components"].as_array() else {
         panic!("registry JSON missing components array");
     };
-    assert_eq!(components.len(), 69);
+    assert_eq!(components.len(), 80);
 }
 
 #[test]
 fn verified_snippets_match_registry_verbatim() {
-    assert!(
-        SNIPPET_VERIFIED_IDS.len() >= 37,
-        "expected at least 37 compile-verified snippets"
-    );
-
     let reg = ComponentRegistry::builtin();
-    let self_norm = normalize_ws(include_str!("registry_snippets.rs"));
-    let mut unique_verified = HashSet::with_capacity(SNIPPET_VERIFIED_IDS.len());
+    let self_norm = format!(
+        "{}\n{}",
+        normalize_ws(include_str!("registry_snippets.rs")),
+        normalize_ws(include_str!("registry_snippets_extra.rs"))
+    );
+    let mut unique_verified = HashSet::with_capacity(reg.len());
 
-    for &id in SNIPPET_VERIFIED_IDS {
-        assert!(unique_verified.insert(id), "duplicate verified id: {id}");
-        let Some(entry) = reg.find(id) else {
-            panic!("SNIPPET_VERIFIED_IDS references unknown registry entry `{id}`");
-        };
+    // 100% of all 80 registry entries must compile-verify verbatim in CI.
+    for entry in &reg.components {
+        assert!(
+            unique_verified.insert(entry.id),
+            "duplicate id: {}",
+            entry.id
+        );
         let snippet_norm = normalize_ws(entry.example_rust);
         assert!(
             !snippet_norm.is_empty(),
-            "registry entry `{id}` has empty example_rust"
+            "registry entry `{}` has empty example_rust",
+            entry.id
         );
         assert!(
             self_norm.contains(&snippet_norm),
-            "registry snippet drift detected for `{id}`:\n  expected snippet:\n{}\n",
+            "registry snippet drift detected for `{}`:\n  expected snippet:\n{}\n",
+            entry.id,
             entry.example_rust
         );
     }
+    assert_eq!(unique_verified.len(), reg.len());
 }

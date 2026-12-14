@@ -1,0 +1,281 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use norel_ui::gpui_kit::component::{IconName, h_flex};
+use norel_ui::gpui_kit::{
+    AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, px,
+};
+use norel_ui::norel_design::pane::ToastLevel;
+use norel_ui::upstream::{List, ListState};
+use norel_ui::{
+    FieldErrors, FilteredListDelegate, FilteredListModel, FormEvent, FormState, FormValidate,
+    NavDecision, NorelButton, NorelDirtyBar, NorelListRow, NorelMasterDetail, NorelRoot,
+    NorelSmoothScroll, NorelSurface, RecordCoordinator, RecordNav, TextFieldOpts,
+    UnsavedDialogOptions, ValidationMode, WorkflowSaveStart, force_close_window,
+    install_window_close_guard, is_narrow_stage, open_unsaved_changes_dialog, require_non_empty,
+    subscribe_filtered_list,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub id: u64,
+    pub title: String,
+    pub summary: String,
+}
+
+impl Record {
+    fn new(id: u64, title: &str, summary: &str) -> Self {
+        Self {
+            id,
+            title: title.into(),
+            summary: summary.into(),
+        }
+    }
+
+    fn matches(&self, q: &str) -> bool {
+        let q = q.trim().to_lowercase();
+        q.is_empty()
+            || self.title.to_lowercase().contains(&q)
+            || self.summary.to_lowercase().contains(&q)
+    }
+}
+
+impl FormValidate for Record {
+    fn validate(&self) -> FieldErrors {
+        let mut errs = FieldErrors::new();
+        require_non_empty(&mut errs, "title", &self.title, "Title is required");
+        errs
+    }
+}
+
+pub struct Content {
+    coordinator: RecordCoordinator<u64, Record>,
+    form: Entity<FormState<Record>>,
+    list_state: Entity<ListState<FilteredListDelegate<u64, Record>>>,
+    _subs: Vec<Subscription>,
+}
+
+impl Content {
+    pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let seed = vec![
+            Record::new(1, "Alpha Spec", "Primary service configuration"),
+            Record::new(2, "Beta Pipeline", "Telemetry ingestion workflow"),
+        ];
+        let next_id = Rc::new(Cell::new(3_u64));
+        let (coordinator, initial) = RecordCoordinator::new(
+            seed,
+            |r: &Record| r.id,
+            move || {
+                let id = next_id.get();
+                next_id.set(id + 1);
+                Record::new(id, "", "")
+            },
+        );
+
+        let form = cx.new(|cx| {
+            let opts = TextFieldOpts::new().cleanable(true);
+            FormState::new(initial)
+                .with_form_validate()
+                .with_validation_mode(ValidationMode::OnChange)
+                .bind_text_with(
+                    "title",
+                    opts.clone(),
+                    |r| &r.title,
+                    |r, v| r.title = v,
+                    w,
+                    cx,
+                )
+                .bind_text_with("summary", opts, |r| &r.summary, |r, v| r.summary = v, w, cx)
+        });
+
+        let model = FilteredListModel::new(
+            coordinator.records().to_vec(),
+            |r: &Record| r.id,
+            Record::matches,
+        )
+        .with_active_key(coordinator.active_list_key());
+        let delegate = FilteredListDelegate::new(model, |r, active, _, _| {
+            NorelListRow::new(("rec", r.id), SharedString::from(r.title.clone()))
+                .subtitle(r.summary.clone())
+                .active(active)
+        });
+        let list_state = cx.new(|cx| delegate.into_list_state(true, w, cx));
+
+        let form_sub = cx.subscribe_in(&form, w, |this, _, ev: &FormEvent, w, cx| {
+            if matches!(ev, FormEvent::SubmitRequested { .. }) {
+                this.save_draft(false, w, cx);
+            }
+            cx.notify();
+        });
+        let list_sub = subscribe_filtered_list(&list_state, w, cx, |this, id, w, cx| {
+            let _ = this.request_nav(RecordNav::Select(id), w, cx);
+        });
+        let weak_close = cx.weak_entity();
+        install_window_close_guard(w, cx, move |w, cx| {
+            weak_close
+                .update(cx, |a, cx| a.request_nav(RecordNav::Close, w, cx))
+                .unwrap_or(true)
+        });
+
+        Self {
+            coordinator,
+            form,
+            list_state,
+            _subs: vec![form_sub, list_sub],
+        }
+    }
+
+    fn request_nav(&mut self, nav: RecordNav<u64>, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_close = matches!(nav, RecordNav::Close);
+        match self
+            .coordinator
+            .request_nav_with_form(nav, &self.form, &self.list_state, w, cx)
+        {
+            NavDecision::CloseApproved => true,
+            NavDecision::NoOp | NavDecision::Applied => {
+                cx.notify();
+                is_close
+            }
+            NavDecision::BlockedWhileSaving => false,
+            NavDecision::ConfirmUnsaved(pending) => {
+                let opts = if matches!(pending, RecordNav::Close) {
+                    UnsavedDialogOptions::for_window_close()
+                } else {
+                    UnsavedDialogOptions::default()
+                };
+                let (s, d, c) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+                open_unsaved_changes_dialog(
+                    opts,
+                    move |w, cx| drop(s.update(cx, |a, cx| a.save_draft(true, w, cx))),
+                    move |w, cx| {
+                        drop(d.update(cx, |a, cx| {
+                            let (_, close) = a.coordinator.confirm_discard_with_form(
+                                &a.form,
+                                &a.list_state,
+                                w,
+                                cx,
+                            );
+                            if close {
+                                force_close_window(w, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        }));
+                    },
+                    move |w, cx| {
+                        drop(c.update(cx, |a, cx| {
+                            a.coordinator.cancel_nav_with_list(&a.list_state, w, cx);
+                            cx.notify();
+                        }));
+                    },
+                    w,
+                    cx,
+                );
+                false
+            }
+        }
+    }
+
+    fn save_draft(&mut self, continue_after: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let (ticket, snap) = match self.coordinator.begin_save_with_form(
+            continue_after,
+            &self.form,
+            &self.list_state,
+            w,
+            cx,
+        ) {
+            WorkflowSaveStart::Started { ticket, snapshot } => (ticket, snapshot),
+            WorkflowSaveStart::AlreadyCleanCloseApproved => {
+                force_close_window(w, cx);
+                return;
+            }
+            WorkflowSaveStart::AlreadyCleanNavigated | WorkflowSaveStart::Blocked(_) => {
+                return cx.notify();
+            }
+            WorkflowSaveStart::ValidationFailed(errs) => {
+                if let Some(msg) = errs.summary() {
+                    NorelRoot::push_toast(ToastLevel::Warning, "Check fields", msg, w, cx);
+                }
+                return cx.notify();
+            }
+        };
+        let finish = self.coordinator.complete_save_with_form(
+            (ticket, snap),
+            Ok(()),
+            &self.form,
+            &self.list_state,
+            w,
+            cx,
+        );
+        if finish.persisted {
+            NorelRoot::push_toast(ToastLevel::Success, "Saved", "Record updated.", w, cx);
+        }
+        if finish.close_approved {
+            force_close_window(w, cx);
+            return;
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Content {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let form = self.form.read(cx);
+        let dirty_bar = NorelDirtyBar::from_form(
+            "crud-dirty-bar",
+            &self.form,
+            cx.listener(|a, _, w, cx| a.save_draft(false, w, cx)),
+            cx,
+        );
+        let master_hdr = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Records ({})", self.coordinator.records().len())),
+            )
+            .child(
+                NorelButton::new("crud-new")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .aria_label("New record")
+                    .on_click(cx.listener(|a, _, w, cx| {
+                        let _ = a.request_nav(RecordNav::CreateNew, w, cx);
+                    })),
+            );
+        let body = NorelSmoothScroll::new("crud-form-scroll")
+            .size_full()
+            .child(
+                div().w_full().max_w(px(560.0)).mx_auto().p(px(16.0)).child(
+                    NorelSurface::panel()
+                        .w_full()
+                        .p(px(16.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(form.text_field_with("title", "Title", true, None))
+                        .child(form.text_field_with("summary", "Summary", false, None)),
+                ),
+            );
+
+        NorelMasterDetail::new()
+            .narrow(is_narrow_stage(f32::from(w.viewport_size().width)))
+            .has_selection(self.coordinator.has_detail())
+            .master_header(master_hdr)
+            .master_content(List::new(&self.list_state).p(px(6.0)))
+            .detail_header(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(form.draft().title.clone()),
+            )
+            .detail_content(body)
+            .detail_footer(dirty_bar)
+            .on_back(cx.listener(|a, _, w, cx| {
+                let _ = a.request_nav(RecordNav::BackToList, w, cx);
+            }))
+    }
+}

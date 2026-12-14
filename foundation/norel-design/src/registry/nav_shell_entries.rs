@@ -58,6 +58,7 @@ pub(super) const NAVIGATION_APP_SHELL: &[ComponentEntry] = &[
             "leading" : "impl IntoElement" = "None" => "Slot after left controls";
             "center" : "impl IntoElement" = "None" => "Centered titlebar slot";
             "trailing" : "impl IntoElement" = "None" => "Slot before caption buttons";
+            "on_close_request" : "Fn(&mut Window, &mut App)" = "guard" => "Custom close button handler";
         ],
         supports_scope: false,
         respects_reduce_motion: false,
@@ -134,9 +135,9 @@ pub(super) const NAVIGATION_APP_SHELL: &[ComponentEntry] = &[
             "preset" : "PresetId" = "Precision" => "Built-in design language";
             "custom_preset" : "DesignPreset" = "None" => "Contract or builder preset";
             "theme_mode" : "ThemeMode" = "Preset" => "Light, Dark, or Oled";
-            "seed" : "SeedColor" = "Preset" => "HCT accent seed color";
             "window_size" : "(Pixels, Pixels)" = "1180x760" => "Initial window size";
-            "keymap" : "CommandRegistry" = "Standard" => "Logical keybindings";
+            "persist_window_state" : "impl Into<String>" = "None" => "Multi-monitor bounds recall";
+            "on_setup" : "FnOnce(&mut App)" = "None" => "Pre-window keymap/init hook";
         ],
         supports_scope: false,
         respects_reduce_motion: false,

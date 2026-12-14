@@ -12,11 +12,11 @@ fn is_kebab_id(id: &str) -> bool {
 }
 
 #[test]
-fn builtin_has_69_unique_valid_entries_in_category_order() {
+fn builtin_has_80_unique_valid_entries_in_category_order() {
     let reg = ComponentRegistry::builtin();
     assert_eq!(reg.schema_version, 1);
     assert_eq!(reg.norel_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(reg.len(), 69);
+    assert_eq!(reg.len(), 80);
     assert!(!reg.is_empty());
 
     let mut seen_ids = HashSet::with_capacity(reg.len());
@@ -79,14 +79,14 @@ fn builtin_has_69_unique_valid_entries_in_category_order() {
 fn categories_and_compositions_are_complete_and_valid() {
     let reg = ComponentRegistry::builtin();
     let expected_counts = [
-        (RegistryCategory::Controls, 9),
-        (RegistryCategory::Inputs, 11),
+        (RegistryCategory::Controls, 10),
+        (RegistryCategory::Inputs, 13),
         (RegistryCategory::Navigation, 7),
-        (RegistryCategory::DataDisplay, 14),
+        (RegistryCategory::DataDisplay, 15),
         (RegistryCategory::Overlays, 8),
-        (RegistryCategory::MotionLayout, 13),
-        (RegistryCategory::Patterns, 5),
-        (RegistryCategory::AppShell, 2),
+        (RegistryCategory::MotionLayout, 14),
+        (RegistryCategory::Patterns, 8),
+        (RegistryCategory::AppShell, 5),
     ];
     let mut sum = 0usize;
     for (cat, count) in expected_counts {
@@ -101,8 +101,8 @@ fn categories_and_compositions_are_complete_and_valid() {
         assert_eq!(json_slug, format!("\"{}\"", cat.slug()));
         assert!(!cat.label().is_empty());
     }
-    assert_eq!(sum, 69);
-    assert_eq!(reg.by_category(RegistryCategory::Patterns).len(), 5);
+    assert_eq!(sum, 80);
+    assert_eq!(reg.by_category(RegistryCategory::Patterns).len(), 8);
 
     for entry in &reg.components {
         let mut comp_seen = HashSet::new();
@@ -144,8 +144,8 @@ fn find_page_filter_and_search_ranking_work() {
     assert!(reg.for_studio_page("colors").is_empty());
     assert!(reg.for_studio_page("").is_empty());
 
-    assert_eq!(reg.search("").len(), 69);
-    assert_eq!(reg.search("   ").len(), 69);
+    assert_eq!(reg.search("").len(), 80);
+    assert_eq!(reg.search("   ").len(), 80);
 
     let tab_hits = reg.search("tab");
     assert!(!tab_hits.is_empty());
@@ -160,13 +160,22 @@ fn find_page_filter_and_search_ranking_work() {
 
     let cat_hits = reg.search("app_shell");
     let cat_ids: Vec<&str> = cat_hits.iter().map(|e| e.id).collect();
-    assert_eq!(cat_ids, vec!["app", "root"]);
+    assert_eq!(
+        cat_ids,
+        vec![
+            "app",
+            "root",
+            "command-hub",
+            "window-close-guard",
+            "window-manager"
+        ]
+    );
 
     assert!(reg.search("zzz-no-such-component-999").is_empty());
 }
 
 #[test]
-fn json_export_roundtrips_with_69_components() {
+fn json_export_roundtrips_with_80_components() {
     let reg = ComponentRegistry::builtin();
     let Ok(json) = reg.to_json_pretty() else {
         panic!("registry JSON export failed");
@@ -182,7 +191,7 @@ fn json_export_roundtrips_with_69_components() {
     let Some(arr) = val["components"].as_array() else {
         panic!("components field must be a JSON array");
     };
-    assert_eq!(arr.len(), 69);
+    assert_eq!(arr.len(), 80);
 
     let Some(first) = reg.find("button") else {
         panic!("button entry missing");
@@ -198,7 +207,7 @@ fn json_export_roundtrips_with_69_components() {
 }
 
 #[test]
-fn frozen_69_ids_canonical_order_and_scoring_precedence() {
+fn frozen_80_ids_canonical_order_and_scoring_precedence() {
     let reg = ComponentRegistry::builtin();
     let expected_ids = [
         "button",
@@ -210,6 +219,7 @@ fn frozen_69_ids_canonical_order_and_scoring_precedence() {
         "chip",
         "kbd",
         "rating",
+        "dirty-bar",
         "field",
         "input-frame",
         "textarea-frame",
@@ -221,6 +231,8 @@ fn frozen_69_ids_canonical_order_and_scoring_precedence() {
         "time-field",
         "color-picker",
         "code-editor",
+        "form-state",
+        "file-drop-zone",
         "tabs",
         "nav-rail",
         "titlebar",
@@ -242,6 +254,7 @@ fn frozen_69_ids_canonical_order_and_scoring_precedence() {
         "diff-frame",
         "accordion",
         "markdown",
+        "filtered-list",
         "dialog",
         "sheet",
         "popover",
@@ -263,13 +276,20 @@ fn frozen_69_ids_canonical_order_and_scoring_precedence() {
         "panel",
         "canvas",
         "node-editor",
+        "master-detail",
         "mini-workbench",
         "settings-pattern",
         "file-browser-pattern",
         "chat-agent-pattern",
         "knowledge-pattern",
+        "record-coordinator",
+        "async-resource",
+        "paged-resource",
         "app",
         "root",
+        "command-hub",
+        "window-close-guard",
+        "window-manager",
     ];
     let actual_ids: Vec<&str> = reg.components.iter().map(|e| e.id).collect();
     assert_eq!(actual_ids, expected_ids);

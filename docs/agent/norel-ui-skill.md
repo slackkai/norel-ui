@@ -1,36 +1,59 @@
 # Norel UI — Coding Agent Skill Guide
 
-Authoritative quick-start for building desktop applications with `norel-design` and `norel-ui` cleanly on the first pass.
+Authoritative guide for building native Rust/GPUI desktop applications with `norel-design` and `norel-ui` cleanly on the first pass — without reading Norel's internal source.
 
 ---
 
-## 1. Two-Crate Mental Model
+## 1. Architecture & Import Map
 
 ```text
-Your Desktop App (uses norel.toml + NorelApp)
-  -> norel-ui      (GPUI adaptation: NorelApp, NorelRoot, 6-channel Theme sync, 69 components/patterns)
-  -> norel-design  (Zero-UI pure-Rust kernel: 8 presets, HCT color math, tokens, ComponentRegistry, DesignContract)
+Your Desktop App (norel.toml + NorelApp)
+  -> norel-ui      (GPUI adaptation: 80-entry component kit, FormState, RecordCoordinator,
+                    ResourceState, CommandHub, multi-window/close-guard/i18n desktop infra)
+  -> norel-design  (Zero-UI pure-Rust kernel: 8 presets, HCT color math, tokens,
+                    ComponentRegistry, DesignContract, Keymap/CommandRegistry)
 ```
 
-- **`norel-design`** has zero GPUI/OS-FFI dependencies (strictly `material-colors`, `serde`, `serde_json`) and cross-compiles on Windows, macOS, Linux, and Android.
-- **`norel-ui`** isolates dual-backend selection (`backend-gpui-fast` default vs mutually exclusive `backend-gpui-pre`) inside `backend.rs` with zero `syntect`. Always mount `NorelRoot` (automatic via `NorelApp`) so `Dialog`, `Sheet`, `Notification`, `Tooltip`, and `FocusTrap` share one root lifecycle.
+| Import Path | What Lives Here |
+| --- | --- |
+| `norel_ui::*` | All public widgets (`NorelButton`, `NorelSurface`, `NorelTitlebar`, `NorelMasterDetail`, `NorelDirtyBar`, `NorelDockFrame`, `NorelCodeEditor`, ...), forms (`FormState`, `FormCore`, `FormValidate`, `FieldErrors`, `ValidationMode`, `TextFieldOpts`, `NumberFieldOpts`, `FormSelectOption`), workflows (`RecordCoordinator`, `RecordNav`, `NavDecision`, `FilteredListModel`, `FilteredListDelegate`, `DraftController`, `SelectionGuard`, `open_unsaved_changes_dialog`, `UnsavedDialogOptions`), async (`AsyncResource`, `ResourceState`, `PagedResource`, `PagedResourceState`, `PageSlice`), desktop (`CommandHub`, `NorelApp`, `NorelRoot`, `NorelWindowSpec`, `open_norel_window`, `NorelWindowRegistry`, `install_window_close_guard`, `request_window_close`, `force_close_window`, `NorelFileDialog`, `NorelFileDropZone`, `set_ui_locale`, `ui_locale`, `NorelLocaleStrings`, `switch_design_preset`), and theme helpers (`active_design_preset`, `active_surface_bg`, `rgba_to_hsla`). |
+| `norel_ui::norel_design::*` | Pure-Rust types: `DesignContract`, `DesignPreset`, `DesignPresetBuilder`, `PresetId`, `ThemeMode`, `SurfaceLevel`, `ComponentRegistry`, `CommandRegistry`, `KeyChord`, `ShortcutConflict`, `pane::ToastLevel`. |
+| `norel_ui::gpui_kit::*` | Curated upstream GPUI core types (`App`, `AppContext`, `Context`, `Entity`, `FocusHandle`, `IntoElement`, `ParentElement`, `Render`, `SharedString`, `Styled`, `Subscription`, `Window`, `div`, `px`) and `gpui_kit::component::{h_flex, v_flex, IconName, Selectable, Disableable}`. |
+| `norel_ui::upstream::*` | Curated `syntect`-free upstream `gpui-component 0.13` widgets (`List`, `ListState`, `DockLayout`, `AreaChart`, `BarChart`, `DataTable`, `Calendar`, `DatePicker`, `Slider`, etc.). |
+
+- **`norel-design`** and **`tools/norel`** have zero GPUI/OS-FFI dependencies and cross-compile cleanly on Windows, macOS, Linux, and Android.
+- **`norel-ui`** isolates dual-backend selection (`backend-gpui-fast` default vs mutually exclusive `backend-gpui-pre`) inside one `backend.rs` seam with zero `syntect`. Always mount `NorelRoot` (automatic via `NorelApp`) so Dialogs, Sheets, Notifications, Tooltips, and FocusTraps share one root lifecycle.
 - **Override precedence**: Global `DesignPreset` -> Local `NorelScope` (`NorelScopeBox` + `.scope(sc)`) -> Preset component defaults -> Instance / GPUI `Styled` overrides.
 
 ---
 
-## Starting a host project
+## 2. CLI Scaffolding & Headless Inspection (`tools/norel`)
 
-Run `cargo run -p norel -- init ../my-tool --layout workspace --preset precision` from the checkout. Omit `--layout workspace` for a single content view or use `--layout graph` for the node editor. From the generated directory run `cargo run -- --check` and `cargo run`. Keep the local path to the Norel checkout in sync (zero `[patch.crates-io]` overrides).
+Generate an independent, ready-to-compile desktop project (outside the Norel workspace, zero `[patch.crates-io]`):
 
-Create views once. Use `NorelPanel` with unique keys, seed a dock, then retain `NorelWorkspace::attach` in the host. The host stores validated layout JSON separately from its documents. Use `with_entries` or `with_model` for real data. See the [host API guide](../modules/10-slice5-workspace.md) for streaming and settings confirmation.
+```powershell
+# Layouts: minimal | workspace | graph | crud
+cargo run -p norel -- init ../my-tool --layout crud --preset precision
+cargo run --manifest-path ../my-tool/Cargo.toml -- --check
+cargo run --manifest-path ../my-tool/Cargo.toml
+```
 
-For [source editing](../modules/12-slice7-code-editor.md), retain one `Entity<NorelCodeEditor>` per buffer. Pick a mode with `CodeLanguage::detect(path)`. Use `NorelCodeEditor::toolbar`, `framed(false)`, `set_zoom_percent`, `set_folded`/`fold_at_cursor`, and `find` as needed. Handle `CodeEditorEvent::SaveRequested(snapshot)` and call `mark_saved` with the same snapshot on success. Use `load` only to replace a document and reset its history.
+Headless pure-Rust queries for Coding Agents (zero GUI window spawned, exit `0`):
 
-For [documents and graphs](../modules/11-slice6-rendering.md), use `NorelMarkdown::from_state` to stream into a retained `MarkdownState`. Route external links and images through host handlers. For a custom surface keep `CanvasViewport` on the host and pass `CanvasInput` to its `handle` method (use `.decoration(...)` for passive full-viewport layers). Use `NorelNodeEditor` for port editing. Store the `GraphDocument` on `GraphEvent::Changed` and handle execution outside the UI library.
+```powershell
+cargo run -p norel -- registry list                  # List all 80 registered entries
+cargo run -p norel -- registry search form           # Ranked search across ids/names/tags
+cargo run -p norel -- registry show form-state       # Full JSON props, a11y, compositions, snippet
+cargo run -p norel -- registry export registry.json  # Dump full 80-entry registry JSON
+cargo run -p norel -- contract check norel.toml      # Validate norel.toml against WCAG/schema rules
+cargo run -p norel -- contract template --preset ceramic --name my-app
+```
 
-## 2. Minimal `NorelApp` + `norel.toml` Boot
+---
 
-Load and validate your project's `norel.toml` at startup, resolve it for host capabilities, and pass it to `NorelApp::custom_preset` (see `docs/examples/norel.toml` for the canonical file):
+## 3. Minimal `NorelApp` + `norel.toml` Boot
+
+Load and validate `norel.toml` at startup, resolve it for host capabilities, and pass it to `NorelApp`:
 
 ```rust
 #![forbid(unsafe_code)]
@@ -65,31 +88,108 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !report.passed() {
         return Err(format!("norel.toml failed: {}", report.badge()).into());
     }
-    let preset = contract.to_preset(caps);
     NorelApp::new(contract.project.name.clone())
-        .custom_preset(preset)
+        .custom_preset(contract.to_preset(caps))
         .persist_window_state(contract.project.name.clone())
         .run(|_, _| AppView);
     Ok(())
 }
 ```
 
-### Desktop Production Infrastructure (`norel_ui::desktop`)
-
-- **Window state persistence**: `.persist_window_state(app_id)` (or `.persist_window_state_at(path)` / `WindowStateStore` + `track_window_state`) restores windowed/maximized/fullscreen geometry safely across monitor disconnects with zero resize disk I/O.
-- **Live OS theme following**: `.follow_system_theme(SystemThemePolicy::FollowSystem | FollowSystemPreferOled | Manual)` (or `watch_system_theme` / `watch_system_theme_with`) tracks OS dark/light flips and reconciles Windows Mica polarity, High Contrast, and Reduced Motion automatically.
-- **Native file dialogs & drops**: use `NorelFileDialog::{open_file, open_files, open_folder, save_file, reveal_in_explorer}` for native OS prompts and `NorelFileDropZone::new("id").extensions(["rs", "md"]).on_drop_paths(...)` for token-driven external file drag-and-drop.
-
-### Business CRUD, Forms & Upstream List Interop (`norel_ui::business`)
-
-- **Upstream `List` / `ListDelegate`**: `NorelListRow` implements `gpui_kit::component::Selectable` (including `secondary_selected`) and `Disableable`. For host lists with filtering, stable record keys, refresh/reorder, or unsaved-navigation restore, compose `FilteredListModel<K, T>` + `FilteredListDelegate<K, T>` and subscribe with `subscribe_filtered_list`; use `sync_filtered_list` when replacing records and `set_filtered_list_active` for selection-only changes. A filtered-out active key intentionally maps to no selected row rather than the first result. See `examples/contacts_crud.rs` (save is simulated, not backed by a database).
-- **Drafts, validation & race-safe async saves**: wrap form models in `DraftController<T>` (implements `FormValidate` -> `FieldErrors`, `edit`, `undo`, `redo`, `revert`, `begin_save` -> `(SaveTicket, T)`, `complete_save` -> `SaveOutcome`). Edits typed while saving are preserved (`CommittedWithPendingEdits`), stale responses are ignored (`IgnoredStale`), and failures keep drafts intact for retry. Bind field errors cleanly via `NorelField::new(label, control).error_opt(draft.field_error("email"))`.
-- **Unsaved switch guard & layout**: combine `SelectionGuard<K>` + `open_unsaved_changes_dialog(...)` with `NorelMasterDetail` + `NorelDirtyBar` for responsive master-detail CRUD pages.
-- **Arbitrary settings schemas**: use `SettingsSchema` + `DynamicSettingsModel` when your app needs custom categories or more/fewer items than `SettingsPattern`'s 12 built-in preferences; on `SettingsPattern`, call `commit_snapshot(&persisted, cx)` after async saves to preserve concurrent edits.
+Use `.on_setup(|cx| ...)` to register global keybindings/commands once at app startup, `.on_window_opened(|window, cx| ...)` for window-level hooks, and `.follow_system_theme(SystemThemePolicy::FollowSystem)` to track OS dark/light flips automatically.
 
 ---
 
-## 3. Eight-Language Selection Table
+## 4. P0: Type-Safe Forms (`FormState<T>` & `FormCore<T>`)
+
+Never hand-write `InputState` arrays, `syncing: bool` guards, or per-field subscription boilerplate. Use `FormState<T>` built directly on `DraftController<T>` + `FormValidate` + `FieldErrors`:
+
+- **Two-way bindings**:
+  - `bind_text` / `bind_text_with` (`TextFieldOpts` for placeholder, cleanable, password mask, multiline rows)
+  - `bind_number` / `bind_number_with` and `bind_optional_number` / `bind_optional_number_with` (`NumberFieldOpts` — preserves invalid in-flight text without losing cursor/IME)
+  - `bind_select` (`Vec<FormSelectOption>`)
+  - `bind_date` (optional/date string binding)
+  - Stateless direct-model controls: `checkbox_field`, `switch_field`, `radio_field`, `slider_field` (render straight from `draft()` and write through `FormState::edit` with full undo/redo & validation)
+- **Lifecycle & IME safety**: `FormState::reset(value, window, cx)` updates controls only when values differ, skips programmatic write-back during active IME composition, preserves cursor/selection, and auto-drops all internal subscriptions when the entity drops.
+- **Validation**:
+  - Sync field & cross-field rules via `FormValidate::validate(&self) -> FieldErrors` (`require_non_empty`, `require_email`, `require_range`, `require_http_url`, etc.)
+  - Modes: `ValidationMode::OnChange`, `OnBlur`, `OnBlurThenChange` (default), `OnSubmit`
+  - Async validation: `form.validate_field_async("email", Duration::from_millis(250), window, cx, move |draft| async move { ... })` — invokes the check closure **after** debounce only if the ticket is still current, discards stale completions, and clears cleanly on reset/save.
+  - Display: `form.text_field_with("email", "Email", true, Some("Work address"))` reads `visible_errors()` automatically; pair with `NorelDirtyBar::from_form(...)` (and `.with_locale(&ui_locale(cx))` for localized labels).
+- **Escape hatch**: drop down to raw GPUI controls at any time via `form.text_input_entity("key")` or `form.update(cx, |f, cx| f.edit(|d| d.custom = v, cx))`.
+
+---
+
+## 5. P0: Composable Business Workflows (`RecordCoordinator<K, T>`)
+
+Every building block works **independently** (`FilteredListModel`, `FormState`, `DraftController`, `SelectionGuard`, `NorelMasterDetail`, `NorelDirtyBar`) — there is no monolithic CRUD base class. When you want a full master-detail record workflow, compose `RecordCoordinator<K, T>`:
+
+- **Covers**: search, filter, sort (`FilteredListModel::set_sort`), stable-ID selection decoupled from keyboard cursor, in-place `upsert_item` / `remove_key` (O(1) item mutation instead of full `Vec` clone), `CreateNew`, `DuplicateSelected`, `DeleteSelected`, `Select(key)`, `BackToList`, `Close`, unsaved confirmation (`NavDecision::ConfirmUnsaved`), race-safe save tickets (`begin_save_with_form` / `complete_save_with_form`), edits-during-save preservation, save-failure retry, and active-record deletion/hidden recovery.
+- **Standard wiring** (see full runnable references in `foundation/norel-ui/examples/contacts_crud.rs` and `tools/norel/templates/crud.rs.in`):
+  1. `RecordCoordinator::new(seed, |r| r.id, new_blank_fn)` returns `(coordinator, initial_record)`.
+  2. `cx.new(|cx| FormState::new(initial_record).with_form_validate().bind_text(...))`
+  3. `FilteredListDelegate::new(model, render_row).into_list_state(true, window, cx)` + `subscribe_filtered_list(...)`
+  4. `install_window_close_guard(window, cx, ...)` -> routes `RecordNav::Close` through `open_unsaved_changes_dialog(UnsavedDialogOptions::for_window_close(), ...)` -> `force_close_window(window, cx)` on Save/Discard.
+
+---
+
+## 6. P1: Runtime-Agnostic Async Resources (`ResourceState<T>` & `PagedResourceState<T>`)
+
+Zero hidden Tokio/HTTP/DB runtime lock-in — your host supplies any `async` future:
+
+- **`ResourceState<T>`**: models `Idle` / `Loading` / `Ready` / `Empty` / `Error`, keeps previous data visible during background refresh (`is_refreshing()`), supports `refresh_debounced(delay, window, cx, loader)` (invokes `loader` only after debounce if ticket is still current), latest-wins cancellation, stale response discard, `retry()`, `apply_saved(|data| ...)` to reconcile local mutations with cached query data without flicker, and safe weak-entity wakeup if the view drops mid-flight.
+- **`PagedResourceState<T>`**: adds incremental `load_next_page` / `refresh` / `PageSlice<T>` (`items`, `next_cursor`, `has_more`, `total_count`) with generation invalidation on filter/reset.
+- See `foundation/norel-ui/examples/device_monitor.rs` for live simulated telemetry polling + parameter editing + paged event logs.
+
+---
+
+## 7. P1: Professional Desktop Infrastructure
+
+- **Commands, Scoped Shortcuts & Palette (`CommandHub`)**: register commands with `id`, `title`, `category`, `chord`, `when` scope, dynamic `enabled` guard, and `on_run`; call `hub.detect_conflicts()` to inspect overlapping keybindings in the same scope; open a themed MRU palette with `hub.open_palette(window, cx)` or `NorelCommandPalette::open_with_strings(...)`. Bind actions with `bind_registry_actions_checked(&registry, cx)` to surface conflicts.
+- **Window Close Guard**: `install_window_close_guard(window, cx, |w, cx| -> bool)` intercepts both OS window close (`WM_CLOSE` / red X) and `NorelTitlebar` close clicks (`request_window_close`); call `force_close_window(window, cx)` after async save or discard confirmation.
+- **Multi-Window Management**: `open_norel_window(NorelWindowSpec::new("id", "Title"), cx, |w, cx| view)` + `NorelWindowRegistry` tracks open windows by key, focuses existing windows on reopen, and automatically removes closed windows.
+- **Window State & Multi-Monitor Recall**: `.persist_window_state(app_id)` persists geometry/maximized state per display with zero resize disk I/O and safely clamps onto live monitors after disconnects.
+- **Localization (`desktop::i18n`)**: call `set_ui_locale(NorelLocaleStrings::en() | zh_cn() | custom, cx)` and read `ui_locale(cx)` across titlebars, unsaved dialogs, dirty bars, and command palettes.
+- **Native File Dialogs & Drops**: `NorelFileDialog::{open_file, open_file_filtered, open_files, open_files_filtered, open_folder, save_file, reveal_in_explorer}` and `NorelFileDropZone::new("id").extensions(["rs", "md"]).allow_directories(false).on_drop_paths(...).on_reject_paths(...)` (zero layout shift via inset `BoxShadow`).
+- **Dockable Workspaces, Code Editor, Markdown & Graphs**:
+  - `NorelDockSkin` + `NorelPanel` + `NorelWorkspace::attach` + `WorkspaceSnapshot::to_json`/`from_json` (see `examples/pro_workbench.rs` & [docs/modules/10-slice5-workspace.md](../modules/10-slice5-workspace.md)).
+  - `NorelCodeEditor` + `CodeLanguage::detect(path)` + `CodeEditorEvent::SaveRequested` (see [docs/modules/12-slice7-code-editor.md](../modules/12-slice7-code-editor.md)).
+  - `NorelMarkdown::from_state`, `NorelCanvas` + `CanvasViewport`, `NorelNodeEditor` + `GraphDocument` (see [docs/modules/11-slice6-rendering.md](../modules/11-slice6-rendering.md)).
+
+---
+
+## 8. Upstream `gpui-kit 0.13` Interop & Common Pitfalls
+
+Norel is an additive superset — drop to raw GPUI or upstream `gpui-component` whenever you need bespoke rendering:
+
+- `NorelListRow` and `NorelButton` implement upstream `Selectable` and `Disableable` for direct `ListDelegate` interop.
+- Layout primitives `div()`, `h_flex()`, `v_flex()`, `uniform_list`, `cx.spawn`, and `Entity<T>` work seamlessly alongside Norel wrappers.
+
+| Common Pitfall | Correct Pattern |
+| --- | --- |
+| `NorelSwitch::on_change` fails with `cx.listener` (3 args) | `NorelSwitch::on_change` takes 4 args `(checked: bool, ev: &ClickEvent, w: &mut Window, cx: &mut App)`; capture `let weak = cx.weak_entity();` and call `let _ = weak.update(cx, \|this, cx\| ...)`. |
+| Calling `entity.update` on idle render frames | Defeats `gpui-fast` retention and wakes idle CPU. Read first (`entity.read(cx)`) and call `update` only when state actually changes. |
+| Clipping scroll views with `.rounded().overflow_hidden()` | Breaks rounded anti-aliasing and scrollbars. Wrap in `NorelInsetFrame` + `NorelSmoothScroll`. |
+| Writing manual `syncing: bool` + `InputState` subscriptions | Replace with `FormState<T>` + `bind_text` / `bind_number` / `bind_select` / `bind_date`. |
+| Closing a dirty window via `window.remove_window()` directly | Install `install_window_close_guard` and close via `request_window_close` (or `force_close_window` after user confirms Save/Discard). |
+| Using `demo-data` in production apps | Disable default features (`default-features = false, features = ["backend-gpui-fast"]`) and pass real host data via `with_model` / `with_entries`. |
+| Branching on `PresetId::*` inside widgets | Forbidden. Read semantic tokens from `active_design_preset(cx)`, `active_surface_bg(...)`, and `NorelScopeBox`. |
+
+---
+
+## 9. Reference Examples & Verified Recipes
+
+All three full applications use **only** public `norel_ui` APIs (zero Studio internals, zero `demo-data`):
+
+1. **Contacts CRUD (`foundation/norel-ui/examples/contacts_crud.rs`)**: `RecordCoordinator` + `FormState` + async email uniqueness + sort/duplicate/delete/undo/redo + simulated save failure retry + JSON persistence + window close guard.
+2. **Device Monitor (`foundation/norel-ui/examples/device_monitor.rs`)**: simulated real-time telemetry (`AreaChart` + `NorelChartCard`), `ResourceState` poll-vs-save consistency, `PagedResourceState` event log, `FormState` typed controls (Text, Number, Slider, Select, Switch, conditional `Optional<f32>`), `NorelSplitLayout`.
+3. **Pro Workbench (`foundation/norel-ui/examples/pro_workbench.rs`)**: `NorelNavRail`, `NorelWorkspace` + `NorelPanel` + `NorelDockFrame`, multi-tab `NorelCodeEditor`, property inspector `FormState`, live 8-preset + dark/light + `en`/`zh-CN` settings page, `CommandHub` + conflict audit + `Ctrl+K` palette, native file dialog/drop, workspace persistence, unified unsaved close guard.
+
+Canonical recipes in `foundation/norel-ui/tests/doc_snippets.rs` and all **80/80** registry snippets in `foundation/norel-ui/tests/registry_snippets*.rs` are compile-verified in CI so docs never drift from public APIs.
+
+---
+
+## 10. Eight-Language Selection Table
 
 | `preset` slug | Defaults (Mode / Seed / Density) | Visual & Structural Signature | Best Fit |
 | --- | --- | --- | --- |
@@ -104,29 +204,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ---
 
-## 4. Component Registry & Studio CLI Workflow
+## 11. Component Registry (80 Entries, 80/80 CI Compile-Verified)
 
-`ComponentRegistry::builtin()` exposes all **69** public `norel_ui` components, overlays, motion/layout primitives, patterns, and app-shell facades as static pure-Rust metadata:
+`ComponentRegistry::builtin()` exposes all **80** public `norel_ui` components, forms, workflows, async resources, desktop infrastructure, overlays, motion/layout primitives, and patterns as pure-Rust metadata:
 
-| Group | Registry IDs (category · Studio page) |
+| Group | Key Registry IDs |
 | --- | --- |
-| Code editor (Slice 7) | `code-editor` (Inputs) on `editor` |
-| Documents and graphs (Slice 6) | `markdown` (DataDisplay) on `markdown`, `canvas` and `node-editor` (MotionLayout) on `graph` |
-| Workspace (Slice 5) | `panel` and `workspace` (MotionLayout) on `workspace` |
-| Heavy desktop (Slice 4B) | `rating` (Controls), `calendar-frame`, `date-picker`, `time-field`, `color-picker` (Inputs) · `controls`; `pagination` (Navigation), `diff-frame`, `accordion` (DataDisplay) · `lists`; `hover-card` (Overlays) · `overlays`; `dock-skin` (MotionLayout, `NorelDockSkin` + `NorelDockFrame`) · `layout` |
-
-- **Query in Rust**:
-  - `ComponentRegistry::builtin().search("tab")` — ranked case-insensitive lookup (`id` exact > prefix > `name` > metadata).
-  - `.find("button")`, `.by_category(RegistryCategory::Patterns)`, `.for_studio_page("controls")`.
-- **Headless CLI export (exit 0, no window)**:
-  - `cargo run -p norel-studio -- --export-registry target/registry.json` — dumps all 69 entries (props, `a11y_role`, `keyboard_nav`, `supports_scope`, `recommended_compositions`, `example_rust`).
-  - `cargo run -p norel-studio -- --export-contract norel.toml --preset ceramic` — generates canonical schema v1 `norel.toml`.
-- **Interactive inspection**: `cargo run -p norel-studio -- --open-export --export-view rust|props|toml|json` (or `Ctrl/Cmd+Shift+E` in Studio for the `Code & Contract` drawer).
-- **Composition workflow**: start from one of the 5 `Patterns` (`mini-workbench`, `settings-pattern`, `file-browser-pattern`, `chat-agent-pattern`, `knowledge-pattern`), follow `recommended_compositions`, and build from verbatim `example_rust` expressions.
+| Forms & Business Workflows | `form-state`, `dirty-bar`, `field`, `filtered-list`, `master-detail`, `record-coordinator` |
+| Async Data | `async-resource`, `paged-resource` |
+| Desktop Shell & Commands | `app`, `root`, `titlebar`, `command-hub`, `command-palette`, `window-close-guard`, `window-manager`, `file-drop-zone` |
+| Workspace, Code & Graphs | `panel`, `workspace`, `dock-skin`, `code-editor`, `markdown`, `canvas`, `node-editor` |
+| Heavy Desktop Controls | `rating`, `calendar-frame`, `date-picker`, `time-field`, `color-picker`, `pagination`, `diff-frame`, `accordion`, `hover-card` |
+| Caller-Driven Patterns | `mini-workbench`, `settings-pattern`, `file-browser-pattern`, `chat-agent-pattern`, `knowledge-pattern` |
 
 ---
 
-## 5. `norel.toml` Schema v1 & Diagnostic Fix Guide
+## 12. `norel.toml` Schema v1 & Diagnostic Fix Guide
 
 Canonical example: `docs/examples/norel.toml`. Required keys are marked `*`:
 
@@ -156,28 +249,21 @@ Canonical example: `docs/examples/norel.toml`. Required keys are marked `*`:
 
 ---
 
-## 6. Hard Architecture Rules
+## 13. Hard Architecture Rules & Verification Loop
 
-1. **Zero `PresetId::*` branches in UI code**: drive all geometry, colors, shadows, borders, typography, and motion from `StyleSpec`, `FeedbackSpec`, `MotionSpec`, `InteractionPolicy`, and `NorelScope`.
-2. **Token-driven styling**: read `active_design_preset(cx)`, `active_surface_bg(...)`, `active_heading_font(cx)`, `norel_ui_font(cx)`, and `NorelScopeBox` instead of hardcoded colors or pixel constants.
-3. **Accessibility first**: every icon-only `NorelButton` **must** set `.aria_label("...")`; use keyboard-only focus rings (`norel_focus_ring`, zero ring on mouse click); let `.on_click` handle Enter/Space and `NorelRoot` manage overlay focus traps.
-4. **Strict budgets**: every `.rs` file `<= 450` lines and every function `<= 100` lines (`too_many_lines = "deny"`).
-5. **Safety & backend hygiene**: `#![forbid(unsafe_code)]`; zero `.unwrap()`/`.expect()`/`todo!()`/`dbg!()` (including tests); zero `#[cfg(feature = "backend-gpui-*")]` outside `backend.rs`/`lib.rs`; zero `syntect` or copyleft crates; never clip scroll views with `.rounded().overflow_hidden()` (use `NorelInsetFrame` + `NorelSmoothScroll`).
+1. **Zero `PresetId::*` branches in UI code**: drive geometry, colors, shadows, borders, typography, and motion from `StyleSpec`, `FeedbackSpec`, `MotionSpec`, `InteractionPolicy`, and `NorelScope`.
+2. **Token-driven styling**: read `active_design_preset(cx)`, `active_surface_bg(...)`, `active_heading_font(cx)`, `norel_ui_font(cx)`, and `NorelScopeBox`.
+3. **Accessibility first**: every icon-only `NorelButton` **must** set `.aria_label("...")`; keyboard-only focus rings (`.focus_visible`), Enter/Space activation, `NorelRoot` focus restoration.
+4. **Strict budgets**: every `.rs` file in `foundation/*/src/` `<= 450` lines; every function `<= 100` lines (`too_many_lines = "deny"`).
+5. **Safety & backend hygiene**: `#![forbid(unsafe_code)]`; zero `.unwrap()`/`.expect()`/`todo!()`/`dbg!()` (including tests); zero `#[cfg(feature = "backend-gpui-*")]` outside `backend.rs`/`lib.rs`; zero `syntect` or copyleft crates.
 
----
+Run after every contract or UI edit until every gate passes with zero warnings:
 
-## 7. `contract.validate(caps)` Verification Loop
-
-Run this loop after every contract or UI edit until every gate passes with zero warnings:
-
-1. **Edit** `norel.toml` (or export from Studio) and parse with `DesignContract::from_toml`.
-2. **Validate** against `PlatformCapabilities::detect_baseline()` (and `detect_host_capabilities()`): inspect `report.diagnostics`, resolve all `E*` errors and `W*` warnings until `report.passed() && report.warning_count() == 0`.
-3. **Canonicalize** with `contract.to_toml()` so `norel.toml` stays byte-identical to schema v1 formatting.
-4. **Verify workspace gates**:
-   ```powershell
-   cargo fmt --all -- --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace
-   cargo test -p norel-ui --no-default-features --features backend-gpui-pre
-   cargo check -p norel-studio --no-default-features --features backend-gpui-pre
-   ```
+```powershell
+cargo run -p norel -- contract check norel.toml
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test -p norel-ui --no-default-features --features backend-gpui-pre
+pwsh -NoLogo -NoProfile -File tools/check_workspace.ps1 -RequireDualBackend
+```
