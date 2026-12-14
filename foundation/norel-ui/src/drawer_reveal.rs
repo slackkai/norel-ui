@@ -17,7 +17,7 @@ use crate::a11y_focus::use_keyed_focus_handle;
 use crate::expand::{DEFAULT_EXPAND_EPSILON_PX, step_expand_spring};
 use crate::theme_bridge::with_active_design_state;
 
-type LazyChildBuilder = Box<dyn FnOnce() -> AnyElement>;
+type LazyChildBuilder = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(Clone, Copy, Debug)]
 struct DrawerRevealState {
@@ -159,7 +159,18 @@ impl NorelDrawerReveal {
     /// Lazily builds the drawer child, skipping invocation completely while settled closed.
     #[must_use]
     pub fn child_with<E: IntoElement>(mut self, f: impl FnOnce() -> E + 'static) -> Self {
-        self.child = Some(Box::new(move || f().into_any_element()));
+        self.child = Some(Box::new(move |_, _| f().into_any_element()));
+        self
+    }
+
+    /// Lazily builds the drawer child with access to `(&mut Window, &mut App)` only when open
+    /// or animating (skipping all state/preset clones while settled closed).
+    #[must_use]
+    pub fn child_with_cx<E: IntoElement>(
+        mut self,
+        f: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.child = Some(Box::new(move |w, cx| f(w, cx).into_any_element()));
         self
     }
 
@@ -167,7 +178,7 @@ impl NorelDrawerReveal {
     #[must_use]
     pub fn child(mut self, el: impl IntoElement) -> Self {
         let any = el.into_any_element();
-        self.child = Some(Box::new(move || any));
+        self.child = Some(Box::new(move |_, _| any));
         self
     }
 }
@@ -232,7 +243,7 @@ impl RenderOnce for NorelDrawerReveal {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .when_some(self.child.map(|f| f()), |d, el| d.child(el));
+            .when_some(self.child.map(|f| f(window, cx)), |d, el| d.child(el));
 
         // Plain non-rounded clip shell while sliding: ZERO `FastRoundedClip` overhead.
         let mut shell = div()

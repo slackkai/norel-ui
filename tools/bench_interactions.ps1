@@ -15,7 +15,7 @@ param(
     [ValidateSet(60,120)][int]$Hz = 120,
     [ValidateSet("precision","tonal","paper","atmosphere","tactile","swiss","terminal","ceramic","all")]
     [string[]]$Preset = @("precision","ceramic"),
-    [ValidateSet("S1","C1","G1")][string[]]$Scenario = @("S1","C1","G1"),
+    [ValidateSet("S1","C1","G1","S4","G4","G4Fit")][string[]]$Scenario = @("S1","C1","G1"),
     [switch]$Lite,
     [switch]$Quick
 )

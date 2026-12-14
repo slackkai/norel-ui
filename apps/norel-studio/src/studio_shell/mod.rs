@@ -321,24 +321,30 @@ impl StudioShell {
             return reveal;
         };
 
-        self.ensure_code_contract_cache(preset);
+        if self.inspector.open {
+            self.ensure_code_contract_cache(preset);
+        }
 
-        let (effective_backdrop, fallback_reason) = active_backdrop_status(cx);
-        let state = self.inspector.clone();
-        let preset = preset.clone();
         let mono_font = mono_font.clone();
         let serif_font = serif_font.clone();
-        let effective_reduced_motion = cx.reduce_motion();
         let page_meta = self.active_page.meta();
-        let weak = cx.weak_entity();
+        let weak_shell = cx.weak_entity();
+        let weak_act = cx.weak_entity();
         let on_inspector = Rc::new(
             move |action: InspectorAction, window: &mut Window, cx: &mut App| {
-                let _ = weak.update(cx, |this, cx| {
+                let _ = weak_act.update(cx, |this, cx| {
                     this.handle_inspector_action(action, window, cx);
                 });
             },
         );
-        reveal.child_with(move || {
+        reveal.child_with_cx(move |_window, cx| {
+            let Some(shell) = weak_shell.upgrade() else {
+                return norel_ui::gpui_kit::div().into_any_element();
+            };
+            let state = shell.read(cx).inspector.clone();
+            let preset = norel_ui::active_design_preset(cx);
+            let (effective_backdrop, fallback_reason) = active_backdrop_status(cx);
+            let effective_reduced_motion = cx.reduce_motion();
             render_inspector(
                 InspectorRenderProps {
                     state: &state,
@@ -355,6 +361,7 @@ impl StudioShell {
                 },
                 on_inspector,
             )
+            .into_any_element()
         })
     }
 }

@@ -63,6 +63,7 @@ pub struct NorelColorPicker {
     contrast_against_surface: bool,
     anchor: Anchor,
     size: Option<Size>,
+    disabled: bool,
     input_style_override: Option<InputStyle>,
     scope: Option<NorelScope>,
     style: StyleRefinement,
@@ -80,6 +81,7 @@ impl NorelColorPicker {
             contrast_against_surface: false,
             anchor: Anchor::TopLeft,
             size: None,
+            disabled: false,
             input_style_override: None,
             scope: None,
             style: StyleRefinement::default(),
@@ -118,6 +120,13 @@ impl NorelColorPicker {
     #[must_use]
     pub fn anchor(mut self, a: Anchor) -> Self {
         self.anchor = a;
+        self
+    }
+
+    /// Disables user interaction with the color picker trigger.
+    #[must_use]
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -163,18 +172,35 @@ impl RenderOnce for NorelColorPicker {
             self.scope,
             (self.size, self.input_style_override),
             &fh,
-            false,
+            self.disabled,
             window,
             cx,
         );
         let st = &f.preset.style;
         let a11y = self.label.clone().unwrap_or_else(|| "Color".into());
         let (swatch_size, pad) = swatch_metrics(f.size);
-        let swatch = ColorPicker::new(&self.state)
-            .with_size(swatch_size)
-            .anchor(self.anchor)
-            .accessibility_label(a11y)
-            .when_some(self.featured, |c, colors| c.featured_colors(colors));
+        let swatch = if self.disabled {
+            div()
+                .size(rems(match swatch_size {
+                    Size::Large => 2.75,
+                    Size::Medium => 2.0,
+                    Size::Small => 1.25,
+                    _ => 1.0,
+                }))
+                .rounded(px(st.radius.sm))
+                .bg(value
+                    .unwrap_or_else(|| rgba_to_hsla(st.colors.surfaces.surface_container_high)))
+                .border_1()
+                .border_color(rgba_to_hsla(st.colors.outline_variant))
+                .into_any_element()
+        } else {
+            ColorPicker::new(&self.state)
+                .with_size(swatch_size)
+                .anchor(self.anchor)
+                .accessibility_label(a11y)
+                .when_some(self.featured, |c, colors| c.featured_colors(colors))
+                .into_any_element()
+        };
         let hex = self.show_hex.then(|| {
             let (text, color) = match value {
                 Some(v) => (
@@ -211,7 +237,8 @@ impl RenderOnce for NorelColorPicker {
             .when_some(pill, |r, p| r.child(div().ml_auto().child(p)));
 
         let Some(label) = self.label else {
-            return render_picker_frame(f.visual, f.fg, false, self.style, row).into_any_element();
+            return render_picker_frame(f.visual, f.fg, self.disabled, self.style, row)
+                .into_any_element();
         };
         let scope = self.scope.unwrap_or_default();
         let (label_px, label_weight) = field_label_typography(st, &scope);
@@ -220,7 +247,13 @@ impl RenderOnce for NorelColorPicker {
             .font_weight(label_weight)
             .text_color(f.fg)
             .child(label);
-        let frame = render_picker_frame(f.visual, f.fg, false, StyleRefinement::default(), row);
+        let frame = render_picker_frame(
+            f.visual,
+            f.fg,
+            self.disabled,
+            StyleRefinement::default(),
+            row,
+        );
         let mut col = v_flex().gap(px(st.spacing.xs)).child(caption).child(frame);
         col.style().refine(&self.style);
         col.into_any_element()

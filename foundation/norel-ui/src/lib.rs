@@ -75,6 +75,7 @@ pub mod feedback;
 mod feedback_effects;
 mod feedback_geom;
 mod feedback_layers;
+mod feedback_ripple_paint;
 pub mod form_controls;
 mod form_controls_radio;
 mod form_controls_style;

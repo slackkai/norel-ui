@@ -410,6 +410,15 @@ fn sample_rail_width(
     let ent = window.use_keyed_state((id.clone(), "nav-width-spring"), cx, |_, _| {
         RailWidthState::at(nav, dst, now)
     });
+    let eps = DEFAULT_EXPAND_EPSILON_PX;
+    let cur = *ent.read(cx);
+    if cur.nav_style == nav
+        && (cur.spring.position - dst).abs() <= eps
+        && cur.spring.velocity.abs() <= eps * 8.0
+        && (cur.target_w - dst).abs() <= eps
+    {
+        return (dst, false);
+    }
     let (w, anim) = ent.update(cx, |s, _| s.step(nav, dst, spec, instant, now));
     if anim && !instant {
         window.request_animation_frame();

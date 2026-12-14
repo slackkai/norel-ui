@@ -9,10 +9,10 @@
 //! - Transient rounded clipping is delegated strictly to [`crate::backend::wrap_transient_rounded_clip`].
 
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Corners, Div, ElementId, Entity, Hsla,
-    InteractiveElement as _, IntoElement as _, MouseButton, MouseUpEvent, Pixels, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, Corners, Div, ElementId, Entity, Hsla, InteractiveElement as _,
+    IntoElement as _, MouseButton, MouseUpEvent, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    transparent_black,
 };
 use norel_design::spec::{FeedbackSpec, InteractionSignature, SpringSpec};
 
@@ -20,10 +20,8 @@ use crate::feedback_effects::{
     InkRevealState, PressSpringStore, SpotlightPaint, SpotlightState, compute_ink_underline_quad,
     emit_sdf_quad, paint_press_compression, paint_spotlight_effects,
 };
-use crate::feedback_geom::{
-    CornerRadii, RippleSnapshot, RippleStore, compute_circle_quad, compute_ripple_quad,
-    max_distance_to_rounded_rect,
-};
+use crate::feedback_geom::{CornerRadii, RippleStore};
+use crate::feedback_ripple_paint::paint_ripple_snapshots;
 
 fn notify_if_changed<T: 'static>(
     entity: &Entity<T>,
@@ -133,17 +131,24 @@ pub(crate) fn attach_elastic_ripple(
     let press = window.use_keyed_state((id.clone(), "press-spring"), cx, |_, _| {
         PressSpringStore::new(now)
     });
-    let has_active = ripples.update(cx, |st, _| {
-        if !allow {
-            st.clear();
-            false
-        } else {
+    let has_active = if !allow {
+        if !ripples.read(cx).ripples.is_empty() {
+            ripples.update(cx, |st, _| st.clear());
+        }
+        false
+    } else if ripples.read(cx).ripples.is_empty() {
+        false
+    } else {
+        ripples.update(cx, |st, _| {
             st.prune_expired(now);
             !st.ripples.is_empty()
-        }
-    });
+        })
+    };
     if !allow {
-        press.update(cx, |p, _| *p = PressSpringStore::new(now));
+        let p = *press.read(cx);
+        if p.target != 0.0 || !p.is_settled() {
+            press.update(cx, |p, _| *p = PressSpringStore::new(now));
+        }
     } else {
         bind_elastic_listeners(root, &ripples, &press, duration_ms);
     }
@@ -215,23 +220,39 @@ fn build_elastic_canvas(
         move |bounds, window, cx| {
             let now = cx.background_executor().now();
             let active = allow && window.is_window_active() && !cx.reduce_motion();
-            let snaps = ripples.update(cx, |st, _| {
-                st.bounds = Some(bounds);
-                if !active {
-                    st.clear();
-                    return Vec::new();
+            let snaps = {
+                let r = ripples.read(cx);
+                if r.bounds == Some(bounds) && r.ripples.is_empty() {
+                    Vec::new()
+                } else {
+                    ripples.update(cx, |st, _| {
+                        st.bounds = Some(bounds);
+                        if !active {
+                            st.clear();
+                            return Vec::new();
+                        }
+                        st.prune_expired(now);
+                        st.snapshots(now)
+                    })
                 }
-                st.prune_expired(now);
-                st.snapshots(now)
-            });
-            let (p_val, p_settled) = press.update(cx, |p, _| {
-                if !active {
-                    *p = PressSpringStore::new(now);
+            };
+            let (p_val, p_settled) = {
+                let p = *press.read(cx);
+                if active && p.is_settled() && p.spring.velocity == 0.0 {
+                    (p.spring.position, true)
+                } else if !active && p.target == 0.0 && p.is_settled() {
                     (0.0, true)
                 } else {
-                    p.step(press_spec, now)
+                    press.update(cx, |p, _| {
+                        if !active {
+                            *p = PressSpringStore::new(now);
+                            (0.0, true)
+                        } else {
+                            p.step(press_spec, now)
+                        }
+                    })
                 }
-            });
+            };
             if !snaps.is_empty() || !p_settled {
                 window.request_animation_frame();
             } else if has_active {
@@ -274,14 +295,26 @@ pub(crate) fn attach_ink_crossfade(
             let t = cx.background_executor().now();
             let active = window.is_window_active();
             let instant = cx.reduce_motion();
-            let (eased, pressed, settled) = store.update(cx, |st, _| {
-                if !active {
-                    *st = InkRevealState::new(t);
+            let cur = *store.read(cx);
+            let (eased, pressed, settled) =
+                if !active && !cur.hovered && !cur.pressed && cur.progress == 0.0 {
                     (0.0, false, true)
+                } else if active
+                    && (cur.progress - cur.target).abs() <= 0.002
+                    && cur.progress == cur.target
+                {
+                    let x = cur.progress.clamp(0.0, 1.0);
+                    (x * x * (3.0 - 2.0 * x), cur.pressed, true)
                 } else {
-                    st.step(t, instant)
-                }
-            });
+                    store.update(cx, |st, _| {
+                        if !active {
+                            *st = InkRevealState::new(t);
+                            (0.0, false, true)
+                        } else {
+                            st.step(t, instant)
+                        }
+                    })
+                };
             if active && !instant && !settled {
                 window.request_animation_frame();
             }
@@ -356,13 +389,20 @@ pub(crate) fn attach_spotlight(
         move |bounds, window, cx| {
             let active = window.is_window_active();
             let red = cx.reduce_motion();
-            let (hovered, cursor) = store.update(cx, |st, _| {
-                st.bounds = Some(bounds);
-                if !active {
-                    st.set_hovered(false);
+            let (hovered, cursor) = {
+                let st = store.read(cx);
+                if st.bounds == Some(bounds) && (active || !st.hovered) {
+                    (st.hovered, st.cursor_local)
+                } else {
+                    store.update(cx, |st, _| {
+                        st.bounds = Some(bounds);
+                        if !active {
+                            st.set_hovered(false);
+                        }
+                        (st.hovered, st.cursor_local)
+                    })
                 }
-                (st.hovered, st.cursor_local)
-            });
+            };
             (hovered, cursor, red)
         },
         move |bounds, (hovered, cursor, red), window, _| {
@@ -384,61 +424,4 @@ pub(crate) fn attach_spotlight(
     .absolute()
     .inset_0()
     .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_ripple_snapshots(
-    bounds: Bounds<Pixels>,
-    width: f32,
-    height: f32,
-    radii: CornerRadii,
-    snapshots: &[RippleSnapshot],
-    tint: Hsla,
-    base_alpha: f32,
-    window: &mut Window,
-) {
-    let sample = |max_r: f32, snap: RippleSnapshot| -> Option<(f32, f32)> {
-        let t = snap.progress.clamp(0.0, 1.0);
-        let radius = max_r * (0.12 + 0.88 * (1.0 - (1.0 - t).powi(3)));
-        let alpha = (base_alpha * (1.0 - t * t)).clamp(0.0, 1.0);
-        (alpha > 0.002 && radius.is_finite()).then_some((radius, alpha))
-    };
-    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        if crate::backend::caps().shader_rounded_clip {
-            for &snap in snapshots {
-                let ox = snap.origin_x.clamp(0.0, width);
-                let oy = snap.origin_y.clamp(0.0, height);
-                let max_r = max_distance_to_rounded_rect(width, height, radii, ox, oy).max(12.0);
-                if let Some((r, a)) = sample(max_r, snap)
-                    && let Some(rq) = compute_circle_quad(ox, oy, r)
-                {
-                    emit_sdf_quad(bounds.origin, rq, tint, a, window);
-                }
-            }
-            return;
-        }
-        let inset = if radii.has_rounding() && width > 4.0 && height > 4.0 {
-            0.5_f32
-        } else {
-            0.0
-        };
-        let (dw, dh) = (
-            (width - inset * 2.0).max(1.0),
-            (height - inset * 2.0).max(1.0),
-        );
-        let origin = point(bounds.origin.x + px(inset), bounds.origin.y + px(inset));
-        let dr = radii.inset(inset).clamped(dw, dh);
-        for &snap in snapshots {
-            let (ox, oy) = (
-                (snap.origin_x - inset).clamp(0.0, dw),
-                (snap.origin_y - inset).clamp(0.0, dh),
-            );
-            let max_r = max_distance_to_rounded_rect(dw, dh, dr, ox, oy).max(12.0);
-            if let Some((r, a)) = sample(max_r, snap)
-                && let Some(rq) = compute_ripple_quad(dw, dh, dr, ox, oy, r)
-            {
-                emit_sdf_quad(origin, rq, tint, a, window);
-            }
-        }
-    });
 }

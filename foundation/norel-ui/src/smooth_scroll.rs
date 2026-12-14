@@ -252,13 +252,18 @@ fn tick_canvas(h: ScrollHandle, st: Entity<SmoothScrollState>, ms: Option<u32>) 
             let (off, now) = (h.offset(), cx.background_executor().now());
             let y = f32::from(off.y);
             let Some(ms) = ms else {
-                st.update(cx, |s, _| {
-                    if s.active && (y - s.last_written_y).abs() > EPS {
-                        *s = SmoothScrollState::at(y, now);
-                    }
-                });
+                let needs_reset = {
+                    let s = st.read(cx);
+                    s.active && (y - s.last_written_y).abs() > EPS
+                };
+                if needs_reset {
+                    st.update(cx, |s, _| *s = SmoothScrollState::at(y, now));
+                }
                 return;
             };
+            if !st.read(cx).active {
+                return;
+            }
             let max_y = f32::from(h.max_offset().y).max(0.0);
             let allow = !cx.reduce_motion() && win.is_window_active();
             if let Some((ny, anim)) = st.update(cx, |s, _| s.step(y, max_y, ms, allow, now)) {

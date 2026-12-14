@@ -24,7 +24,9 @@ use crate::datetime_style::{resolve_calendar_frame_visual, time_field_null_style
 use crate::extras_style::{builder_setters, impl_styled};
 use crate::input_frame_style::{FrameBorder, InputFrameVisual};
 use crate::picker_style::{render_picker_frame, resolve_picker_visual};
-use crate::scope::{resolve_scoped_preset, scoped_backdrop, scoped_heading_font, scoped_ui_font};
+use crate::scope::{
+    resolve_scoped_preset, scoped_backdrop, scoped_heading_font, scoped_ui_font, with_scoped_preset,
+};
 use crate::surface::paint_surface_container;
 use crate::theme_bridge::{density_control_size, norel_mono_font, rgba_to_hsla};
 
@@ -123,23 +125,32 @@ impl NorelCalendarFrame {
 
 impl RenderOnce for NorelCalendarFrame {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let preset = resolve_scoped_preset(self.scope.as_ref(), cx);
-        let backdrop = scoped_backdrop(&preset, self.scope.as_ref(), cx);
-        let v = resolve_calendar_frame_visual(
-            &preset.style,
-            &preset.feedback,
-            self.scope.unwrap_or_default(),
-            backdrop,
-        );
-        let typo = preset.style.typography;
-        let fg = rgba_to_hsla(preset.style.colors.on_surface);
+        let has_title = self.title.is_some();
+        let (v, typo, fg, gap_sm, title_font) = with_scoped_preset(self.scope.as_ref(), cx, |sd| {
+            let p = sd.preset();
+            let v = resolve_calendar_frame_visual(
+                &p.style,
+                &p.feedback,
+                self.scope.unwrap_or_default(),
+                sd.backdrop(),
+            );
+            let font = has_title.then(|| {
+                if v.title_serif {
+                    scoped_heading_font(p, cx)
+                } else {
+                    scoped_ui_font(p, cx)
+                }
+            });
+            (
+                v,
+                p.style.typography,
+                rgba_to_hsla(p.style.colors.on_surface),
+                p.style.spacing.sm,
+                font,
+            )
+        });
         let mut children: Vec<AnyElement> = Vec::with_capacity(3);
-        if let Some(title) = self.title {
-            let font = if v.title_serif {
-                scoped_heading_font(&preset, cx)
-            } else {
-                scoped_ui_font(&preset, cx)
-            };
+        if let (Some(title), Some(font)) = (self.title, title_font) {
             let title_row = div()
                 .font_family(font)
                 .text_size(px(typo.subheading_px))
@@ -169,7 +180,7 @@ impl RenderOnce for NorelCalendarFrame {
         let mut style = StyleRefinement::default()
             .flex()
             .flex_col()
-            .gap(px(preset.style.spacing.sm))
+            .gap(px(gap_sm))
             .p(px(v.inset_px));
         style.refine(&self.style);
         paint_surface_container(v.surface, fg, false, style, children)
